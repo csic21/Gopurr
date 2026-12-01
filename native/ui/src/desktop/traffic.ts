@@ -33,7 +33,10 @@ export function trafficTransition(previous:TrafficSample[], next:TrafficSample[]
   const tail=visible.points[visible.points.length-1];
   if(!tail)return null;
   for(let index=overlap;index<next.length;index++){
-    from.push({...tail,index,x:1});to.push({...next[index],index,x:index/span});
+    // The new sample keeps its real rate from the first frame. Only its
+    // entry from the right edge, and the slide of the samples already on
+    // screen, are interpolation.
+    from.push({...tail,...next[index],index,x:1});to.push({...next[index],index,x:index/span});
   }
   return {history:next,from:{points:from,scale:visible.scale},to:{points:to,scale:trafficScale(next,visible.scale)}};
 }

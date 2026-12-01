@@ -7,7 +7,8 @@ test('rolling traffic moves retained samples left without bending their values',
   const transition=trafficTransition(old,next,trafficRest(old))!;
   const halfway=trafficAt(transition,.5);
   expect(halfway.points.find(p=>p.index===0)).toEqual({index:0,x:.25,down:300,up:75});
-  expect(halfway.points[halfway.points.length-1]).toEqual({index:2,x:1,down:300,up:75});
+  expect(halfway.points[halfway.points.length-1]).toEqual({index:2,x:1,down:400,up:100});
+  expect(trafficAt(transition,0).points.at(-1)).toEqual({index:2,x:1,down:400,up:100});
   expect(trafficAt(transition,1)).toEqual(trafficRest(next,transition.to.scale));
 });
 
@@ -30,7 +31,7 @@ test('an interrupted transition continues from the visible frame and reaches act
   const first=samples(100,300,200),second=samples(300,200,400),third=samples(200,400,500);
   const midway=trafficAt(trafficTransition(first,second,trafficRest(first))!,.4);
   const resumed=trafficTransition(second,third,midway)!;
-  expect(trafficAt(resumed,0).points.map(p=>[p.x,p.up,p.down])).toEqual(midway.points.map(p=>[p.x,p.up,p.down]).concat([[1,midway.points[midway.points.length-1].up,midway.points[midway.points.length-1].down]]));
+  expect(trafficAt(resumed,0).points.map(p=>[p.x,p.up,p.down])).toEqual(midway.points.map(p=>[p.x,p.up,p.down]).concat([[1,125,500]]));
   expect(trafficAt(resumed,1)).toEqual(trafficRest(third,resumed.to.scale));
 });
 

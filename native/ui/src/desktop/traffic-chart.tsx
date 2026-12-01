@@ -12,23 +12,39 @@ import type { TrafficFrame, TrafficSample } from './traffic';
  * without moving the layout.
  */
 export function TrafficChart(p: { history: () => TrafficSample[]; compact?: boolean }) {
-  let previous: TrafficSample[] = [], visible: TrafficFrame = trafficRest([]), signature = '', frame = 0, latestSample: TrafficSample | undefined;
+  let previous: TrafficSample[] = [], visible: TrafficFrame = trafficRest([]), signature = '', frame = 0, timer = 0, latestSample: TrafficSample | undefined;
   const display = signal(visible), hover = signal(-1), chartWidth = signal(0);
   const show = (value: TrafficFrame) => { visible = value; display.set(value); };
+  const stop = () => { cancelAnimationFrame(frame); clearTimeout(timer); frame = 0; timer = 0; };
   effect(() => {
     const next = p.history().map(v => ({ up: Math.max(0, Number.isFinite(v.up) ? v.up : 0), down: Math.max(0, Number.isFinite(v.down) ? v.down : 0) }));
     const key = JSON.stringify(next), paused = reduceMotion() || lifecycle() !== 'active';
     latestSample = next[next.length - 1];
-    if (paused) { cancelAnimationFrame(frame); previous = next; signature = key; show(trafficRest(next)); return; }
+    if (paused) { stop(); previous = next; signature = key; show(trafficRest(next)); return; }
     if (key === signature) return;
-    signature = key; cancelAnimationFrame(frame);
+    signature = key; stop();
     const transition = trafficTransition(previous, next, visible); previous = next;
     if (!transition) { show(trafficRest(next)); return; }
-    const start = Date.now();
-    const tick = () => { const t = Math.min(1, (Date.now() - start) / 400); show(trafficAt(transition, t)); if (t < 1) frame = requestAnimationFrame(tick); };
+    const rest = trafficRest(next, transition.to.scale), start = Date.now();
+    const tick = () => {
+      // Whichever clock arrives first cancels the other, so the two stay one step.
+      cancelAnimationFrame(frame); clearTimeout(timer); frame = 0; timer = 0;
+      const t = Math.min(1, (Date.now() - start) / 400);
+      // Land on the real samples. The eased frame is only the slide between them.
+      show(t >= 1 ? rest : trafficAt(transition, t));
+      if (t >= 1) return;
+      frame = requestAnimationFrame(tick);
+      timer = setTimeout(tick, 32);
+    };
+    // Progress 0 already has the new rate, so this commit cannot keep the
+    // previous second on screen until the page is mounted again. Later
+    // frames only move retained samples; a timer covers a display link
+    // that never runs the animation callback.
+    show(trafficAt(transition, 0));
     frame = requestAnimationFrame(tick);
+    timer = setTimeout(tick, 32);
   });
-  cleanup(() => cancelAnimationFrame(frame));
+  cleanup(stop);
   const track = (e: MouseEvent) => {
     const width = chartWidth() - 8;
     if (!(width > 0)) return;
