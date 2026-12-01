@@ -329,6 +329,8 @@ func compareFields(a, b string) int {
 	return 0
 }
 
+// -n ensures LaunchServices starts a fresh instance of the replaced bundle even
+// if asynchronous appDeath teardown for the exited frontend has not finished.
 const installAfterExit = `pid=$1 target=$2 new=$3 work=$4
 shift 4
 trap '' HUP
@@ -339,7 +341,7 @@ fi
 relaunch=
 if [ -e "$work/relaunch" ]; then relaunch=1; fi
 rm -rf "$work"
-if [ -n "$relaunch" ]; then exec /usr/bin/open "$@"; fi
+if [ -n "$relaunch" ]; then exec /usr/bin/open -n "$@"; fi
 `
 
 func stageBundle(work, dir, target string) error {

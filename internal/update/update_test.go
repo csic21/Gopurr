@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -139,5 +140,11 @@ func TestCloseCancelsInFlightCheck(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("check survived app shutdown")
+	}
+}
+
+func TestInstallAfterExitUsesNewInstanceFlag(t *testing.T) {
+	if !strings.Contains(installAfterExit, `/usr/bin/open -n "$@"`) {
+		t.Fatalf("installAfterExit missing -n flag: %q", installAfterExit)
 	}
 }
