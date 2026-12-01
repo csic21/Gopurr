@@ -354,7 +354,7 @@ test("Android cancel stays available while engine status is waiting for startup"
   let releaseStatus: (() => void) | undefined;
   const statusBarrier = new Promise<void>(resolve => { releaseStatus = resolve; });
   let session = { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } };
-  const app = await open("./App.tsx", { locale: "en-US", platform: "android", host: {
+  const app = await open("./App.tsx", { locale: "en-US", platform: "android", clock: {}, host: {
     params: { android: true }, handlers: {
       "engine.dispatch": async (data: unknown) => {
         const request = data as { method: string; params: Record<string, unknown> };
@@ -362,20 +362,21 @@ test("Android cancel stays available while engine status is waiting for startup"
         return { result: await dispatch(request.method, request.params) };
       },
       "android.session": () => session,
-      "android.connect": () => { blocked = true; return session = { ...session, phase: "connecting", generation: 1, busy: true }; },
+      "android.connect": () => session = { ...session, phase: "connecting", generation: 1, busy: true },
       "android.disconnect": () => session = { ...session, phase: "idle", generation: 2, busy: false },
     },
   } });
   await app.waitUntil(() => app.enabled("id:toggle-engine"));
   await app.press("id:toggle-engine");
   await app.waitFor("text:Cancel connection");
-  const refreshing = app.press("id:overview-refresh");
+  blocked = true;
+  const polling = app.clock!.runFor(1600);
   await app.waitUntil(() => waitingForStatus);
   expect(app.enabled("id:toggle-engine")).toBe(true);
   const cancelling = app.press("id:toggle-engine");
   await app.waitUntil(() => app.host.calls().some(c => c.name === "android.disconnect"));
   releaseStatus!();
-  await refreshing;
+  await polling;
   await cancelling;
   await app.waitFor("text:Disconnected");
   expect(app.host.calls().filter(c => c.name === "android.disconnect").length).toBe(1);
