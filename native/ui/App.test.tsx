@@ -1211,3 +1211,22 @@ test("Mobile node editor supports Reality ML-KEM-768 toggle and preserves unknow
     "support-x25519mlkem768": true,
   });
 });
+
+test("parseAdvancedYaml preserves # in values and supports block lists", () => {
+  const res = parseAdvancedYaml([
+    "# leading comment",
+    'quoted: "secret # not a comment" # trailing comment',
+    "unquoted: pass#word # trailing comment",
+    "alpn:",
+    "  - h2",
+    "  - http/1.1",
+  ].join("\n"));
+  expect(res).toEqual({
+    ok: true,
+    value: {
+      quoted: "secret # not a comment",
+      unquoted: "pass#word",
+      alpn: ["h2", "http/1.1"],
+    },
+  });
+});

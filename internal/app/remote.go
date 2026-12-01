@@ -45,6 +45,7 @@ type remoteSettingsState struct {
 	remoteBindIdx      int
 	remotePortDraft    string
 	remoteToken        string
+	remoteTrustProxy   bool
 	remoteTokenVisible bool
 	remoteBusy         bool
 	remoteError        string
@@ -68,6 +69,7 @@ func (a *App) loadRemoteSettings() {
 	a.remoteBindIdx = remoteBindIndex(cfg.Bind)
 	a.remotePortDraft = strconv.Itoa(cfg.Port)
 	a.remoteToken = cfg.Token
+	a.remoteTrustProxy = cfg.TrustProxy
 }
 
 func (a *App) remoteConfigSnapshot() remote.Config {
@@ -94,7 +96,7 @@ func (a *App) remoteDraft() (remote.Config, error) {
 	if port == a.mixedPort() {
 		return remote.Config{}, fmt.Errorf("%s", tr("远程访问端口不能与混合代理端口相同"))
 	}
-	cfg := remote.Config{Enabled: a.remoteEnabled, Bind: bind, Port: port, Token: a.remoteToken}.Normalize()
+	cfg := remote.Config{Enabled: a.remoteEnabled, Bind: bind, Port: port, Token: a.remoteToken, TrustProxy: a.remoteTrustProxy}.Normalize()
 	if err := cfg.Validate(); err != nil {
 		return remote.Config{}, fmt.Errorf("%s", tr("远程访问设置无效"))
 	}
@@ -103,6 +105,9 @@ func (a *App) remoteDraft() (remote.Config, error) {
 
 func (a *App) remoteSettingsDirty() bool {
 	if a.remoteEnabled != a.remoteBase.Enabled {
+		return true
+	}
+	if a.remoteTrustProxy != a.remoteBase.TrustProxy {
 		return true
 	}
 	if !a.remoteEnabled {
@@ -202,6 +207,7 @@ func (a *App) finishRemoteChange(srv *remote.Server, base remote.Config, err err
 		a.remoteBindIdx = remoteBindIndex(base.Bind)
 		a.remotePortDraft = strconv.Itoa(base.Port)
 		a.remoteToken = base.Token
+		a.remoteTrustProxy = base.TrustProxy
 		a.remoteBusy = false
 		a.remoteError = ""
 		if base.Enabled {

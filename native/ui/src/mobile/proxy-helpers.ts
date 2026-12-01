@@ -1,5 +1,8 @@
 import type { GroupEdit, NodeEdit, ParsedProxyNode, ProxyEditorGroup, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
+import { FINGERPRINTS, mergeDiff, NETWORK_TYPES, SS_CIPHERS, stripYamlComment, VMESS_CIPHERS } from "../shared/proxy-common";
+
+export { FINGERPRINTS, mergeDiff, NETWORK_TYPES, SS_CIPHERS, VMESS_CIPHERS };
 
 export const BUILTIN_PROXIES = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "PASS-RULE", "GLOBAL"]);
 
@@ -27,19 +30,6 @@ export const PROTOCOLS: ProtocolMeta[] = [
   { id: "http", label: "HTTP", defaultPort: 8080, supportsTls: true, supportsTransport: false },
 ];
 
-export const SS_CIPHERS = [
-  "aes-128-gcm",
-  "aes-256-gcm",
-  "chacha20-ietf-poly1305",
-  "2022-blake3-aes-128-gcm",
-  "2022-blake3-aes-256-gcm",
-  "2022-blake3-chacha20-poly1305",
-];
-
-export const VMESS_CIPHERS = ["auto", "aes-128-gcm", "chacha20-poly1305", "zero", "none"];
-export const NETWORK_TYPES = ["tcp", "ws", "grpc", "h2", "httpupgrade"];
-export const FINGERPRINTS = ["", "chrome", "firefox", "safari", "ios", "edge", "random"];
-
 export function protocolLabel(type?: string): string {
   const key = String(type ?? "").toLowerCase();
   const found = PROTOCOLS.find(p => p.id === key);
@@ -56,24 +46,6 @@ export function normalizeProtocolId(type?: string): string {
   if (key === "hy2") return "hysteria2";
   if (key === "wg") return "wireguard";
   return key || "vless";
-}
-
-export function mergeDiff(base: unknown, value: unknown): unknown {
-  if (JSON.stringify(base) === JSON.stringify(value)) return undefined;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const baseObj = (base && typeof base === "object" && !Array.isArray(base)) ? base as Record<string, unknown> : {};
-    const valObj = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const key of new Set([...Object.keys(baseObj), ...Object.keys(valObj)])) {
-      if (!(key in valObj)) out[key] = null;
-      else {
-        const diff = mergeDiff(baseObj[key], valObj[key]);
-        if (diff !== undefined) out[key] = diff;
-      }
-    }
-    return Object.keys(out).length ? out : undefined;
-  }
-  return value;
 }
 
 export function cloneEdits(edits?: ProxyEdits | null): ProxyEdits {
@@ -186,15 +158,28 @@ export function parseAdvancedYaml(text: string): { ok: true; value: Record<strin
   }
   const lines = text.split(/\r?\n/);
   const root: Record<string, unknown> = {};
-  const stack: { indent: number; target: Record<string, unknown> }[] = [{ indent: -1, target: root }];
+  const stack: { indent: number; target: Record<string, unknown> | unknown[]; key?: string }[] = [{ indent: -1, target: root }];
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    const clean = rawLine.replace(/#.*$/, "");
+    const clean = stripYamlComment(rawLine);
     if (!clean.trim()) continue;
     const indent = rawLine.search(/\S/);
     const trimmedLine = clean.trim();
+    while (stack.length > 1 && stack[stack.length - 1].indent >= indent) {
+      stack.pop();
+    }
+    const parent = stack[stack.length - 1];
     if (trimmedLine.startsWith("- ")) {
-      return { ok: false, error: tr(`第 ${i + 1} 行：请使用内联数组语法 key: [a, b]`, `Line ${i + 1}: use inline array syntax key: [a, b]`) };
+      const val = parseYamlScalar(trimmedLine.slice(2));
+      if (Array.isArray(parent.target)) {
+        parent.target.push(val);
+      } else if (parent.key && parent.target && typeof parent.target === "object") {
+        if (!Array.isArray(parent.target[parent.key])) parent.target[parent.key] = [];
+        (parent.target[parent.key] as unknown[]).push(val);
+      } else {
+        return { ok: false, error: tr(`第 ${i + 1} 行 YAML 列表缺少父键`, `Line ${i + 1}: YAML list has no parent key`) };
+      }
+      continue;
     }
     const colon = trimmedLine.indexOf(":");
     if (colon <= 0) {
@@ -208,14 +193,21 @@ export function parseAdvancedYaml(text: string): { ok: true; value: Record<strin
     if (key === "name" || key === "server" || key === "port") {
       return { ok: false, error: tr(`请在基础表单中填写 ${key}，不要放入高级覆写`, `Edit "${key}" in Basic info instead of Advanced YAML`) };
     }
-    while (stack.length > 1 && stack[stack.length - 1].indent >= indent) {
-      stack.pop();
+    if (Array.isArray(parent.target)) {
+      return { ok: false, error: tr(`第 ${i + 1} 行 YAML 缩进无效`, `Line ${i + 1}: invalid YAML indentation`) };
     }
-    const current = stack[stack.length - 1].target;
+    const current = parent.target;
     if (rest === "") {
-      const child: Record<string, unknown> = {};
+      let nextIsList = false;
+      for (let j = i + 1; j < lines.length; j++) {
+        const nextClean = stripYamlComment(lines[j]).trim();
+        if (!nextClean) continue;
+        nextIsList = nextClean.startsWith("- ");
+        break;
+      }
+      const child: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
       current[key] = child;
-      stack.push({ indent, target: child });
+      stack.push({ indent, target: child, key });
     } else {
       current[key] = parseYamlScalar(rest);
     }

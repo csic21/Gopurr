@@ -12,6 +12,7 @@ final class DesktopBridge: @unchecked Sendable {
     private var closed = false
     private var lastEvent: UInt64 = 0 // eventsQueue only
     private var pollInFlight = false // lock
+    private var onReadyHandler: (() -> Void)? // lock
 
     private func session() -> (UInt64, Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -19,6 +20,16 @@ final class DesktopBridge: @unchecked Sendable {
     }
 
     init(home: URL) { self.home = home }
+
+    func onReady(_ handler: @escaping () -> Void) {
+        lock.lock()
+        onReadyHandler = handler
+        let ready = !closed && handle != 0
+        lock.unlock()
+        if ready {
+            DispatchQueue.main.async { handler() }
+        }
+    }
 
     func dispatch(_ method: String, _ params: Any?, completion: @escaping (Result<Any, Error>) -> Void) {
         // Menu queries must not wait behind an in-flight subscription download.
@@ -50,14 +61,20 @@ final class DesktopBridge: @unchecked Sendable {
         pollInFlight = true
         lock.unlock()
         eventsQueue.async { [self] in
-            defer { lock.lock(); pollInFlight = false; lock.unlock() }
+            let outcome: Result<[[String: Any]], Error>?
             do {
-                let reply = try call(currentHandle, "host.events", ["after": lastEvent])
+                let reply = try call(currentHandle, "host.events", ["after": lastEvent, "waitMs": 15000])
                 if let error = reply["error"] as? [String: Any] { throw BridgeError(error["message"] as? String ?? "Desktop events unavailable") }
                 let events = reply["result"] as? [[String: Any]] ?? []
                 for event in events { if let id = event["id"] as? NSNumber { lastEvent = max(lastEvent, id.uint64Value) } }
-                completion(.success(events))
-            } catch { if !session().1 { completion(.failure(error)) } }
+                outcome = .success(events)
+            } catch {
+                outcome = session().1 ? nil : .failure(error)
+            }
+            lock.lock()
+            pollInFlight = false
+            lock.unlock()
+            if let outcome { completion(outcome) }
         }
     }
 
@@ -85,8 +102,10 @@ final class DesktopBridge: @unchecked Sendable {
         lock.lock()
         let wasClosed = closed
         if !wasClosed { handle = id.uint64Value }
+        let readyHandler = wasClosed ? nil : onReadyHandler
         lock.unlock()
         if wasClosed { GopurrDesktopClose(id.uint64Value); throw BridgeError("The desktop service is closed") }
+        if let readyHandler { DispatchQueue.main.async { readyHandler() } }
     }
 
     private func call(_ currentHandle: UInt64, _ method: String, _ params: Any?) throws -> [String: Any] {

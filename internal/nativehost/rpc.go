@@ -197,23 +197,27 @@ type Event struct {
 	Value any    `json:"value,omitempty"`
 }
 type Events struct {
-	mu   sync.Mutex
-	next uint64
-	list []Event
+	mu     sync.Mutex
+	next   uint64
+	list   []Event
+	notify chan struct{}
 }
 
 func (e *Events) Add(kind string, value any) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.next++
 	e.list = append(e.list, Event{e.next, kind, value})
 	if len(e.list) > 128 {
 		e.list = e.list[len(e.list)-128:]
 	}
+	if e.notify != nil {
+		close(e.notify)
+		e.notify = nil
+	}
+	e.mu.Unlock()
 }
-func (e *Events) Since(after uint64) []Event {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+
+func (e *Events) sinceLocked(after uint64) []Event {
 	out := []Event{}
 	for _, v := range e.list {
 		if v.ID > after {
@@ -221,6 +225,38 @@ func (e *Events) Since(after uint64) []Event {
 		}
 	}
 	return out
+}
+
+func (e *Events) Since(after uint64) []Event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sinceLocked(after)
+}
+
+// WaitSince returns immediately if events newer than after already exist, or
+// waits up to timeout for a new event or context cancellation.
+func (e *Events) WaitSince(ctx context.Context, after uint64, timeout time.Duration) []Event {
+	e.mu.Lock()
+	if out := e.sinceLocked(after); len(out) > 0 || timeout <= 0 {
+		e.mu.Unlock()
+		return out
+	}
+	if e.notify == nil {
+		e.notify = make(chan struct{})
+	}
+	ch := e.notify
+	e.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return e.Since(after)
+	case <-timer.C:
+		return e.Since(after)
+	case <-ctx.Done():
+		return []Event{}
+	}
 }
 
 // A socket or bearer credential must live in a private session directory.

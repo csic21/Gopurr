@@ -209,3 +209,62 @@ func TestRemoteDefaultScopeAndUnsavedState(t *testing.T) {
 		t.Fatal("migration changed explicit listener scope")
 	}
 }
+
+func TestRemoteSavePreservesTrustProxy(t *testing.T) {
+	prevRunOnMain := runOnMain
+	runOnMain = func(fn func()) {
+		mainGate.Lock()
+		defer mainGate.Unlock()
+		fn()
+	}
+	t.Cleanup(func() { runOnMain = prevRunOnMain })
+
+	port := freeTCPPort(t)
+	path := filepath.Join(t.TempDir(), "remote.json")
+	initial := remote.Config{
+		Enabled:    true,
+		Bind:       "127.0.0.1",
+		Port:       port,
+		Token:      "persisted-token-1234",
+		TrustProxy: true,
+	}
+	if err := initial.Save(path); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &App{ov: patch.Default(), remotePath: path}
+	a.loadRemoteSettings()
+	if !a.remoteTrustProxy {
+		t.Fatal("loadRemoteSettings did not populate remoteTrustProxy")
+	}
+	draft, err := a.remoteDraft()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !draft.TrustProxy {
+		t.Fatalf("remoteDraft lost TrustProxy: %+v", draft)
+	}
+
+	if _, err := a.NativeCall(t.Context(), "desktop.remote.save", []byte(fmt.Sprintf(`{"enabled":true,"bind":"127.0.0.1","port":%d}`, port))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 3*time.Second, func() bool {
+		var ready bool
+		runOnMain(func() {
+			ready = !a.remoteBusy && a.remoteServerSnapshot() != nil
+		})
+		return ready
+	})
+	defer a.stopRemoteServer()
+
+	if !a.remoteConfigSnapshot().TrustProxy {
+		t.Fatalf("in-memory config lost TrustProxy: %+v", a.remoteConfigSnapshot())
+	}
+	reloaded, err := remote.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.TrustProxy {
+		t.Fatalf("persisted config lost TrustProxy: %+v", reloaded)
+	}
+}

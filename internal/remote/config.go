@@ -31,10 +31,11 @@ const (
 // credential and is written with the same private-file rules as the kernel
 // secret.
 type Config struct {
-	Enabled bool   `json:"enabled"`
-	Bind    string `json:"bind"`
-	Port    int    `json:"port"`
-	Token   string `json:"token"`
+	Enabled    bool   `json:"enabled"`
+	Bind       string `json:"bind"`
+	Port       int    `json:"port"`
+	Token      string `json:"token"`
+	TrustProxy bool   `json:"trustProxy,omitempty"`
 }
 
 func DefaultConfig() Config {

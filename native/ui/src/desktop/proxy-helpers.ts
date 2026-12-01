@@ -1,4 +1,7 @@
 import { tr } from "./i18n";
+import { FINGERPRINTS as SHARED_FINGERPRINTS, mergeDiff, SS_CIPHERS, stripYamlComment, VMESS_CIPHERS } from "../shared/proxy-common";
+
+export { mergeDiff, SS_CIPHERS, VMESS_CIPHERS };
 
 export const BUILTIN_PROXIES = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]);
 
@@ -18,18 +21,6 @@ export const PROTOCOLS = [
   { value: "http", title: "HTTP" },
 ] as const;
 
-export const SS_CIPHERS = [
-  "aes-128-gcm",
-  "aes-256-gcm",
-  "chacha20-ietf-poly1305",
-  "2022-blake3-aes-128-gcm",
-  "2022-blake3-aes-256-gcm",
-  "2022-blake3-chacha20-poly1305",
-  "none",
-];
-
-export const VMESS_CIPHERS = ["auto", "aes-128-gcm", "chacha20-poly1305", "none"];
-
 export const TRANSPORTS = [
   { value: "tcp", title: "TCP" },
   { value: "ws", title: "WebSocket (WS)" },
@@ -38,32 +29,21 @@ export const TRANSPORTS = [
   { value: "httpupgrade", title: "HTTPUpgrade" },
 ];
 
-export const FINGERPRINTS = [
-  { value: "", title: "Default" },
-  { value: "chrome", title: "Chrome" },
-  { value: "firefox", title: "Firefox" },
-  { value: "safari", title: "Safari" },
-  { value: "ios", title: "iOS" },
-  { value: "android", title: "Android" },
-  { value: "edge", title: "Edge" },
-  { value: "random", title: "Random" },
-];
+const FINGERPRINT_TITLES: Record<string, string> = {
+  "": "Default",
+  chrome: "Chrome",
+  firefox: "Firefox",
+  safari: "Safari",
+  ios: "iOS",
+  android: "Android",
+  edge: "Edge",
+  random: "Random",
+};
 
-export function mergeDiff(base: any, value: any): any {
-  if (JSON.stringify(base) === JSON.stringify(value)) return undefined;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const out: Record<string, any> = {};
-    for (const key of new Set([...Object.keys(base ?? {}), ...Object.keys(value)])) {
-      if (!(key in value)) out[key] = null;
-      else {
-        const d = mergeDiff(base?.[key], value[key]);
-        if (d !== undefined) out[key] = d;
-      }
-    }
-    return Object.keys(out).length ? out : undefined;
-  }
-  return value;
-}
+export const FINGERPRINTS = SHARED_FINGERPRINTS.map((value) => ({
+  value,
+  title: FINGERPRINT_TITLES[value] ?? value,
+}));
 
 export interface StructuredNodeForm {
   type: string;
@@ -149,8 +129,8 @@ export function parseSimpleYaml(text: string): Record<string, any> {
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    const withoutComment = rawLine.replace(/\s+#.*$/, "");
-    if (!withoutComment.trim() || withoutComment.trim().startsWith("#")) continue;
+    const withoutComment = stripYamlComment(rawLine);
+    if (!withoutComment.trim()) continue;
     const indent = rawLine.search(/\S/);
     const content = withoutComment.trim();
 

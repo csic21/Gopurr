@@ -448,3 +448,163 @@ func TestConfigFileIsPrivate(t *testing.T) {
 		t.Fatalf("mode = %o", info.Mode().Perm())
 	}
 }
+
+func TestTrustProxyRateLimitAndSecureCookie(t *testing.T) {
+	host := &stubHost{mode: "rule", language: "en"}
+	srv := New(Config{Enabled: true, Bind: "127.0.0.1", Port: 7899, Token: "secret-token-123456", TrustProxy: true}, host)
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+	client := &http.Client{}
+
+	doLogin := func(token, xff, proto string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"`+token+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Exhaust attempts for client A even when it spoofs a different leftmost XFF hop.
+	for i := 0; i < 4; i++ {
+		resp := doLogin("wrong", fmt.Sprintf("198.51.100.%d, 203.0.113.10", i+1), "https")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d", i, resp.StatusCode)
+		}
+	}
+	resp := doLogin("wrong", "198.51.100.99, 203.0.113.10", "https")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("client A 5th attempt status = %d, want 429", resp.StatusCode)
+	}
+
+	// Client B behind the same local reverse proxy is unaffected and receives Secure cookie over X-Forwarded-Proto: https.
+	resp = doLogin("secret-token-123456", "203.0.113.20", "https")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("client B login status = %d, want 200", resp.StatusCode)
+	}
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("expected Secure cookie behind trusted HTTPS proxy, got %+v", cookies)
+	}
+}
+
+func TestUntrustedProxyIgnoresForwardedHeaders(t *testing.T) {
+	_, _, httpSrv, client := newTestServer(t)
+	req, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"secret-token-123456"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-For", "203.0.113.30")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || cookies[0].Secure {
+		t.Fatalf("untrusted proxy should ignore X-Forwarded-Proto, got %+v", cookies)
+	}
+}
+
+func TestTrustProxyMultiHeaderAndRightmostProto(t *testing.T) {
+	host := &stubHost{mode: "rule", language: "en"}
+	srv := New(Config{Enabled: true, Bind: "127.0.0.1", Port: 7899, Token: "secret-token-123456", TrustProxy: true}, host)
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+	client := &http.Client{}
+
+	// Multiple X-Forwarded-For headers: proxy appends its own header after a spoofed client header.
+	for i := 0; i < 4; i++ {
+		req, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"wrong"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Add("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+		req.Header.Add("X-Forwarded-For", "203.0.113.40")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d", i, resp.StatusCode)
+		}
+	}
+	req, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"wrong"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Add("X-Forwarded-For", "198.51.100.250")
+	req.Header.Add("X-Forwarded-For", "203.0.113.40")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("5th attempt status = %d, want 429", resp.StatusCode)
+	}
+
+	// XFF containing only loopback must not fall back to a spoofed X-Real-IP.
+	req2, err := http.NewRequest(http.MethodGet, httpSrv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2.RemoteAddr = "127.0.0.1:12345"
+	req2.Header.Set("X-Forwarded-For", "127.0.0.1")
+	req2.Header.Set("X-Real-IP", "203.0.113.55")
+	if got := clientIP(req2, true); got != "127.0.0.1" {
+		t.Fatalf("clientIP with loopback XFF and X-Real-IP = %q, want 127.0.0.1", got)
+	}
+
+	// Rightmost X-Forwarded-Proto wins when earlier values are spoofed.
+	req3, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"secret-token-123456"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Forwarded-For", "203.0.113.41")
+	req3.Header.Set("X-Forwarded-Proto", "https, http")
+	resp3, err := client.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp3.Body.Close()
+	if cookies := resp3.Cookies(); len(cookies) != 1 || cookies[0].Secure {
+		t.Fatalf("expected non-Secure cookie for 'https, http', got %+v", cookies)
+	}
+
+	req4, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/login", strings.NewReader(`{"token":"secret-token-123456"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req4.Header.Set("Content-Type", "application/json")
+	req4.Header.Set("X-Forwarded-For", "203.0.113.42")
+	req4.Header.Add("X-Forwarded-Proto", "http")
+	req4.Header.Add("X-Forwarded-Proto", "https")
+	resp4, err := client.Do(req4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp4.Body.Close()
+	if cookies := resp4.Cookies(); len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("expected Secure cookie for rightmost https header, got %+v", cookies)
+	}
+}

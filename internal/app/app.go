@@ -187,6 +187,8 @@ type App struct {
 
 	smu          sync.Mutex
 	svc          ui.Services
+	bgCtx        context.Context
+	stopBg       context.CancelFunc
 	ticking      bool
 	booted       bool
 	windowHidden atomic.Bool
@@ -437,15 +439,37 @@ func (a *App) View(c *ui.Context) {
 	}
 }
 
+func (a *App) backgroundContext() context.Context {
+	a.bmu.Lock()
+	defer a.bmu.Unlock()
+	if a.bgCtx == nil || a.bgCtx.Err() != nil {
+		a.bgCtx, a.stopBg = context.WithCancel(context.Background())
+	}
+	return a.bgCtx
+}
+
+func (a *App) stopBackgroundLoops() {
+	a.bmu.Lock()
+	stop := a.stopBg
+	a.stopBg = nil
+	a.bgCtx = nil
+	a.bmu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	a.ticking = false
+}
+
 // StartBackground starts the proxy and maintenance loops without creating a window.
 func (a *App) StartBackground() {
 	if a.shutdownPending.Load() || a.initErr != "" || a.k == nil {
 		return
 	}
+	bgCtx := a.backgroundContext()
 	if !a.ticking {
 		a.ticking = true
-		go a.sampleLoop()
-		go a.kernelHealthLoop()
+		go a.sampleLoop(bgCtx)
+		go a.kernelHealthLoop(bgCtx)
 	}
 	if !a.booted {
 		a.booted = true
@@ -453,7 +477,7 @@ func (a *App) StartBackground() {
 			a.meshClient.Start()
 		}
 		a.k.WatchLogs()
-		go a.autoUpdateLoop()
+		go a.autoUpdateLoop(bgCtx)
 		a.startSoftwareUpdates()
 		if err := sysproxy.Recover(a.proxyController()); err != nil {
 			a.setSysErr(err.Error())
@@ -515,11 +539,16 @@ func (a *App) StartupNeedsAttention() bool {
 	return a.initErr != "" || a.k == nil || !a.k.RunningCached() || a.tunErrText() != "" || a.sysErrText() != "" || a.shortcutError != ""
 }
 
-func (a *App) sampleLoop() {
+func (a *App) sampleLoop(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	tick := 0
-	for range t.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 		tick++
 		if tick%3 == 0 {
 			runOnMain(func() { a.reconcileMeshRoutes(); a.reconcileMeshPreparation() })
@@ -1116,68 +1145,13 @@ func (a *App) startKernelAsyncWithForce(after func(ok bool), force bool) {
 	}()
 }
 
+var mainGate sync.Mutex
+
 // runOnMain serializes model mutations. Tests replace it with an inline call.
-var runOnMain = func(fn func()) { mainGate.do(fn) }
-
-type mainGateT struct {
-	mu    sync.Mutex
-	cv    *sync.Cond
-	owner uint64
-	depth int
-}
-
-var mainGate = func() *mainGateT {
-	g := &mainGateT{}
-	g.cv = sync.NewCond(&g.mu)
-	return g
-}()
-
-func (g *mainGateT) do(fn func()) {
-	id := goroutineID()
-	g.mu.Lock()
-	if g.depth > 0 && g.owner == id {
-		g.depth++
-		g.mu.Unlock()
-		defer func() {
-			g.mu.Lock()
-			g.depth--
-			if g.depth == 0 {
-				g.cv.Broadcast()
-			}
-			g.mu.Unlock()
-		}()
-		fn()
-		return
-	}
-	for g.depth > 0 {
-		g.cv.Wait()
-	}
-	g.owner = id
-	g.depth = 1
-	g.mu.Unlock()
-	defer func() {
-		g.mu.Lock()
-		g.depth = 0
-		g.cv.Broadcast()
-		g.mu.Unlock()
-	}()
+var runOnMain = func(fn func()) {
+	mainGate.Lock()
+	defer mainGate.Unlock()
 	fn()
-}
-
-func goroutineID() uint64 {
-	var buf [64]byte
-	n := runtime.Stack(buf[:], false)
-	var id uint64
-	for _, c := range buf[:n] {
-		if c < '0' || c > '9' {
-			if id > 0 {
-				break
-			}
-			continue
-		}
-		id = id*10 + uint64(c-'0')
-	}
-	return id
 }
 
 // RunOnMain runs fn on the desktop model thread.
@@ -1549,16 +1523,18 @@ func (a *App) addSubscription() {
 		_, err := a.importManagedProfile(func(accept func(profile.Profile, []byte) error) (profile.Profile, error) {
 			return a.store.AddChecked(url, name, accept)
 		})
-		a.bmu.Lock()
-		a.subBusy = false
-		if err != nil {
-			a.subErr = err.Error()
-		}
-		a.bmu.Unlock()
-		if err == nil {
-			a.subURL, a.subName = "", ""
-		}
-		a.invalidate()
+		runOnMain(func() {
+			a.bmu.Lock()
+			a.subBusy = false
+			if err != nil {
+				a.subErr = err.Error()
+			}
+			a.bmu.Unlock()
+			if err == nil {
+				a.subURL, a.subName = "", ""
+			}
+			a.invalidate()
+		})
 	}()
 }
 
@@ -1795,11 +1771,16 @@ rules:
 // ---------- 订阅自动更新 ----------
 
 // autoUpdateLoop wakes once a minute and refreshes subscriptions when their
-// interval has passed. It runs for the life of the process.
-func (a *App) autoUpdateLoop() {
+// interval has passed, exiting cleanly when the app shuts down.
+func (a *App) autoUpdateLoop(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 		a.maybeAutoUpdate()
 	}
 }

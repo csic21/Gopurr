@@ -167,7 +167,7 @@ func (s *Server) withSession(next func(http.ResponseWriter, *http.Request, sessi
 		}
 		sess, ok := s.auth.get(cookie.Value)
 		if !ok {
-			clearSessionCookie(w, r)
+			clearSessionCookie(w, r, s.cfg.TrustProxy)
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -194,7 +194,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "cross-origin request rejected")
 		return
 	}
-	ip := requestIP(r)
+	ip := clientIP(r, s.cfg.TrustProxy)
 	if ok, wait := s.auth.loginAllowed(ip); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds()+0.5)))
 		writeError(w, http.StatusTooManyRequests, "too many attempts")
@@ -230,7 +230,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil,
+		Secure:   isSecureRequest(r, s.cfg.TrustProxy),
 		MaxAge:   int(sessionTTL / time.Second),
 	})
 	s.audit(r, "login")
@@ -254,19 +254,19 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ session)
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		s.auth.delete(cookie.Value)
 	}
-	clearSessionCookie(w, r)
+	clearSessionCookie(w, r, s.cfg.TrustProxy)
 	s.audit(r, "logout")
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+func clearSessionCookie(w http.ResponseWriter, r *http.Request, trustProxy bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil,
+		Secure:   isSecureRequest(r, trustProxy),
 		MaxAge:   -1,
 	})
 }
@@ -332,7 +332,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) audit(r *http.Request, action string) {
-	log.Printf("remote web: %s from %s", action, requestIP(r))
+	log.Printf("remote web: %s from %s", action, clientIP(r, s.cfg.TrustProxy))
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {

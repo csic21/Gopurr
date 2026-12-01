@@ -113,12 +113,17 @@ func healthDuringWork(h kernel.Health, profile bool) kernel.Health {
 	return h
 }
 
-func (a *App) kernelHealthLoop() {
+func (a *App) kernelHealthLoop(ctx context.Context) {
 	t := time.NewTicker(kernelHealthInterval)
 	defer t.Stop()
 	var w kernelHealthWatch
 	var tunWatch kernelHealthWatch
-	for range t.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 		if a.shutdownPending.Load() {
 			continue
 		}

@@ -212,6 +212,24 @@ func desktopAlreadyRunning(home string) []byte {
 	return body
 }
 
+func desktopCallTimeout(method string, params json.RawMessage) time.Duration {
+	if method != "host.events" {
+		return 155 * time.Second
+	}
+	var p struct {
+		WaitMs int `json:"waitMs"`
+	}
+	if len(params) > 0 && json.Unmarshal(params, &p) == nil && p.WaitMs > 0 {
+		wait := time.Duration(p.WaitMs) * time.Millisecond
+		if wait > 20*time.Second {
+			wait = 20 * time.Second
+		}
+		return wait + 5*time.Second
+	}
+	// Short non-blocking polls never wait for UI/network work in the backend.
+	return 2 * time.Second
+}
+
 //export GopurrDesktopCall
 func GopurrDesktopCall(handle C.uint64_t, request *C.char) *C.char {
 	return returnedString(func() []byte {
@@ -225,12 +243,7 @@ func GopurrDesktopCall(handle C.uint64_t, request *C.char) *C.char {
 		if request == nil || json.Unmarshal([]byte(C.GoString(request)), &r) != nil || r.Method == "" {
 			return failure("invalid_request", "A desktop request is required")
 		}
-		timeout := 155 * time.Second
-		if r.Method == "host.events" {
-			// Polling never waits for UI/network work in the backend. Bound a
-			// stalled transport so activation and graceful quit can retry.
-			timeout = 2 * time.Second
-		}
+		timeout := desktopCallTimeout(r.Method, r.Params)
 		ctx, cancel := context.WithTimeout(p.ctx, timeout)
 		defer cancel()
 		b, err := nativehost.Call(ctx, p.socket, p.token, r.Method, r.Params)

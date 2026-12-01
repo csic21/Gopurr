@@ -97,6 +97,33 @@ func TestEventsRetryAndBoundedRetention(t *testing.T) {
 	}
 }
 
+func TestEventsWaitSinceWakesOnAddAndCancels(t *testing.T) {
+	e := &Events{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	gotCh := make(chan []Event, 1)
+	go func() {
+		gotCh <- e.WaitSince(ctx, 0, 5*time.Second)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	e.Add("show", "overview")
+	select {
+	case got := <-gotCh:
+		if len(got) != 1 || got[0].ID != 1 || got[0].Kind != "show" {
+			t.Fatalf("WaitSince wake = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("WaitSince did not wake on Add")
+	}
+
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if got := e.WaitSince(cancelCtx, 1, 5*time.Second); len(got) != 0 {
+		t.Fatalf("canceled WaitSince = %+v", got)
+	}
+}
+
 func TestClientDisconnectCancelsHandler(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "gp-cancel-")
 	if err != nil {

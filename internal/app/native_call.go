@@ -267,7 +267,7 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 			if cfg.Bind != "127.0.0.1" && cfg.Bind != "0.0.0.0" {
 				return nil, errors.New("choose localhost or LAN listen address")
 			}
-			a.remoteEnabled, a.remoteBindIdx, a.remotePortDraft, a.remoteToken = cfg.Enabled, remoteBindIndex(cfg.Bind), strconv.Itoa(cfg.Port), cfg.Token
+			a.remoteEnabled, a.remoteBindIdx, a.remotePortDraft, a.remoteToken, a.remoteTrustProxy = cfg.Enabled, remoteBindIndex(cfg.Bind), strconv.Itoa(cfg.Port), cfg.Token, cfg.TrustProxy
 			a.remoteError = ""
 			a.requestRemoteSettings()
 			if a.remoteError != "" {
@@ -651,6 +651,33 @@ func (a *App) nativeSaveNetwork(ctx context.Context, p map[string]json.RawMessag
 	})
 }
 
+// newNativeWorker builds an isolated worker App from immutable snapshots on
+// the main thread so background transactions and offline previews share one
+// consistent initialization path instead of ad-hoc partial struct literals.
+func (a *App) newNativeWorker(withRuntime bool) *App {
+	ov := a.ov
+	if withRuntime {
+		ov = a.runtimeOverrides()
+	}
+	w := &App{
+		k:         a.k,
+		mgr:       a.mgr,
+		store:     a.store,
+		ov:        ov,
+		ovPath:    a.ovPath,
+		cfgText:   a.cfgText,
+		cfgPath:   a.cfgPath,
+		dir:       a.dir,
+		modeToken: a.modeToken,
+		prefs:     a.Prefs(),
+		prefsPath: a.prefsPath,
+		delays:    map[string]uint16{},
+	}
+	w.meshClient = a.meshClient
+	w.meshReservedPort.Store(a.meshReservedPort.Load())
+	return w
+}
+
 // Build a worker model from immutable snapshots. It shares only the locked
 // profile store and kernel client; private editor/cache fields stay isolated.
 // The real model's busy gate excludes imports, auto refreshes and switches for
@@ -665,8 +692,7 @@ func (a *App) nativeModelJob(ctx context.Context, fn func(*App) (any, error), pu
 			return nil, errors.New(tr("网络操作进行中，请稍后重试"))
 		}
 		a.networkGeneration.Add(1)
-		worker = &App{k: a.k, mgr: a.mgr, store: a.store, ov: a.runtimeOverrides(), ovPath: a.ovPath, cfgText: a.cfgText, cfgPath: a.cfgPath, dir: a.dir, modeToken: a.modeToken}
-		worker.meshClient = a.meshClient
+		worker = a.newNativeWorker(true)
 		return nil, nil
 	})
 	if err != nil {
@@ -858,7 +884,7 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &App{store: a.store, ov: a.ov, cfgText: a.cfgText}
+	w := a.newNativeWorker(false)
 	w.openProfileProxyEditor(id)
 	if !w.showProxyEditor {
 		return nil, errors.New("cannot load proxy editor: " + w.notice)

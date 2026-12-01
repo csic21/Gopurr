@@ -200,6 +200,64 @@ func requestIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
+func isLoopbackIP(raw string) bool {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	return ip != nil && ip.IsLoopback()
+}
+
+// clientIP resolves the caller IP for rate limiting and audit logs. Forwarded
+// headers are honored only when TrustProxy is enabled AND the direct peer is a
+// loopback reverse proxy. Walking X-Forwarded-For from right to left prevents
+// clients from spoofing earlier hops to bypass rate limiting.
+func clientIP(r *http.Request, trustProxy bool) string {
+	remote := requestIP(r)
+	if !trustProxy || !isLoopbackIP(remote) {
+		return remote
+	}
+	xffHeaders := r.Header.Values("X-Forwarded-For")
+	hasXFF := false
+	for i := len(xffHeaders) - 1; i >= 0; i-- {
+		if strings.TrimSpace(xffHeaders[i]) != "" {
+			hasXFF = true
+		}
+		parts := strings.Split(xffHeaders[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			candidate := strings.TrimSpace(parts[j])
+			if ip := net.ParseIP(candidate); ip != nil && !ip.IsLoopback() {
+				return ip.String()
+			}
+		}
+	}
+	if !hasXFF {
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	return remote
+}
+
+func isSecureRequest(r *http.Request, trustProxy bool) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !trustProxy || !isLoopbackIP(requestIP(r)) {
+		return false
+	}
+	protoHeaders := r.Header.Values("X-Forwarded-Proto")
+	for i := len(protoHeaders) - 1; i >= 0; i-- {
+		parts := strings.Split(protoHeaders[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			candidate := strings.TrimSpace(parts[j])
+			if candidate != "" {
+				return strings.EqualFold(candidate, "https")
+			}
+		}
+	}
+	return false
+}
+
 func sameOrigin(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {

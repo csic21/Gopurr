@@ -101,3 +101,21 @@ func TestDesktopHomePreflightWaitsForRelaunchAndRejectsOtherLiveModel(t *testing
 		t.Fatal("live model was not rejected clearly", err)
 	}
 }
+
+func TestDesktopCallTimeoutForHostEventsLongPoll(t *testing.T) {
+	if got := desktopCallTimeout("desktop.snapshot", nil); got != 155*time.Second {
+		t.Fatalf("non-event timeout = %v, want 155s", got)
+	}
+	if got := desktopCallTimeout("host.events", nil); got != 2*time.Second {
+		t.Fatalf("empty host.events timeout = %v, want 2s", got)
+	}
+	if got := desktopCallTimeout("host.events", json.RawMessage(`{"after":1}`)); got != 2*time.Second {
+		t.Fatalf("non-waiting host.events timeout = %v, want 2s", got)
+	}
+	if got := desktopCallTimeout("host.events", json.RawMessage(`{"after":1,"waitMs":15000}`)); got != 20*time.Second {
+		t.Fatalf("15s long-poll timeout = %v, want 20s", got)
+	}
+	if got := desktopCallTimeout("host.events", json.RawMessage(`{"after":1,"waitMs":60000}`)); got != 25*time.Second {
+		t.Fatalf("clamped long-poll timeout = %v, want 25s", got)
+	}
+}

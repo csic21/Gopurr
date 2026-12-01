@@ -19,7 +19,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private(set) var engine: EngineBridge?
     private(set) var desktop: DesktopBridge?
     private(set) var home: URL?
-    private var eventTimer: Timer?
     var onDesktopEvent: (([String: Any]) -> Void)?
     private var quitting = false
     weak var mainScene: UIWindowScene?
@@ -62,30 +61,48 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                     self?.handleTrayAction(String(cString: action))
                 } != 0
             }
-            eventTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-                desktop.poll { result in
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        switch result {
-                        case .success(let events): for event in events {
-                            if event["kind"] as? String == "show" {
-                                if let page = (event["value"] as? [String:Any])?["page"] as? String { self.lastPage = page }
-                                self.showDesktop()
-                            }
-                            if event["kind"] as? String == "prefs", let prefs = event["value"] as? [String: Any] { self.applyPreferences(prefs) }
-                            self.onDesktopEvent?(event)
-                            if event["kind"] as? String == "quit" {
-                                // The backend's updater owns relaunch after replacement.
-                                exit(0)
-                            }
+            desktop.onReady { [weak self] in
+                self?.pollDesktopEvents()
+            }
+        }
+        return true
+    }
+
+    private func pollDesktopEvents() {
+        guard let desktop else { return }
+        let started = Date()
+        desktop.poll { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch result {
+                case .success(let events):
+                    for event in events {
+                        if event["kind"] as? String == "show" {
+                            if let page = (event["value"] as? [String:Any])?["page"] as? String { self.lastPage = page }
+                            self.showDesktop()
                         }
-                        case .failure(let error): self.onDesktopEvent?(["kind":"error", "value":error.localizedDescription])
+                        if event["kind"] as? String == "prefs", let prefs = event["value"] as? [String: Any] { self.applyPreferences(prefs) }
+                        self.onDesktopEvent?(event)
+                        if event["kind"] as? String == "quit" {
+                            // The backend's updater owns relaunch after replacement.
+                            exit(0)
                         }
+                    }
+                    if events.isEmpty && Date().timeIntervalSince(started) < 0.2 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                            self?.pollDesktopEvents()
+                        }
+                    } else {
+                        self.pollDesktopEvents()
+                    }
+                case .failure(let error):
+                    self.onDesktopEvent?(["kind":"error", "value":error.localizedDescription])
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        self?.pollDesktopEvents()
                     }
                 }
             }
         }
-        return true
     }
 
     private func handleTrayAction(_ action: String) {

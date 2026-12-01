@@ -146,6 +146,7 @@ func (a *App) applyShutdownResult(result shutdownResult) {
 	a.setSysErr("")
 	a.cancelDelayTest()
 	a.cancelDiagnostics()
+	a.stopBackgroundLoops()
 	a.shutdown.ready = true
 }
 

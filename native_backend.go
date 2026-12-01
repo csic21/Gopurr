@@ -138,10 +138,8 @@ func runNativeBackend(args []string) error {
 	}
 	defer stopInstance()
 	a.SetPrefsHook(func(p app.Prefs) {
-		app.RunOnMain(func() {
-			app.ConfigureLanguages(p)
-			events.Add("prefs", p)
-		})
+		app.ConfigureLanguages(p)
+		events.Add("prefs", p)
 	})
 	var quitOnce sync.Once
 	stopped := make(chan struct{})
@@ -207,9 +205,9 @@ func runNativeBackend(args []string) error {
 		})
 	}
 	requestStop = func() {
-		done := make(chan error, 1)
-		app.RunOnMain(func() { beginShutdown(done) })
 		go func() {
+			done := make(chan error, 1)
+			app.RunOnMain(func() { beginShutdown(done) })
 			if err := <-done; err != nil {
 				log.Printf("native quit canceled: %v", err)
 				events.Add("error", err.Error())
@@ -276,10 +274,18 @@ func runNativeBackend(args []string) error {
 			}
 		case "host.events":
 			var p struct {
-				After uint64 `json:"after"`
+				After  uint64 `json:"after"`
+				WaitMs int    `json:"waitMs"`
 			}
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
+			}
+			if p.WaitMs > 0 {
+				wait := time.Duration(p.WaitMs) * time.Millisecond
+				if wait > 20*time.Second {
+					wait = 20 * time.Second
+				}
+				return events.WaitSince(ctx, p.After, wait), nil
 			}
 			return events.Since(p.After), nil
 		case "host.shutdown":

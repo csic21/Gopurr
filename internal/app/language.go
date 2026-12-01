@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	ui "gopurr/internal/appui"
 
@@ -18,16 +19,24 @@ const (
 
 var languages = []string{LanguageSystem, LanguageChinese, LanguageEnglish}
 
-var localeFunc = func() string { return LanguageChinese }
+var (
+	localeMu   sync.RWMutex
+	localeFunc = func() string { return LanguageChinese }
+)
 
 func SetLocaleFunc(fn func() string) {
 	if fn != nil {
+		localeMu.Lock()
 		localeFunc = fn
+		localeMu.Unlock()
 	}
 }
 
 func currentLocale() string {
-	lang := localeFunc()
+	localeMu.RLock()
+	fn := localeFunc
+	localeMu.RUnlock()
+	lang := fn()
 	if lang == "" || lang == LanguageSystem {
 		return MatchLanguage(nil)
 	}

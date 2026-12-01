@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.75
+
+- 并发与生命周期加固：将主线程串行门从解析 `runtime.Stack()` 的可重入锁改为标准 `sync.Mutex`，消除 `native_backend` 中两处嵌套重入路径并为语言读取加锁；修复异步添加订阅时的字段写竞态，为采样、内核健康检查和订阅自动更新循环接入 `context` 退出机制，并统一后台事务 worker 的快照构造。
+- 远程 Web 控制台反代支持：新增可选且默认关闭的 `trustProxy` 配置项，仅在显式启用且来源为本机回环反代时，按 `X-Forwarded-For` 最右非回环 IP 隔离登录限流并结合 `X-Forwarded-Proto: https` 设置会话 Cookie 的 `Secure` 标记。
+- macOS 原生事件长轮询：为 `nativehost.Events` 与 `host.events` 新增可选 `waitMs` 阻塞唤醒能力，将 macOS 宿主事件监听从 400ms 高频轮询切换为 15 秒长轮询，降低后台空闲唤醒同时即时投递事件。
+- 统一双端节点 YAML 辅助逻辑：抽离 `native/ui/src/shared/proxy-common.ts` 复用协议常量、`mergeDiff` 与引号感知的 `stripYamlComment`，修复移动端高级 YAML 去注释截断含 `#` 配置值的问题并补齐块级列表支持。
+
 ## 0.6.74
 
 - 修复移动端节点页底部空白（将 7 个关闭态 `BottomSheet` 移出带 `gap` 的外层容器），并同步排查修正桌面端同级 `Modal` 与移动端节点/策略组编辑页底部保存栏在收起键盘时的内边距。
