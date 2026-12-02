@@ -285,6 +285,30 @@ func (b *Embedded) Connect(ctx context.Context) (auth string, retErr error) {
 	return s.AuthURL, nil
 }
 
+// HandleNetworkChange updates platform netmon hints and, when an active mesh
+// session's sockets or DERP path may have been invalidated by a link/VPN
+// transition, cleanly rebinds the embedded tsnet server.
+func (b *Embedded) HandleNetworkChange(ctx context.Context, change NetworkChange) (bool, error) {
+	updatePlatformNetwork(change.InterfaceName, change.Gateway)
+	b.mu.Lock()
+	n := b.node
+	b.mu.Unlock()
+	if n == nil || change.Reason == "network_lost" {
+		return false, nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	st, err := n.lc.Status(probeCtx)
+	cancel()
+	if err == nil && st.BackendState == "NeedsLogin" {
+		return false, nil
+	}
+	if !change.ForceRebind && err == nil && st.BackendState == "Running" && st.Self != nil && st.Self.Online && len(st.Health) == 0 {
+		return false, nil
+	}
+	_, err = b.Connect(ctx)
+	return err == nil, err
+}
+
 func safePrefs(running, shields bool) *ipn.MaskedPrefs {
 	return &ipn.MaskedPrefs{Prefs: ipn.Prefs{ControlURL: controlURL, WantRunning: running, ShieldsUp: shields},
 		ControlURLSet: true, WantRunningSet: true, ShieldsUpSet: true, CorpDNSSet: true, RouteAllSet: true,

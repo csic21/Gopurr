@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"gopurr/internal/localize"
 	"gopurr/internal/securefs"
@@ -13,10 +14,11 @@ import (
 // Session recovery is kept platform independent so crashes, takeover, foreign
 // proxy changes and failed writes can be tested without touching OS settings.
 type proxySessionJournal struct {
-	Owner    int
-	Started  uint64
-	Original State
-	Owned    []State
+	Owner        int
+	Started      uint64
+	HandoffUntil int64 `json:",omitempty"`
+	Original     State
+	Owned        []State
 }
 
 func (j proxySessionJournal) owns(current State) bool {
@@ -37,7 +39,15 @@ type sessionController struct {
 	lock    func() (func(), error)
 	alive   func(int, uint64) bool
 	watch   func() error
+	now     func() time.Time
 	watched bool
+}
+
+func (c *sessionController) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 func (c *sessionController) load() (*proxySessionJournal, error) {
@@ -205,5 +215,97 @@ func (c *sessionController) Recover() error {
 	if j == nil || c.alive(j.Owner, j.Started) {
 		return nil
 	}
+	if j.HandoffUntil > 0 && c.nowTime().Unix() < j.HandoffUntil {
+		return nil
+	}
 	return c.restoreLocked(j)
+}
+
+func (c *sessionController) Handoff(until time.Time) error {
+	unlock, err := c.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	j, err := c.load()
+	if err != nil {
+		return err
+	}
+	if j == nil || j.Owner != c.owner || j.Started != c.started || until.Unix() <= c.nowTime().Unix() {
+		return ErrHandoffUnsupported
+	}
+	j.HandoffUntil = until.Unix()
+	return c.save(j)
+}
+
+func (c *sessionController) Adopt(port int) (bool, error) {
+	if port < 1 || port > 65535 {
+		return false, nil
+	}
+	unlock, err := c.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	j, err := c.load()
+	if err != nil {
+		return false, err
+	}
+	if j == nil || j.HandoffUntil <= 0 || c.nowTime().Unix() >= j.HandoffUntil {
+		return false, nil
+	}
+	current, err := c.current()
+	if err != nil || !j.owns(current) || current.Port != port {
+		return false, nil
+	}
+	j.Owner, j.Started, j.HandoffUntil = c.owner, c.started, 0
+	if err := c.save(j); err != nil {
+		return false, err
+	}
+	if !c.watched {
+		if err := c.watch(); err != nil {
+			return false, err
+		}
+		c.watched = true
+	}
+	return true, nil
+}
+
+func runWindowsWatch(c *sessionController, owner int, started uint64, alivePoll, gracePoll, retryPoll time.Duration, maxAttempts int, maxGrace time.Duration) error {
+	for c.alive(owner, started) {
+		time.Sleep(alivePoll)
+	}
+	graceDeadline := c.nowTime().Add(maxGrace)
+	for attempt := 0; attempt < maxAttempts; {
+		unlock, err := c.lock()
+		if err != nil {
+			return err
+		}
+		j, err := c.load()
+		if err == nil && (j == nil || j.Owner != owner || j.Started != started) {
+			unlock()
+			return nil
+		}
+		if err == nil && j.HandoffUntil > 0 {
+			now := c.nowTime()
+			if now.Unix() < j.HandoffUntil && now.Before(graceDeadline) {
+				unlock()
+				time.Sleep(gracePoll)
+				continue
+			}
+		}
+		if err == nil && j != nil {
+			err = c.restoreLocked(j)
+		}
+		unlock()
+		if err == nil {
+			return nil
+		}
+		attempt++
+		if attempt >= maxAttempts {
+			return err
+		}
+		time.Sleep(retryPoll)
+	}
+	return nil
 }

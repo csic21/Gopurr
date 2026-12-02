@@ -350,20 +350,32 @@ test("global mode exposes the global selector without changing selection implici
 
 test("Android cancel stays available while engine status is waiting for startup", async () => {
   const dispatch = fixtureTransport();
-  let blocked = false, waitingForStatus = false;
+  let blocked = false, waitingForStatus = false, statusReleased = false, cancelledWhileStatusBlocked = false;
   let releaseStatus: (() => void) | undefined;
+  let markStatusStarted: (() => void) | undefined;
   const statusBarrier = new Promise<void>(resolve => { releaseStatus = resolve; });
+  const statusStarted = new Promise<void>(resolve => { markStatusStarted = resolve; });
   let session = { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } };
   const app = await open("./App.tsx", { locale: "en-US", platform: "android", clock: {}, host: {
     params: { android: true }, handlers: {
       "engine.dispatch": async (data: unknown) => {
         const request = data as { method: string; params: Record<string, unknown> };
-        if (blocked && request.method === "engine.status") { waitingForStatus = true; await statusBarrier; }
+        if (blocked && request.method === "engine.status") {
+          waitingForStatus = true;
+          markStatusStarted!();
+          await statusBarrier;
+        }
         return { result: await dispatch(request.method, request.params) };
       },
       "android.session": () => session,
       "android.connect": () => session = { ...session, phase: "connecting", generation: 1, busy: true },
-      "android.disconnect": () => session = { ...session, phase: "idle", generation: 2, busy: false },
+      "android.disconnect": () => {
+        cancelledWhileStatusBlocked = waitingForStatus && !statusReleased;
+        blocked = false;
+        statusReleased = true;
+        releaseStatus!();
+        return session = { ...session, phase: "idle", generation: 2, busy: false };
+      },
     },
   } });
   await app.waitUntil(() => app.enabled("id:toggle-engine"));
@@ -371,13 +383,12 @@ test("Android cancel stays available while engine status is waiting for startup"
   await app.waitFor("text:Cancel connection");
   blocked = true;
   const polling = app.clock!.runFor(1600);
-  await app.waitUntil(() => waitingForStatus);
+  await statusStarted;
+  expect(statusReleased).toBe(false);
   expect(app.enabled("id:toggle-engine")).toBe(true);
-  const cancelling = app.press("id:toggle-engine");
-  await app.waitUntil(() => app.host.calls().some(c => c.name === "android.disconnect"));
-  releaseStatus!();
+  await app.press("id:toggle-engine");
   await polling;
-  await cancelling;
+  expect(cancelledWhileStatusBlocked).toBe(true);
   await app.waitFor("text:Disconnected");
   expect(app.host.calls().filter(c => c.name === "android.disconnect").length).toBe(1);
 });

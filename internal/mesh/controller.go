@@ -39,10 +39,21 @@ type Controller struct {
 	// until a new connection is running and the backend confirms the grant.
 	allowIncoming    bool
 	restoreIncoming  bool
+	wantConnected    bool
+	sawNetworkLoss   bool
+	lastNetworkHeal  time.Time
+	pendingHeal      *NetworkChange
+	healTimer        *time.Timer
+	healGen          uint64
+	healDebounce     time.Duration
 	inactive         atomic.Bool
 	lastRefresh      time.Time // guarded by mu
 	pollTickInterval time.Duration
 	refreshInterval  time.Duration
+}
+
+type networkChangeHandler interface {
+	HandleNetworkChange(context.Context, NetworkChange) (bool, error)
 }
 
 func New(backend Backend, path string, wake func()) *Controller {
@@ -200,9 +211,24 @@ func (c *Controller) Do(action string) {
 
 func (c *Controller) work(action string, interrupt bool) {
 	c.mu.Lock()
+	started := c.workLocked(action, interrupt)
+	c.mu.Unlock()
+	if started {
+		c.notify()
+	}
+}
+
+func (c *Controller) workLocked(action string, interrupt bool) bool {
 	if c.closed || (c.s.Busy && !interrupt) {
-		c.mu.Unlock()
-		return
+		return false
+	}
+	if action == "connect" {
+		c.wantConnected = true
+	} else if action == "disconnect" {
+		c.wantConnected = false
+		c.sawNetworkLoss = false
+		c.pendingHeal = nil
+		c.stopHealTimerLocked()
 	}
 	if c.cancel != nil {
 		c.cancel()
@@ -212,8 +238,6 @@ func (c *Controller) work(action string, interrupt bool) {
 	c.serial++
 	id := c.serial
 	c.s.Busy, c.s.Action = true, action
-	c.mu.Unlock()
-	c.notify()
 	go func() {
 		defer cancel()
 		c.op.Lock()
@@ -229,9 +253,91 @@ func (c *Controller) work(action string, interrupt bool) {
 				c.s.Error = err.Error()
 			}
 		}
+		if c.pendingHeal != nil && c.wantConnected && !c.closed && c.s.Status.State != "NeedsLogin" && c.healTimer == nil {
+			c.scheduleHealLocked(0)
+		}
 		c.mu.Unlock()
 		c.notify()
 	}()
+	return true
+}
+
+// NotifyNetworkChange records host network transitions and debounces a
+// self-healing reconnect when the user wants mesh connected.
+func (c *Controller) NotifyNetworkChange(change NetworkChange) {
+	if change.Reason != "vpn_changed" {
+		updatePlatformNetwork(change.InterfaceName, change.Gateway)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || !c.wantConnected || c.s.Status.State == "NeedsLogin" {
+		return
+	}
+	if change.Reason == "network_lost" {
+		c.sawNetworkLoss = true
+		return
+	}
+	if c.sawNetworkLoss && (change.Reason == "network_available" || change.Reason == "link_changed") {
+		change.ForceRebind = true
+		c.sawNetworkLoss = false
+	}
+	if c.pendingHeal == nil {
+		copied := change
+		c.pendingHeal = &copied
+	} else {
+		merged := *c.pendingHeal
+		merged.ForceRebind = merged.ForceRebind || change.ForceRebind
+		if change.Reason != "" {
+			merged.Reason = change.Reason
+		}
+		if change.InterfaceName != "" || change.Reason == "network_available" || change.Reason == "link_changed" {
+			merged.InterfaceName = change.InterfaceName
+			merged.Gateway = change.Gateway
+		}
+		*c.pendingHeal = merged
+	}
+	c.scheduleHealLocked(0)
+}
+
+func (c *Controller) stopHealTimerLocked() {
+	c.healGen++
+	if c.healTimer != nil {
+		c.healTimer.Stop()
+		c.healTimer = nil
+	}
+}
+
+func (c *Controller) scheduleHealLocked(overrideDelay time.Duration) {
+	delay := c.healDebounce
+	if delay <= 0 {
+		delay = 1500 * time.Millisecond
+	}
+	if overrideDelay > 0 {
+		delay = overrideDelay
+	}
+	c.stopHealTimerLocked()
+	gen := c.healGen
+	c.healTimer = time.AfterFunc(delay, func() {
+		c.mu.Lock()
+		if c.closed || !c.wantConnected || c.pendingHeal == nil || c.healGen != gen || c.s.Status.State == "NeedsLogin" {
+			if c.healGen == gen {
+				c.healTimer = nil
+			}
+			c.mu.Unlock()
+			return
+		}
+		c.healTimer = nil
+		if c.s.Busy {
+			c.scheduleHealLocked(50 * time.Millisecond)
+			c.mu.Unlock()
+			return
+		}
+		started := c.workLocked("network_change", false)
+		c.mu.Unlock()
+		if started {
+			c.notify()
+		}
+	})
 }
 
 func (c *Controller) SetServices(raw string, allow bool) {
@@ -285,12 +391,28 @@ func (c *Controller) saveLocked() error {
 }
 
 func (c *Controller) perform(ctx context.Context, action string) error {
+	var healChange *NetworkChange
+	if action == "network_change" {
+		c.mu.Lock()
+		if c.pendingHeal == nil || c.closed || !c.wantConnected || c.s.Status.State == "NeedsLogin" {
+			c.pendingHeal = nil
+			c.mu.Unlock()
+			return nil
+		}
+		copied := *c.pendingHeal
+		c.pendingHeal = nil
+		healChange = &copied
+		c.restoreIncoming = c.allowIncoming
+		c.lastNetworkHeal = time.Now()
+		c.mu.Unlock()
+	}
 	var persistErr error
-	if action != "refresh" {
+	if action != "refresh" && action != "network_change" {
 		c.mu.Lock()
 		c.s.Managed = true
 		switch {
 		case action == "connect":
+			c.wantConnected = true
 			c.restoreIncoming = c.allowIncoming
 		case action == "block", strings.HasPrefix(action, "services:"), strings.HasPrefix(action, "open:"):
 			c.allowIncoming, c.restoreIncoming = false, false
@@ -311,6 +433,10 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 	switch action {
 	case "connect":
 		auth, actionErr = c.backend.Connect(ctx)
+	case "network_change":
+		if handler, ok := c.backend.(networkChangeHandler); ok && healChange != nil {
+			_, actionErr = handler.HandleNetworkChange(ctx, *healChange)
+		}
 	case "allow":
 		actionErr = c.enableIncoming(ctx)
 	case "block", "protect":
@@ -439,6 +565,10 @@ func (c *Controller) enableIncoming(ctx context.Context) error {
 // Shutdown closes the owned node as well as protecting active local services.
 func (c *Controller) Shutdown() error {
 	c.mu.Lock()
+	c.wantConnected = false
+	c.sawNetworkLoss = false
+	c.pendingHeal = nil
+	c.stopHealTimerLocked()
 	if c.cancel != nil {
 		c.cancel()
 	}

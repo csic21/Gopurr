@@ -39,9 +39,11 @@ public final class SessionController {
     private boolean scopeValid = true;
     private String errorMessage = "";
     private static final long MESH_TICKET = -1L;
+    private static final long MESH_RETRY_COOLDOWN_MS = 5_000L;
     private boolean meshWanted;
     private boolean meshTunnelActive;
     private boolean meshTunnelAttempted;
+    private long nextMeshTunnelRetryAtMs;
     private boolean awaitingMeshPermission;
     private boolean claimingMeshPermission;
 
@@ -198,6 +200,7 @@ public final class SessionController {
                 boolean wasActive = meshWanted || meshTunnelActive;
                 meshWanted = false;
                 meshTunnelAttempted = false;
+                nextMeshTunnelRetryAtMs = 0L;
                 awaitingMeshPermission = false;
                 claimingMeshPermission = false;
                 if (!machine.snapshot().wanted && wasActive) {
@@ -207,9 +210,13 @@ public final class SessionController {
             } else {
                 boolean becameRunning = !meshWanted;
                 meshWanted = true;
-                if (explicitAction || accessReady) meshTunnelAttempted = false;
+                if (becameRunning || explicitAction || accessReady) {
+                    meshTunnelAttempted = false;
+                    nextMeshTunnelRetryAtMs = 0L;
+                }
+                long now = System.currentTimeMillis();
                 if (!machine.snapshot().wanted && scopeValid && !accessReady && !meshTunnelActive
-                        && (becameRunning || explicitAction || !meshTunnelAttempted)) {
+                        && (becameRunning || explicitAction || (!meshTunnelAttempted && now >= nextMeshTunnelRetryAtMs))) {
                     meshTunnelAttempted = true;
                     boolean needsPermission;
                     try { needsPermission = VpnService.prepare(context) != null; }
@@ -286,6 +293,10 @@ public final class SessionController {
             synchronized (this) {
                 if (ticket == MESH_TICKET) {
                     meshTunnelActive = false;
+                    if (meshWanted && !machine.snapshot().wanted) {
+                        meshTunnelAttempted = false;
+                        nextMeshTunnelRetryAtMs = System.currentTimeMillis() + MESH_RETRY_COOLDOWN_MS;
+                    }
                 } else if (machine.failed(ticket, "service_failed")) { errorMessage = message(error); complete(ticket, failure("service_failed", errorMessage)); }
             }
             publish();
@@ -411,12 +422,19 @@ public final class SessionController {
                     return;
                 }
                 meshTunnelActive = true;
+                nextMeshTunnelRetryAtMs = 0L;
             }
             publish();
             MAIN.post(() -> { if (!owner.destroyed()) owner.refreshNotification(snapshot()); });
         } catch (Exception error) {
             cleanup(owner, MESH_TICKET);
-            synchronized (this) { meshTunnelActive = false; }
+            synchronized (this) {
+                meshTunnelActive = false;
+                if (meshWanted && !machine.snapshot().wanted) {
+                    meshTunnelAttempted = false;
+                    nextMeshTunnelRetryAtMs = System.currentTimeMillis() + MESH_RETRY_COOLDOWN_MS;
+                }
+            }
             publish();
             finishIfUnwanted(owner, startId);
         }
@@ -458,6 +476,10 @@ public final class SessionController {
             ticket = machine.snapshot().generation;
             if (service != owner) return;
             meshTunnelActive = false;
+            if (meshWanted && !machine.snapshot().wanted) {
+                meshTunnelAttempted = false;
+                nextMeshTunnelRetryAtMs = System.currentTimeMillis() + MESH_RETRY_COOLDOWN_MS;
+            }
             if (machine.failed(ticket, "service_failed")) {
                 errorMessage = message(error); complete(ticket, failure("service_failed", errorMessage));
             }
@@ -473,7 +495,13 @@ public final class SessionController {
     void serviceDestroyed(GopurrVpnService owner) {
         if (service != owner) { control.execute(() -> cleanup(owner, 0)); return; }
         service = null;
-        synchronized (this) { meshTunnelActive = false; }
+        synchronized (this) {
+            meshTunnelActive = false;
+            if (meshWanted && !machine.snapshot().wanted) {
+                meshTunnelAttempted = false;
+                nextMeshTunnelRetryAtMs = System.currentTimeMillis() + MESH_RETRY_COOLDOWN_MS;
+            }
+        }
         SessionMachine.Snapshot state = machine.snapshot();
         if (state.wanted) {
             synchronized (this) {

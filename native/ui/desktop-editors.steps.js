@@ -1,6 +1,7 @@
+// Light 840x560 batch; dark runs in desktop-editors-dark.steps.js to stay well under NSH's 30s step budget.
 for(const size of [{width:840,height:560}]) {
  await app.setViewport(size.width,size.height);
- for(const scheme of ['light','dark']) {
+ for(const scheme of ['light']) {
   await app.setColorScheme(scheme);
   await app.press('id:desktop-nav-overview');
   await app.press('id:feature-settings-dns');

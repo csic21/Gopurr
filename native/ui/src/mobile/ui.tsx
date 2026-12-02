@@ -381,7 +381,7 @@ export function Action(props: {
     }}
     hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : (dark() ? "#232836" : colors().hover) }}
     activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.88 }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
     disabledStyle={{ opacity: 0.42 }}>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
       <If when={!!props.icon}><Icon name={props.icon} size={props.size === "large" ? 16 : 15} color={fg()} /></If>
@@ -414,7 +414,7 @@ export function IconButton(props: {
     }}
     hoverStyle={{ backgroundColor: colors().hover }}
     activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     disabledStyle={{ opacity: 0.38 }}>
     <View style={{ alignItems: "center", justifyContent: "center" }}>
       <Icon name={props.icon} size={props.size ?? 19} color={props.color ?? colors().muted} />
@@ -443,7 +443,7 @@ export function MoreButton(props: { label: string; onPress: () => void; disabled
     }}
     hoverStyle={{ backgroundColor: colors().hover }}
     activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     disabledStyle={{ opacity: 0.38 }}>
     <Icon name="ellipsisVertical" size={18} color={colors().muted} />
   </Button>;
@@ -509,7 +509,7 @@ export function Segmented(props: { items: SegmentedItem[]; value: string; onChan
       onPress={() => { if (props.value !== item().id) haptic("selection"); props.onChange(item().id); }}
       style={{ flex: 1, minHeight: 38, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
       hoverStyle={{ backgroundColor: props.value === item().id ? "transparent" : colors().hover }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
       <Text style={{ fontSize: 13, fontWeight: props.value === item().id ? "600" : "500", color: props.value === item().id ? colors().text : colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{item().label}</Text>
     </Tab>}</Each>
   </NativeTabs>;
@@ -592,7 +592,7 @@ export function GroupRow(props: {
     style={{ width: "100%", backgroundColor: colors().surface }}
     hoverStyle={{ opacity: 0.96 }}
     activeStyle={{ opacity: 0.82 }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     disabledStyle={{ opacity: 0.45 }}>
     {content()}
   </Button>;
@@ -622,7 +622,7 @@ export function SubpageHeader(props: { title: string; subtitle?: string; onBack:
       style={{ flexDirection: "row", alignItems: "center", gap: 2, minWidth: 44, minHeight: 44, paddingHorizontal: 8, borderRadius: RADIUS.control }}
       hoverStyle={{ backgroundColor: colors().hover }}
       activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
       disabledStyle={{ opacity: 0.4 }}>
       <Icon name="chevronLeft" size={20} color={colors().text} />
       <Text style={{ fontSize: 14, fontWeight: "500", color: colors().text }}>{tr("返回", "Back")}</Text>

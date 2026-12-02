@@ -36,8 +36,9 @@ type savedLease struct {
 }
 
 type leaseJournal struct {
-	OwnerPID int
-	Services map[string]savedLease
+	OwnerPID     int
+	HandoffUntil int64 `json:",omitempty"`
+	Services     map[string]savedLease
 }
 
 // Serialize a surviving watcher with a newly launched UI. The ownership check
@@ -98,7 +99,7 @@ func (l *proxyLeases) persist() error {
 		}
 		saved[service] = entry
 	}
-	raw, err := json.Marshal(leaseJournal{OwnerPID: l.owner, Services: saved})
+	raw, err := json.Marshal(leaseJournal{OwnerPID: l.owner, HandoffUntil: l.handoffUntil, Services: saved})
 	if err != nil {
 		return err
 	}
@@ -128,6 +129,7 @@ func loadLeases(path string, command commandRunner) (*proxyLeases, error) {
 		return nil, errors.New(localize.Text("系统代理恢复记录缺少有效会话或网络服务"))
 	}
 	l.owner = saved.OwnerPID
+	l.handoffUntil = saved.HandoffUntil
 	for service, entry := range saved.Services {
 		lease := &proxyLease{bypass: entry.Bypass, ports: entry.Ports, dirty: entry.Dirty,
 			restoring: entry.Restoring, bypassDirty: entry.BypassDirty,

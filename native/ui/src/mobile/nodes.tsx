@@ -645,7 +645,7 @@ export function Proxies() {
               hitSlop={{ top: 2, bottom: 2 }}
               hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}
               activeStyle={{ opacity: 0.78 }}
-              focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+              focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
               <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1 }}>{g().name}</Text>
             </Button>;
           }}</Each>
@@ -663,7 +663,7 @@ export function Proxies() {
             hitSlop={{ top: 2, bottom: 2 }}
             hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
             activeStyle={{ opacity: 0.78 }}
-            focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+            focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
             <Text style={{ fontSize: 13, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>
               {tr(`全部节点 (${allNodesList().length})`, `All nodes (${allNodesList().length})`)}
             </Text>
@@ -810,7 +810,7 @@ export function Proxies() {
               }}
               style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, paddingLeft: 12, paddingRight: 6, paddingVertical: 8 }}
               hoverStyle={{ backgroundColor: colors().hover }}
-              focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+              focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
               disabledStyle={{ opacity: status()?.running ? 0.85 : 1 }}>
               <If when={batchSelectMode()}>
                 <MobileCheckbox checked={checked()} onChange={() => toggleBatchSelectItem(m().name)} />
@@ -834,7 +834,7 @@ export function Proxies() {
                 style={{ minWidth: 56, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
                 hoverStyle={{ backgroundColor: colors().hover }}
                 activeStyle={{ backgroundColor: colors().selected, opacity: 0.78 }}
-                focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+                focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
                 disabledStyle={{ opacity: 0.4 }}>
                 <If when={testing()}>
                   <Text style={{ fontSize: 11.5, color: colors().muted }}>{tr("测速中…", "Testing…")}</Text>

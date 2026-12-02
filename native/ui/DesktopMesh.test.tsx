@@ -25,7 +25,9 @@ test('mesh connection tabs stay in the dialog and reset only when changing proto
   await app.type('id:mesh-quick-user','karl');
   await app.clear('id:mesh-quick-port');await app.type('id:mesh-quick-port','2222');
   await app.press('id:desktop-tab-ssh');expect(app.value('id:mesh-quick-port')).toBe('2222');
-  await app.keyboard.press('shift+tab');await app.keyboard.press('right');expect(app.value('id:mesh-quick-port')).toBe('3389');expect(app.shows('id:mesh-quick-user')).toBe(false);
+  // Under NSH 0.8+ (#3846), pressing outside the port Input ends editing on desktop;
+  // Tab into the dialog from the top (Close -> protocol Tabs) before arrow navigation.
+  await app.keyboard.press('tab');await app.keyboard.press('tab');await app.keyboard.press('right');expect(app.value('id:mesh-quick-port')).toBe('3389');expect(app.shows('id:mesh-quick-user')).toBe(false);
   await app.keyboard.press('end');expect(app.value('id:mesh-quick-port')).toBe('5900');
   await app.keyboard.press('home');expect(app.value('id:mesh-quick-port')).toBe('22');expect(app.value('id:mesh-quick-user')).toBe('karl');
   await app.keyboard.press('escape');await app.waitFor('id:mesh-quick-dialog',{state:'gone'});

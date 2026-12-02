@@ -75,17 +75,26 @@ func connectProxyServiceUsing(dir string, verify func(*net.UnixConn) error) (net
 // restores on UI crash, and a protected journal survives daemon crashes.
 // Only typed proxy operations are accepted, never paths or shell commands.
 type ServiceBroker struct {
-	mu         sync.Mutex
-	stateMu    sync.Mutex
-	journal    string
-	command    commandRunner
-	privileged bool
-	conn       net.Conn
-	closed     bool
+	mu           sync.Mutex
+	stateMu      sync.Mutex
+	journal      string
+	command      commandRunner
+	privileged   bool
+	now          func() time.Time
+	conn         net.Conn
+	handoffTimer *time.Timer
+	closed       bool
 }
 
 func NewServiceBroker(journal string) *ServiceBroker {
-	return &ServiceBroker{journal: journal, command: privilegedCommand, privileged: os.Geteuid() == 0}
+	return &ServiceBroker{journal: journal, command: privilegedCommand, privileged: os.Geteuid() == 0, now: time.Now}
+}
+
+func (b *ServiceBroker) nowTime() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
 }
 
 func (b *ServiceBroker) Recover() error {
@@ -109,9 +118,22 @@ func (b *ServiceBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer b.mu.Unlock()
+	b.stateMu.Lock()
+	if b.handoffTimer != nil {
+		b.handoffTimer.Stop()
+		b.handoffTimer = nil
+	}
+	closed := b.closed
+	b.stateMu.Unlock()
+	if closed {
+		http.Error(w, "Proxy service closing", http.StatusServiceUnavailable)
+		return
+	}
 	leases, err := loadLeases(b.journal, b.command)
-	if err == nil {
-		err = leases.restore()
+	if err == nil && len(leases.services) > 0 {
+		if leases.handoffUntil <= 0 || b.nowTime().Unix() >= leases.handoffUntil {
+			err = leases.restore()
+		}
 	}
 	if err != nil {
 		http.Error(w, "Proxy recovery failed", http.StatusServiceUnavailable)
@@ -140,7 +162,34 @@ func (b *ServiceBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := buffer.Flush(); err != nil {
 		return
 	}
-	_ = serveProxySession(&bufferedConn{conn, buffer.Reader}, leases)
+	handedOff, _ := serveProxySessionWithHandoff(&bufferedConn{conn, buffer.Reader}, leases, true, b.nowTime)
+	if handedOff && leases.handoffUntil > 0 {
+		delay := time.Unix(leases.handoffUntil, 0).Sub(b.nowTime())
+		if delay <= 0 {
+			delay = time.Millisecond
+		}
+		b.stateMu.Lock()
+		if !b.closed {
+			b.handoffTimer = time.AfterFunc(delay, b.expireHandoff)
+		}
+		b.stateMu.Unlock()
+	}
+}
+
+func (b *ServiceBroker) expireHandoff() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stateMu.Lock()
+	if b.closed {
+		b.stateMu.Unlock()
+		return
+	}
+	b.handoffTimer = nil
+	b.stateMu.Unlock()
+	leases, err := loadLeases(b.journal, b.command)
+	if err == nil && len(leases.services) > 0 && leases.handoffUntil > 0 && b.nowTime().Unix() >= leases.handoffUntil {
+		_ = leases.restore()
+	}
 }
 
 func (b *ServiceBroker) Close() {
@@ -148,11 +197,16 @@ func (b *ServiceBroker) Close() {
 	// wakes the handler, which restores and releases mu before this returns.
 	b.stateMu.Lock()
 	b.closed = true
+	if b.handoffTimer != nil {
+		b.handoffTimer.Stop()
+		b.handoffTimer = nil
+	}
 	conn := b.conn
 	b.stateMu.Unlock()
 	if conn != nil {
 		_ = conn.Close()
 	}
 	b.mu.Lock()
+	_ = b.Recover()
 	b.mu.Unlock()
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gopurr/internal/sysproxy"
 )
@@ -16,6 +17,8 @@ type proxyControllerFixture struct {
 	enable  func(int, *sysproxy.State) error
 	restore func(int, *sysproxy.State) error
 	close   func() error
+	handoff func(time.Time) error
+	adopt   func(int) (bool, error)
 }
 
 func (p proxyControllerFixture) Enable(port int, previous *sysproxy.State) error {
@@ -29,6 +32,18 @@ func (p proxyControllerFixture) Close() error {
 		return p.close()
 	}
 	return nil
+}
+func (p proxyControllerFixture) Handoff(until time.Time) error {
+	if p.handoff != nil {
+		return p.handoff(until)
+	}
+	return sysproxy.ErrHandoffUnsupported
+}
+func (p proxyControllerFixture) Adopt(port int) (bool, error) {
+	if p.adopt != nil {
+		return p.adopt(port)
+	}
+	return false, nil
 }
 
 // Only used with fakeSettingsSystemProxy/fakeTraySystemProxy's private PATH.

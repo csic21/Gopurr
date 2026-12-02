@@ -97,7 +97,7 @@ export function Action(p: { label: string; onPress: () => void; primary?: boolea
   return <Button testID={p.testID} onPress={p.onPress} disabled={p.disabled} style={{ cursor: p.disabled ? "default" : "pointer", height, minHeight: height, paddingHorizontal: plain() ? 8 : filled() ? 14 : 12, borderRadius: RADIUS.control, alignItems: "center", justifyContent: "center", borderWidth: filled() || plain() ? 0 : 1, borderColor: dark() ? "#2a3040" : colors().border, backgroundColor: filled() ? fill().bg : plain() ? "transparent" : (dark() ? "#1b1f2a" : "#ffffff"), boxShadow: shadow(), ...MOTION }}
     hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : (dark() ? "#232836" : colors().hover) }}
     activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.92 }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
     disabledStyle={{ opacity: 0.38, cursor: "default" }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <If when={!!p.icon}><Icon name={p.icon ?? "circle"} size={filled() ? 14 : 13.5} color={filled() ? fg() : p.danger ? colors().danger : colors().muted} /></If>
@@ -110,7 +110,7 @@ export function IconButton(p: { icon: string; label: string; onPress: () => void
   return <Button testID={p.testID} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress} style={{ cursor: p.disabled ? "default" : "pointer", width: p.size ?? CONTROL_HEIGHT, height: p.size ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: "transparent", ...MOTION }}
     hoverStyle={{ backgroundColor: colors().hover }}
     activeStyle={{ backgroundColor: colors().selected }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}
     disabledStyle={{ opacity: 0.35, cursor: "default" }}><Icon name={p.icon} size={15} color={colors().muted} /></Button>;
 }
 
@@ -183,7 +183,7 @@ export function SearchField(p: { value: string; onChange: (value: string) => voi
     focusWithinStyle={{ borderColor: colors().accent, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1c") }] }}>
     <Icon name="search" size={14} color={colors().faint} />
     <Input testID={p.testID} accessibilityLabel={p.label ?? p.placeholder} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} autoCorrect={false} autoCapitalize="none" style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 12.5 }} />
-    <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ cursor: "pointer", width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
+    <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ cursor: "pointer", width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
   </View>;
 }
 
@@ -212,7 +212,7 @@ export function Tabs(p: { items: { id: string; label: string }[]; value: string;
     <Each of={p.items} key={(item) => item.id}>{(item) => <Tab testID={`${p.testIDPrefix ?? "desktop-tab"}-${item().id}`} selected={p.value === item().id} disabled={p.disabled} onPress={() => p.onChange(item().id)}
       style={{ cursor: p.disabled ? "default" : "pointer", paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
       hoverStyle={{ backgroundColor: p.value === item().id ? "transparent" : colors().hover }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
       <Text style={{ fontSize: 12, fontWeight: p.value === item().id ? "600" : "500", letterSpacing: p.value === item().id ? -0.1 : 0, color: p.value === item().id ? colors().text : colors().muted }}>{item().label}</Text>
     </Tab>}</Each>
   </NativeTabs>;
@@ -334,7 +334,7 @@ export function SecretField(p: { label?: string; value: string; onChange: (value
       <Button testID={p.testID ? `${p.testID}-toggle` : undefined} accessibilityLabel={revealed() ? tr("隐藏内容", "Hide value") : tr("显示内容", "Show value")} onPress={() => revealed.set(!revealed())}
         style={{ cursor: "pointer", width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }}
         hoverStyle={{ backgroundColor: colors().hover }}
-        focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
         <Icon name={revealed() ? "eyeOff" : "eye"} size={14} color={colors().muted} />
       </Button>
     </View>
@@ -360,7 +360,7 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
       style={{ cursor: p.disabled ? "default" : "pointer", width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
       hoverStyle={{ backgroundColor: colors().hover }}
       activeStyle={{ backgroundColor: colors().selected }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}>
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}>
       <Icon name={p.triggerIcon ?? "ellipsis"} size={15} color={colors().muted} />
     </View>}>
     <If when={open()}><View style={{ gap: 2 }}>
@@ -370,7 +370,7 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
           style={{ cursor: it().disabled ? "default" : "pointer", minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "transparent", ...MOTION }}
           hoverStyle={{ backgroundColor: colors().hover }}
           activeStyle={{ backgroundColor: colors().selected }}
-          focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+          focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
           disabledStyle={{ opacity: 0.38, cursor: "default" }}>
           <If when={!!it().icon}><Icon name={it().icon ?? "circle"} size={14} color={it().danger ? colors().danger : colors().muted} /></If>
           <Text style={{ fontSize: 12.5, fontWeight: "500", color: it().danger ? colors().danger : colors().text, numberOfLines: 1, flexShrink: 1 }}>{it().label}</Text>
@@ -386,7 +386,7 @@ export function CheckRow(p: { checked: boolean; onChange: (checked: boolean) => 
   return <Checkbox testID={p.testID} checked={p.checked} disabled={p.disabled} onChange={({ checked }) => p.onChange(checked)}
     style={{ cursor: p.disabled ? "default" : "pointer", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
     hoverStyle={{ backgroundColor: colors().hover }}
-    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     disabledStyle={{ opacity: 0.4, cursor: "default" }}
     indicatorStyle={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: p.checked ? fill().bg : colors().border, backgroundColor: p.checked ? fill().bg : (colorScheme() === "dark" ? colors().bg : colors().surface), alignItems: "center", justifyContent: "center", flexShrink: 0 }}
     indicator={<If when={p.checked}><Icon name="checkMark" size={11} color={fill().fg} /></If>}>
@@ -413,7 +413,7 @@ export function Collapsible(p: { title: string; summary?: string; open: boolean;
     <Button testID={p.testID} onPress={p.onToggle}
       style={{ cursor: "pointer", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
       hoverStyle={{ backgroundColor: colors().hover }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
       <Row gap={7} style={{ flex: 1, minWidth: 0 }}>
         <Icon name={p.open ? "chevronDown" : "chevronRight"} size={13} color={colors().muted} />
         <Text style={{ fontSize: 12, fontWeight: "600", color: colors().text, numberOfLines: 1 }}>{p.title}</Text>

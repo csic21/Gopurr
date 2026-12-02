@@ -7,9 +7,9 @@ Windows host run. Treat the linked run as evidence for the earlier DLL bridge
 only until the checks in [Performance checks](#performance-checks) and the
 Windows workflow have been repeated on the new payload.
 
-The Win32 frontend (`native/windows`) embeds NSH 0.7.0 at upstream commit `3f8ecd8b3c55ad6274c6babbf7ee55c4cd4ae359`. It runs the shared `native/ui/Desktop.tsx` eight-page desktop. A Rust bridge (`native/windows/src/bridge.rs`) starts the existing Go `gopurr-desktop.exe` backend in its own process and speaks its private authenticated Unix-socket JSON protocol; the UI process does not load a Go DLL or run a second Go runtime. The host, backend, UI assets and graceful NSH uninstaller ship in the same installation directory so the existing updater replaces the complete payload. NSIS emits the replacement uninstaller without installing files or writing registry entries on the builder.
+The Win32 frontend (`native/windows`) embeds NSH 0.8.0 at upstream commit `9a8afffa70042b74600217e0862ae7e364635e61`, with `nsh-platform-windows` slimmed to `default-features = false, features = ["js", "svg"]` (reducing the locked Windows crate graph from 480 to 318 packages). It runs the shared eight-page desktop (`native/ui/Windows.tsx` hosting `Desktop.tsx`). A Rust bridge (`native/windows/src/bridge.rs`) starts the existing Go `gopurr-desktop.exe` backend in its own process and speaks its private authenticated Unix-socket JSON protocol; the UI process does not load a Go DLL or run a second Go runtime. The host, backend, UI assets and graceful NSH uninstaller ship in the same installation directory so the existing updater replaces the complete payload. NSIS emits the replacement uninstaller without installing files or writing registry entries on the builder.
 
-NSH 0.7 uses `AppOptions::data_dir` as given, while 0.4 appended the app id.
+NSH 0.7+ uses `AppOptions::data_dir` as given, while 0.4 appended the app id.
 The host names `.../nsh/io.github.gopurr.nsh.preview` explicitly so an update
 keeps reading the existing `storage.json`; the UI bundle also grants
 `application`, now required when capabilities are declared.
@@ -37,7 +37,7 @@ The NSH Windows runtime requires Windows 10 1809 or later. This minimum must app
 go run ./scripts/release -platform windows/amd64 -release
 ```
 
-The build verifies the pinned NSH SDK archive SHA-256, uses Rust 1.99.1 and the checked-in Cargo lock, and bundles Rust dependency notices. Go and Rust caches remain inside `.cache`. Runtime fixtures restrict PATH to the Windows system directory so developer toolchain DLLs cannot satisfy a missing runtime dependency. The NSH Win32 acceptance run must be repeated for 0.7 before this document claims 0.7-specific dialog and lifecycle evidence.
+The build verifies the pinned NSH SDK archive SHA-256, uses Rust 1.99.1 and the checked-in Cargo lock, and bundles Rust dependency notices. Go and Rust caches remain inside `.cache`. Runtime fixtures restrict PATH to the Windows system directory so developer toolchain DLLs cannot satisfy a missing runtime dependency. The NSH Win32 acceptance run must be repeated for 0.8 before this document claims 0.8-specific dialog, partial-redraw, tray-hide trim and lifecycle evidence.
 
 ## Acceptance evidence
 
@@ -53,9 +53,16 @@ snapshot once a second. Snapshot merging reuses unchanged arrays and objects
 and keeps traffic sampling, connection counts and history out of non-Overview
 pages, so an idle static page does not commit every second.
 
+NSH 0.8.0 brings Win32 partial redraw (`Damage` / `Present1` dirty rects,
+reported as `drawn X% whole Y` in `nsh::fps`), automatic GPU/swap-chain
+trimming and idle timer pausing when hidden or minimized to the tray
+(`gfx::trim`), RichEdit D2D command-list caching with offscreen `<Input>`
+culling, and O(n) keyed list reconciliation; `nsh-platform-windows` is also
+slimmed to `features = ["js", "svg"]` (480 → 318 locked crates).
+
 For a same-machine A/B run, keep a disposable session and set both
 `GOPURR_NATIVE_PERF=1` and `GOPURR_NATIVE_SESSION_OUTPUT`. The host writes
-`session.host.log` with one `nsh::perf` line per second:
+`session.host.log` with one `nsh::perf` / `nsh::fps` line per second:
 
 ```text
 fps <measured>/<refresh> frame <mean/p50/p95/max> gap <…> over <dropped %>

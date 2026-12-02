@@ -318,6 +318,13 @@ func (k *Kernel) Shutdown() {
 	k.mgr.ReclaimStale()
 }
 
+// ShutdownForRelaunch detaches from an OS-managed service so active tunnels
+// stay up across an explicit update relaunch, while stopping user-owned cores.
+func (k *Kernel) ShutdownForRelaunch() {
+	_ = k.mgr.DetachForRelaunch()
+	k.invalidate()
+}
+
 func (k *Kernel) invalidate() {
 	k.mu.Lock()
 	k.groupsAt = time.Time{}

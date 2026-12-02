@@ -10,7 +10,10 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
+import android.net.RouteInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -19,6 +22,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.widget.RemoteViews;
 import org.json.JSONObject;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** Owns Android resources; SessionController owns commands, generations and state. */
@@ -36,17 +44,29 @@ public final class GopurrVpnService extends VpnService {
     private ParcelFileDescriptor tun;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private final NetworkTracker networkTracker = new NetworkTracker();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long notificationTime = System.currentTimeMillis();
     private JSONObject notificationState;
     private JSONObject traffic;
     private long notificationEpoch;
+    private long lastWakeNotifyAtMs;
     private boolean sampling;
     private String lastNotification = "";
     private final Runnable trafficTick = this::sampleTraffic;
     private final BroadcastReceiver notificationChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (notificationState == null || destroyed) return;
+            if (destroyed) return;
+            String action = intent == null ? "" : intent.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                notifyDeviceWakeIfReady();
+            } else if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                PowerManager power = getSystemService(PowerManager.class);
+                if (power != null && !power.isDeviceIdleMode()) {
+                    notifyDeviceWakeIfReady();
+                }
+            }
+            if (notificationState == null) return;
             traffic = null;
             showNotification(false);
             restartTraffic();
@@ -66,6 +86,7 @@ public final class GopurrVpnService extends VpnService {
         changes.addAction(Intent.ACTION_SCREEN_ON);
         changes.addAction(Intent.ACTION_SCREEN_OFF);
         changes.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+        changes.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(notificationChanges, changes, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(notificationChanges, changes);
     }
@@ -105,6 +126,7 @@ public final class GopurrVpnService extends VpnService {
             catch (RuntimeException ignored) { }
             networkCallback = null;
         }
+        networkTracker.reset();
         try { return NativeEngine.get(this).stopVpn(); }
         finally {
             if (tun != null) { tun.close(); tun = null; }
@@ -113,11 +135,89 @@ public final class GopurrVpnService extends VpnService {
 
     private void watchUnderlyingNetwork() {
         connectivity = getSystemService(ConnectivityManager.class);
+        networkTracker.reset();
         networkCallback = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network network) { if (!destroyed) setUnderlyingNetworks(new Network[]{network}); }
-            @Override public void onLost(Network network) { if (!destroyed) setUnderlyingNetworks(null); }
+            @Override public void onAvailable(Network network) {
+                if (destroyed) return;
+                LinkProperties lp = connectivity == null ? null : connectivity.getLinkProperties(network);
+                applyNetworkTransition(networkTracker.onAvailable(network, interfaceName(lp), extractGateway(lp), linkSignature(lp)));
+            }
+
+            @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+                if (destroyed) return;
+                applyNetworkTransition(networkTracker.onLinkPropertiesChanged(network, interfaceName(linkProperties), extractGateway(linkProperties), linkSignature(linkProperties)));
+            }
+
+            @Override public void onLost(Network network) {
+                if (destroyed) return;
+                applyNetworkTransition(networkTracker.onLost(network));
+            }
         };
         connectivity.registerDefaultNetworkCallback(networkCallback);
+    }
+
+    private void applyNetworkTransition(NetworkTracker.Transition transition) {
+        if (destroyed || transition == null) return;
+        if (transition.updateUnderlying) {
+            Network next = transition.underlyingNetwork instanceof Network ? (Network) transition.underlyingNetwork : null;
+            setUnderlyingNetworks(next == null ? null : new Network[]{next});
+        }
+        if (transition.notifyEngine) {
+            dispatchNetworkChange(transition.reason, transition.interfaceName, transition.gateway, transition.forceRebind);
+        }
+    }
+
+    private void notifyDeviceWakeIfReady() {
+        if (destroyed || tun == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastWakeNotifyAtMs != 0 && now - lastWakeNotifyAtMs < 10_000L) return;
+        lastWakeNotifyAtMs = now;
+        dispatchNetworkChange("device_wake", "", "", false);
+    }
+
+    private void dispatchNetworkChange(String reason, String interfaceName, String gateway, boolean forceRebind) {
+        NativeEngine.QUERIES.execute(() -> {
+            if (destroyed) return;
+            try {
+                JSONObject params = new JSONObject()
+                        .put("reason", reason == null ? "" : reason)
+                        .put("interfaceName", interfaceName == null ? "" : interfaceName)
+                        .put("gateway", gateway == null ? "" : gateway)
+                        .put("forceRebind", forceRebind);
+                NativeEngine.get(this).dispatch(new JSONObject()
+                        .put("method", "mesh.networkChanged")
+                        .put("params", params)
+                        .toString());
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private static String interfaceName(LinkProperties lp) {
+        if (lp == null || lp.getInterfaceName() == null) return "";
+        return lp.getInterfaceName();
+    }
+
+    private static String extractGateway(LinkProperties lp) {
+        if (lp == null) return "";
+        for (RouteInfo route : lp.getRoutes()) {
+            if (route != null && route.isDefaultRoute() && route.hasGateway()) {
+                InetAddress gw = route.getGateway();
+                if (gw instanceof Inet4Address && gw.getHostAddress() != null) {
+                    return gw.getHostAddress();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String linkSignature(LinkProperties lp) {
+        if (lp == null) return "";
+        List<String> addrs = new ArrayList<>();
+        for (LinkAddress addr : lp.getLinkAddresses()) {
+            if (addr != null) addrs.add(addr.toString());
+        }
+        Collections.sort(addrs);
+        return interfaceName(lp) + "|" + extractGateway(lp) + "|" + String.join(",", addrs);
     }
 
     void finishStopped(int startId) {

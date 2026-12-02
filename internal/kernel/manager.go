@@ -544,6 +544,22 @@ func (m *Manager) Stop() error {
 	return nil
 }
 
+// DetachForRelaunch keeps an OS-managed system service alive across an explicit
+// update relaunch while still stopping user-owned child daemons so the next
+// session never fights over mixed-port or core.sock.
+func (m *Manager) DetachForRelaunch() error {
+	if m.ServiceOwnsRuntime() {
+		m.remote.resetTransport()
+		return nil
+	}
+	err := m.Stop()
+	m.ReclaimStale()
+	if errors.Is(err, errNotOwned) {
+		return nil
+	}
+	return err
+}
+
 // ErrNotOwned says the daemon belongs to the system, not to this app.
 var errNotOwned = errors.New("守护进程由系统管理，应用无法直接停止")
 

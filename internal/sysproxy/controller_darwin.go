@@ -29,9 +29,10 @@ import (
 const helperFlag = "--sysproxy-helper"
 
 type helperRequest struct {
-	Operation string
-	Port      int
-	Previous  *State
+	Operation    string
+	Port         int
+	Previous     *State
+	HandoffUntil int64 `json:",omitempty"`
 }
 
 type helperResponse struct {
@@ -54,6 +55,14 @@ type helperController struct {
 	watcherStarted bool
 	watch          func(string) error
 	observe        func() (State, error)
+	command        commandRunner
+}
+
+func (c *helperController) commandRunner() commandRunner {
+	if c.command != nil {
+		return c.command
+	}
+	return run
 }
 
 func NewController() Controller { return &helperController{open: startProxyHelper} }
@@ -72,7 +81,7 @@ func (c *helperController) loadDirect() error {
 		return nil
 	}
 	var err error
-	c.direct, err = loadLeases(c.journal, run)
+	c.direct, err = loadLeases(c.journal, c.commandRunner())
 	return err
 }
 
@@ -229,6 +238,98 @@ func (c *helperController) Close() error {
 	err := c.conn.Close()
 	c.conn, c.input = nil, nil
 	return err
+}
+
+func (c *helperController) Handoff(until time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock, lockErr := lockJournal(c.journal)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
+	if c.conn != nil {
+		if err := c.request(helperRequest{Operation: "handoff", HandoffUntil: until.Unix()}); err != nil {
+			return err
+		}
+		c.disconnect()
+		return nil
+	}
+	if c.direct != nil && len(c.direct.services) > 0 && c.journal != "" {
+		c.direct.handoffUntil = until.Unix()
+		if err := c.direct.persist(); err != nil {
+			c.direct.handoffUntil = 0
+			return err
+		}
+		c.direct = nil
+		return nil
+	}
+	return ErrHandoffUnsupported
+}
+
+func (c *helperController) Adopt(port int) (bool, error) {
+	if port < 1 || port > 65535 {
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock, lockErr := lockJournal(c.journal)
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer unlock()
+	if c.conn != nil {
+		return true, nil
+	}
+	if c.direct == nil && c.serviceOpen != nil {
+		if conn, err := c.serviceOpen(); err == nil {
+			c.conn, c.input = conn, helperScanner(conn)
+			if err := c.request(helperRequest{Operation: "adopt", Port: port}); err == nil {
+				return true, nil
+			}
+			if c.conn != nil {
+				c.disconnect()
+			}
+			return false, nil
+		} else if !errors.Is(err, errServiceUnavailable) {
+			return false, err
+		}
+	}
+	if c.journal == "" {
+		return false, nil
+	}
+	leases, err := loadLeases(c.journal, c.commandRunner())
+	if err != nil {
+		return false, err
+	}
+	if len(leases.services) == 0 || leases.handoffUntil <= 0 || !leases.ownsPort(port) {
+		return false, nil
+	}
+	observe := c.observe
+	if observe == nil {
+		observe = Current
+	}
+	current, err := observe()
+	if err != nil || !current.OwnedBy(port) {
+		return false, nil
+	}
+	if !c.watcherStarted {
+		watch := c.watch
+		if watch == nil {
+			watch = startLeaseWatcher
+		}
+		if err := watch(c.journal); err != nil {
+			return false, err
+		}
+		c.watcherStarted = true
+	}
+	leases.owner = os.Getpid()
+	leases.handoffUntil = 0
+	if err := leases.persist(); err != nil {
+		return false, err
+	}
+	c.direct = leases
+	return true, nil
 }
 
 func (c *helperController) request(request helperRequest) error {
@@ -391,20 +492,53 @@ func serveProxyHelper(conn net.Conn, command commandRunner) (result error) {
 	return serveProxySession(conn, &leases)
 }
 
-func serveProxySession(conn net.Conn, leases *proxyLeases) (result error) {
+func serveProxySession(conn net.Conn, leases *proxyLeases) error {
+	_, err := serveProxySessionWithHandoff(conn, leases, false, time.Now)
+	return err
+}
+
+func serveProxySessionWithHandoff(conn net.Conn, leases *proxyLeases, allowHandoff bool, now func() time.Time) (handedOff bool, result error) {
+	if now == nil {
+		now = time.Now
+	}
 	// EOF also covers crashes and force-quit: restore without involving AppKit
 	// or asking a user who may no longer have an application window.
-	defer func() { result = errors.Join(result, leases.restore()) }()
+	defer func() {
+		if !handedOff {
+			result = errors.Join(result, leases.restore())
+		}
+	}()
 	input := helperScanner(conn)
 	for input.Scan() {
 		var request helperRequest
 		err := json.Unmarshal(input.Bytes(), &request)
+		finishHandoff := false
 		if err == nil {
 			switch request.Operation {
 			case "enable":
 				err = leases.enable(request.Port, request.Previous)
 			case "restore":
 				err = leases.restore()
+			case "handoff":
+				if !allowHandoff {
+					err = errors.New(localize.Text("不支持的系统代理操作"))
+				} else if request.HandoffUntil <= now().Unix() || len(leases.services) == 0 {
+					err = errors.New(localize.Text("系统代理移交参数无效"))
+				} else {
+					leases.handoffUntil = request.HandoffUntil
+					if err = leases.persist(); err == nil {
+						finishHandoff = true
+					}
+				}
+			case "adopt":
+				if !allowHandoff {
+					err = errors.New(localize.Text("不支持的系统代理操作"))
+				} else if len(leases.services) == 0 || leases.handoffUntil == 0 || !leases.ownsPort(request.Port) || now().Unix() >= leases.handoffUntil {
+					err = errors.New("no active proxy handoff")
+				} else {
+					leases.handoffUntil = 0
+					err = leases.persist()
+				}
 			default:
 				err = errors.New(localize.Text("不支持的系统代理操作"))
 			}
@@ -414,9 +548,13 @@ func serveProxySession(conn net.Conn, leases *proxyLeases) (result error) {
 			response.Error = err.Error()
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if err := json.NewEncoder(conn).Encode(response); err != nil {
-			return err
+		if writeErr := json.NewEncoder(conn).Encode(response); writeErr != nil {
+			return false, writeErr
+		}
+		if finishHandoff {
+			handedOff = true
+			return true, nil
 		}
 	}
-	return input.Err()
+	return false, input.Err()
 }

@@ -786,6 +786,7 @@
   "系统代理助手需要管理员权限和有效的应用连接": "System Proxy helper requires administrator privileges and a valid app connection",
   "不支持的系统代理命令": "Unsupported System Proxy command",
   "不支持的系统代理操作": "Unsupported System Proxy operation",
+  "系统代理移交参数无效": "Invalid System Proxy handoff parameters",
   "系统代理状态无效": "Invalid System Proxy state",
   "无法读取系统代理状态": "Unable to read System Proxy state",
   "恢复 %s 系统代理失败: %w": "Unable to restore System Proxy for %s: %w",

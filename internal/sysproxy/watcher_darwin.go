@@ -55,6 +55,10 @@ func runLeaseWatcher(args []string) error {
 }
 
 func watchLease(ctx context.Context, journal string, parent int, alive func() bool, command commandRunner, interval time.Duration) error {
+	return watchLeaseWithClock(ctx, journal, parent, alive, command, interval, time.Now)
+}
+
+func watchLeaseWithClock(ctx context.Context, journal string, parent int, alive func() bool, command commandRunner, interval time.Duration, now func() time.Time) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -69,17 +73,24 @@ func watchLease(ctx context.Context, journal string, parent int, alive func() bo
 			if err != nil {
 				return err
 			}
-			defer unlock()
 			leases, err := loadLeases(journal, command)
 			if err != nil {
+				unlock()
 				return err
 			}
-			if leases.owner != parent {
-				return nil // a newer application session has already taken over
+			if len(leases.services) == 0 || leases.owner != parent {
+				unlock()
+				return nil // a newer application session has already taken over or cleared the lease
+			}
+			if leases.handoffUntil > 0 && now().Unix() < leases.handoffUntil {
+				unlock()
+				continue
 			}
 			// Leave the durable record available if networksetup rejects a
 			// restore; the next application launch can retry it.
-			return leases.restore()
+			err = leases.restore()
+			unlock()
+			return err
 		}
 	}
 }

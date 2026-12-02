@@ -95,26 +95,5 @@ func HandleCommand(args []string) (bool, error) {
 		return true, errors.New("系统代理恢复助手参数无效")
 	}
 	c := NewControllerAt(*path).(*sessionController)
-	for c.alive(*owner, *started) {
-		time.Sleep(time.Second)
-	}
-	for attempt := 0; attempt < 30; attempt++ {
-		unlock, err := c.lock()
-		if err != nil {
-			return true, err
-		}
-		j, err := c.load()
-		if err == nil && j != nil && j.Owner == *owner && j.Started == *started {
-			err = c.restoreLocked(j)
-		}
-		unlock()
-		if err == nil {
-			return true, nil
-		}
-		if attempt == 29 {
-			return true, err
-		}
-		time.Sleep(2 * time.Second)
-	}
-	return true, nil
+	return true, runWindowsWatch(c, *owner, *started, time.Second, time.Second, 2*time.Second, 30, 60*time.Second)
 }

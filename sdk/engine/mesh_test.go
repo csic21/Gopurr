@@ -43,6 +43,8 @@ type fakeMeshBackend struct {
 	probeStarted chan struct{}
 	probeRelease chan struct{}
 	probeOnce    sync.Once
+	heals        []mesh.NetworkChange
+	healCh       chan mesh.NetworkChange
 }
 
 func newFakeMeshBackend() *fakeMeshBackend {
@@ -123,6 +125,20 @@ func (b *fakeMeshBackend) Accesses(context.Context) (mesh.Observation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return mesh.Observation{Scope: "test", Visits: slices.Clone(b.visits)}, nil
+}
+
+func (b *fakeMeshBackend) HandleNetworkChange(_ context.Context, change mesh.NetworkChange) (bool, error) {
+	b.mu.Lock()
+	b.heals = append(b.heals, change)
+	b.calls = append(b.calls, "network_change:"+change.Reason)
+	b.mu.Unlock()
+	if b.healCh != nil {
+		select {
+		case b.healCh <- change:
+		default:
+		}
+	}
+	return true, nil
 }
 
 func (b *fakeMeshBackend) SetServices(_ context.Context, raw string) error {
@@ -1027,5 +1043,48 @@ func TestBackgroundMeshOnlyTunnelCoexistsWithActiveProfile(t *testing.T) {
 	e.mu.Unlock()
 	if stoppedVpn || stoppedMeshOnly || stoppedReady {
 		t.Fatalf("engine.stop left vpn=%v vpnMeshOnly=%v ready=%v", stoppedVpn, stoppedMeshOnly, stoppedReady)
+	}
+}
+
+func TestMeshNetworkChangedCall(t *testing.T) {
+	backend := newFakeMeshBackend()
+	backend.healCh = make(chan mesh.NetworkChange, 4)
+
+	// No-op when mesh has not been started yet.
+	e := newMeshTestEngine(t, nil)
+	e.mu.Lock()
+	e.mesh = nil
+	e.mu.Unlock()
+	var res struct {
+		Accepted bool `json:"accepted"`
+	}
+	if err := json.Unmarshal(call(t, e, "mesh.networkChanged", map[string]any{"reason": "network_available", "interfaceName": "wlan0", "forceRebind": true}), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Accepted {
+		t.Fatal("expected accepted=false before mesh controller exists")
+	}
+
+	// Active mesh engine forwards networkChanged cleanly without deadlocking e.mu.
+	e2 := newMeshTestEngine(t, backend)
+	call(t, e2, "mesh.action", map[string]any{"action": "connect"})
+	if err := json.Unmarshal(call(t, e2, "mesh.networkChanged", map[string]any{
+		"reason":        "network_available",
+		"interfaceName": "rmnet_data0",
+		"gateway":       "10.0.0.1",
+		"forceRebind":   true,
+	}), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.Accepted {
+		t.Fatal("expected accepted=true for active mesh controller")
+	}
+	select {
+	case got := <-backend.healCh:
+		if got.Reason != "network_available" || got.InterfaceName != "rmnet_data0" || got.Gateway != "10.0.0.1" || !got.ForceRebind {
+			t.Fatalf("unexpected forwarded network change: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for mesh network heal callback")
 	}
 }

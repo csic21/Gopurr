@@ -896,7 +896,7 @@ export function MeshPage(props: { onBack: () => void }) {
                   style={{ flex: 1, minHeight: 64 }}
                   hoverStyle={{ backgroundColor: colors().hover }}
                   activeStyle={{ opacity: 0.82 }}
-                  focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                   <View android={{ ripple: { color: tint(colors().accent, "1a") } }} style={{ flex: 1, minHeight: 64, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 14, paddingRight: 6, paddingVertical: 10 }}>
                     <StatusDot tone={blockedDevice() ? "danger" : d().online ? "success" : "muted"} size={8} />
                     <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -1118,7 +1118,7 @@ export function MeshPage(props: { onBack: () => void }) {
                         }}
                         hoverStyle={{ backgroundColor: colors().hover }}
                         activeStyle={{ opacity: 0.8 }}
-                        focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+                        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
                         disabledStyle={{ opacity: 0.4 }}>
                         <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, fontVariant: "tabular-nums" }}>{p().label}</Text>
                       </Button>;

@@ -245,6 +245,9 @@ func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage
 	if method == "mesh.probe" {
 		return e.meshProbeCall(ctx, params)
 	}
+	if method == "mesh.networkChanged" {
+		return e.meshNetworkChangedCall(ctx, params)
+	}
 	if method == "mesh.action" || method == "mesh.services" || method == "mesh.block" || method == "mesh.autoConnect" {
 		return e.meshMutationCall(ctx, method, params)
 	}

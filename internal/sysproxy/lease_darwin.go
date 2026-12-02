@@ -72,10 +72,23 @@ type proxyLease struct {
 }
 
 type proxyLeases struct {
-	command  commandRunner
-	services map[string]*proxyLease
-	journal  string
-	owner    int
+	command      commandRunner
+	services     map[string]*proxyLease
+	journal      string
+	owner        int
+	handoffUntil int64
+}
+
+func (l *proxyLeases) ownsPort(port int) bool {
+	if port <= 0 {
+		return false
+	}
+	for _, lease := range l.services {
+		if lease != nil && lease.ports[port] {
+			return true
+		}
+	}
+	return false
 }
 
 func validateProxy(server string, port int) error {
@@ -168,6 +181,7 @@ func (l *proxyLeases) enable(port int, previous *State) error {
 	}
 	lease.ports[port] = true
 	l.owner = os.Getpid()
+	l.handoffUntil = 0
 	// Commit the complete snapshot before the first OS write. A process crash
 	// must not lose protocol-specific settings or the previous bypass list.
 	lease.dirty = [3]bool{true, true, true}
@@ -200,6 +214,7 @@ func (l *proxyLeases) enable(port int, previous *State) error {
 }
 
 func (l *proxyLeases) restore() error {
+	l.handoffUntil = 0
 	var failures []error
 	for service, lease := range l.services {
 		if err := l.restoreService(service, lease); err != nil {

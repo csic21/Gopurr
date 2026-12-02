@@ -143,7 +143,7 @@ function Navigation() {
           transitionDuration: reduceMotion() ? 0 : 140,
         }}
         hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}
-        focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
         activeStyle={{ opacity: 0.72 }}>
         <Icon name={item().icon} selected={active()} size={20} />
         <Text style={{ color: active() ? colors().accent : colors().muted, fontSize: compact() ? 11 : 13.5, fontWeight: active() ? "600" : "500", numberOfLines: 1 }}>{tr(item().zh, item().en)}</Text>
@@ -244,7 +244,7 @@ function Overview() {
               minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
               borderRadius: RADIUS.control, backgroundColor: colors().bg, borderWidth: 1, borderColor: colors().border,
             }}
-            hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.8 }} focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+            hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.8 }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
               <Icon name="proxies" size={15} color={colors().accent} />
               <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>

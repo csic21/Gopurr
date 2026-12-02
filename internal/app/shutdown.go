@@ -5,18 +5,28 @@ import (
 	"time"
 
 	ui "gopurr/internal/appui"
+	"gopurr/internal/sysproxy"
 )
 
 // Fields belong to the UI thread. Only shutdownPending is read by workers.
 type shutdownState struct {
-	ready, relaunch bool
-	err             string
-	quit            func() // optional quit dispatcher for isolated UI tests
+	ready, relaunch    bool
+	err                string
+	quit               func() // optional quit dispatcher for isolated UI tests
+	serviceOwnsRuntime func() bool
 }
 
 type shutdownResult struct {
-	restored bool
-	err      error
+	restored  bool
+	handedOff bool
+	err       error
+}
+
+func (a *App) serviceOwnsRuntime() bool {
+	if a.shutdown.serviceOwnsRuntime != nil {
+		return a.shutdown.serviceOwnsRuntime()
+	}
+	return a.mgr != nil && a.mgr.ServiceOwnsRuntime()
 }
 
 func (a *App) ShutdownReady() bool     { return a.shutdown.ready }
@@ -85,6 +95,8 @@ func (a *App) startShutdownWorker(dispatch func(func()), done func(error)) {
 // networksetup/helper requests and daemon termination never touch UI fields.
 func (a *App) shutdownWork() func() shutdownResult {
 	applied, port, previous := a.sysApplied, a.mixedPort(), a.prev
+	relaunch := a.shutdown.relaunch
+	keepService := relaunch && a.serviceOwnsRuntime()
 	proxy := a.proxy
 	if applied {
 		proxy = a.proxyController()
@@ -98,6 +110,37 @@ func (a *App) shutdownWork() func() shutdownResult {
 	return func() (result shutdownResult) {
 		// Leave the web listener up until the process exits. If cleanup fails
 		// and the app stays open, remote access must keep working.
+		if keepService && applied {
+			if meshClient != nil {
+				if err := meshClient.Shutdown(); err != nil {
+					result.err = fmt.Errorf(tr("无法关闭组网入站访问，应用保持运行: %w"), err)
+					return
+				}
+			}
+			if stopUpdates != nil {
+				stopUpdates()
+			}
+			if updates != nil {
+				updates.Close()
+			}
+			if err := sysproxy.Handoff(proxy, time.Now().Add(30*time.Second)); err == nil {
+				result.handedOff = true
+			} else {
+				if err := proxy.Restore(port, previous); err != nil {
+					result.err = fmt.Errorf(tr("无法恢复系统代理，应用保持运行: %w"), err)
+					return
+				}
+				result.restored = true
+				if err := proxy.Close(); err != nil {
+					result.err = err
+					return
+				}
+			}
+			if kernel != nil {
+				kernel.ShutdownForRelaunch()
+			}
+			return
+		}
 		if applied {
 			if err := proxy.Restore(port, previous); err != nil {
 				result.err = fmt.Errorf(tr("无法恢复系统代理，应用保持运行: %w"), err)
@@ -124,7 +167,11 @@ func (a *App) shutdownWork() func() shutdownResult {
 			updates.Close()
 		}
 		if kernel != nil {
-			kernel.Shutdown()
+			if relaunch {
+				kernel.ShutdownForRelaunch()
+			} else {
+				kernel.Shutdown()
+			}
 		}
 		return
 	}

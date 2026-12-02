@@ -750,7 +750,7 @@ export function ProxiesPage(p: PageProps) {
         style={{ cursor: !!p.busy() || !canSelect() ? "default" : "pointer", flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 6, height: ROW_HEIGHT, backgroundColor: "transparent" }}
         hoverStyle={{ backgroundColor: "transparent" }}
         activeStyle={{ backgroundColor: colors().selected }}
-        focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
         disabledStyle={{ opacity: isMissing() ? 0.6 : 0.85 }}
       >
         <Icon name={isSelected() ? "check" : "circle"} size={16} color={isSelected() ? colors().accent : colors().faint} />
@@ -950,7 +950,7 @@ export function ProxiesPage(p: PageProps) {
                     <View style={{ position: "absolute", left: 3, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: active() ? colors().accent : "transparent" }} />
                     <Button testID={"group-" + group().name} selected={active()} onPress={() => void switchGroup(group().name)}
                       style={{ cursor: "pointer", flex: 1, minWidth: 0, paddingLeft: 11, paddingRight: 4, paddingVertical: 7, minHeight: 50, justifyContent: "center", backgroundColor: "transparent" }}
-                      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                       <View style={{ gap: 2, minWidth: 0 }}>
                         <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={group().name}>{group().name}</Text>
                         <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={group().now || groupTypeLabel(group().type ?? "")}>
@@ -975,7 +975,7 @@ export function ProxiesPage(p: PageProps) {
                 <Button testID="group-all-nodes" selected={isAllNodesView()} onPress={() => void switchGroup(ALL_NODES_VIEW)}
                   style={{ cursor: "pointer", width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, minHeight: 36, borderRadius: 8, backgroundColor: isAllNodesView() ? colors().selected : "transparent", ...MOTION }}
                   hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
-                  focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                   <Row gap={6} style={{ flex: 1, minWidth: 0 }}>
                     <Icon name="proxies" size={14} color={isAllNodesView() ? colors().accent : colors().muted} />
                     <Text style={{ fontSize: 12.5, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>{tr("全部节点", "All proxies")}</Text>
@@ -986,7 +986,7 @@ export function ProxiesPage(p: PageProps) {
                   <Button testID="add-group-btn" onPress={() => void openGroupInspector()}
                     style={{ cursor: "pointer", width: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 32, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
                     hoverStyle={{ backgroundColor: colors().hover }}
-                    focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                     <Icon name="plus" size={13.5} color={colors().muted} />
                     <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted, numberOfLines: 1 }}>{tr("新建策略组", "New group")}</Text>
                   </Button>

@@ -2,7 +2,13 @@
 // settings for applications that honor the operating system's proxy settings.
 package sysproxy
 
-import "strconv"
+import (
+	"errors"
+	"strconv"
+	"time"
+)
+
+var ErrHandoffUnsupported = errors.New("system proxy handoff unsupported")
 
 type Endpoint struct {
 	Enabled bool
@@ -56,6 +62,24 @@ func Recover(c Controller) error {
 		return r.Recover()
 	}
 	return nil
+}
+
+// Handoff transfers a live OS proxy lease to a relaunching session until the
+// given deadline instead of tearing down OS proxy settings immediately.
+func Handoff(c Controller, until time.Time) error {
+	if h, ok := c.(interface{ Handoff(time.Time) error }); ok {
+		return h.Handoff(until)
+	}
+	return ErrHandoffUnsupported
+}
+
+// Adopt claims a handed-off OS proxy lease for port in the newly launched
+// session without rewriting OS proxy settings.
+func Adopt(c Controller, port int) (bool, error) {
+	if a, ok := c.(interface{ Adopt(int) (bool, error) }); ok {
+		return a.Adopt(port)
+	}
+	return false, nil
 }
 
 // Available reports whether this build can change the system proxy.

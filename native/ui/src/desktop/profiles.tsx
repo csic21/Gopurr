@@ -487,7 +487,7 @@ export function ProfilesPage(p: PageProps) {
       onPress={() => openOverlayJump(item)}
       style={{ cursor: "pointer", height: 22, paddingHorizontal: 8, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: tint(colors().accent, dark() ? "18" : "10"), borderWidth: 1, borderColor: tint(colors().accent, dark() ? "30" : "22") }}
       hoverStyle={{ backgroundColor: tint(colors().accent, dark() ? "26" : "1c") }}
-      focusStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     >
       <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors().accent, numberOfLines: 1 }}>{parts.join(" · ")}</Text>
     </Button>;

@@ -3,11 +3,11 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
-version="0.7.0"
+version="0.8.0"
 archive_name="nsh-macos-arm64.tar.gz"
-expected_sha256="5b2e5385e09a65ed63b178a8dd9cef03a9dcab204d2efc942300e0c5baea3853"
-embed_ios_sha256="71a952b23b8ac0d0a8a40176acd76149bd1a6e3007eca8bc8c4c66ca7f26124a"
-embed_android_sha256="89d0c979d1a457b57118b32b5f8312e45c856377501816b37069ad9d36c77033"
+expected_sha256="b1e2c66a6bc33ccfc46d32fddf1ff7c28afa4cb77634524b5e614a0cbb6d2dd9"
+embed_ios_sha256="5a8bb1eaa257a5eaf6ad227092b60bd53b359b9f4d61db777774bdb5063032ec"
+embed_android_sha256="d3a80d0992d620f0d249305ea82d5b90880e6057eb411a6d891f234c80f8835b"
 cache_dir="$project_dir/.cache/nsh"
 archive_path="$cache_dir/download/$archive_name"
 cli_path="$cache_dir/nsh/bin/nsh"
@@ -68,7 +68,7 @@ if [[ ! -f "$stamp" ]] || [[ "$(cat "$stamp")" != "$expected_sha256 $embed_ios_s
   rm -rf "$cache_dir/nsh/embed/ios-tmp" "$cache_dir/nsh/embed/android-tmp"
   printf '%s\n' "$expected_sha256 $embed_ios_sha256 $embed_android_sha256" > "$stamp"
 fi
-if [[ "$("$cli_path" --version)" != "nsh $version (3f8ecd8)" ]]; then
+if [[ "$("$cli_path" --version)" != "nsh $version (9a8afff)" ]]; then
   echo "Unexpected NSH version in the downloaded SDK." >&2
   exit 1
 fi

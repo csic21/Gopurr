@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.77
+
+- 升级原生界面运行时至 NSH 0.8.0（`9a8afff`）：同步升级 macOS Catalyst、Windows Win32 与 Android SDK/工具链；精简 Windows 宿主 `nsh-platform-windows` 默认特性为 `["js", "svg"]`（锁定依赖由 480 个降至 318 个），自动引入 Win32 托盘隐藏释放 GPU 缓存、局部脏矩形重绘、Android 单图元跳过离屏 FBO 与跨平台核心性能改进；将非输入框控件切换至 `focusVisibleStyle` 修复弹窗默认蓝框，修正 `DesktopMesh`/`App` 交互测试并拆分桌面截图步骤脚本。
+- 优化桌面应用更新重启期间的网络连续性：由系统服务（macOS LaunchDaemon / Windows SCM）托管内核时，显式更新重启不再停止系统服务（`DetachForRelaunch` / `ShutdownForRelaunch`），并通过单所有者限时移交租约（`Handoff` / `Adopt`，30 秒宽限期）无缝交接系统代理所有权，防止新旧恢复进程或服务互相抢占，普通退出、自建子内核及超时未接管仍自动清理恢复。
+- 修复 Android 端内置组网掉线与切网自愈问题：新增 `NetworkTracker` 避免 Wi-Fi 与蜂窝切换时旧网络 `onLost` 误清底层网络绑定；在切网、链路变化、VPN 保护上下文切换及亮屏/退出 Doze 时防抖合并通知内置 `tsnet` 重绑并更新 `netmon` 网关/接口提示（保留入站授权并无感刷新内核路由）；为 `SessionController` 仅组网（`meshOnly`）隧道增加 `serviceDestroyed`/失败后的冷却自动重连。
+
 ## 0.6.76
 
 - 修复桌面概览流量图停在进入页面时的曲线、必须切换标签才显示最新采样的问题：新采样从第一帧起使用真实速率，曲线在同一轮提交中更新；保留采样仍用最多 400ms 向左滑动，显示链路没有动画回调时由定时器推进，结束后停在真实采样上。

@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"time"
 
+	"gopurr/internal/mesh"
+
 	"github.com/metacubex/mihomo/listener"
 	"go.yaml.in/yaml/v3"
 )
@@ -16,21 +18,34 @@ import (
 func (e *Engine) StartVPN(ctx context.Context, fd int, protect func(int) bool) (Status, error) {
 	ctx, unregister := e.registerCall(ctx)
 	defer unregister()
+	var meshCtrl *mesh.Controller
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed {
+		e.mu.Unlock()
 		return Status{}, failure("closed", "内核已关闭")
 	}
 	if !mobileVPNSupported() {
+		e.mu.Unlock()
 		return Status{}, failure("unsupported", "当前平台尚未接入系统 VPN")
 	}
 	if e.vpn && e.core.Running() {
-		return e.statusLocked(), nil
+		st := e.statusLocked()
+		e.mu.Unlock()
+		return st, nil
 	}
 	if _, err := e.tunnelPlanLocked(defaultScope()); err != nil {
+		e.mu.Unlock()
 		return Status{}, err
 	}
-	return e.startVPNLocked(ctx, fd, protect, e.pendingPlan)
+	st, err := e.startVPNLocked(ctx, fd, protect, e.pendingPlan)
+	if err == nil {
+		meshCtrl = e.mesh
+	}
+	e.mu.Unlock()
+	if err == nil && meshCtrl != nil {
+		meshCtrl.NotifyNetworkChange(mesh.NetworkChange{Reason: "vpn_changed", ForceRebind: true})
+	}
+	return st, err
 }
 
 // StartVPNWithPlan attaches only the descriptor built from a previously issued
@@ -38,25 +53,39 @@ func (e *Engine) StartVPN(ctx context.Context, fd int, protect func(int) bool) (
 func (e *Engine) StartVPNWithPlan(ctx context.Context, fd int, protect func(int) bool, token string) (Status, error) {
 	ctx, unregister := e.registerCall(ctx)
 	defer unregister()
+	var meshCtrl *mesh.Controller
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed {
+		e.mu.Unlock()
 		return Status{}, failure("closed", "内核已关闭")
 	}
 	if !mobileVPNSupported() {
+		e.mu.Unlock()
 		return Status{}, failure("unsupported", "当前平台尚未接入系统 VPN")
 	}
 	if e.vpn && e.core.Running() && e.vpnPlan != nil && token == e.vpnPlan.Token {
-		return e.statusLocked(), nil
+		st := e.statusLocked()
+		e.mu.Unlock()
+		return st, nil
 	}
 	pending, err := e.validatePendingPlanLocked(token)
 	if err != nil {
+		e.mu.Unlock()
 		return Status{}, err
 	}
 	if e.vpn && e.core.Running() {
+		e.mu.Unlock()
 		return Status{}, failure("vpn_active", "请先断开 VPN，再更改连接范围")
 	}
-	return e.startVPNLocked(ctx, fd, protect, pending)
+	st, err := e.startVPNLocked(ctx, fd, protect, pending)
+	if err == nil {
+		meshCtrl = e.mesh
+	}
+	e.mu.Unlock()
+	if err == nil && meshCtrl != nil {
+		meshCtrl.NotifyNetworkChange(mesh.NetworkChange{Reason: "vpn_changed", ForceRebind: true})
+	}
+	return st, err
 }
 
 func (e *Engine) startVPNLocked(ctx context.Context, fd int, protect func(int) bool, pending *pendingTunnelPlan) (Status, error) {
@@ -130,15 +159,23 @@ func (e *Engine) startVPNLocked(ctx context.Context, fd int, protect func(int) b
 func (e *Engine) StopVPN(ctx context.Context) (Status, error) {
 	e.CancelPending()
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed {
+		e.mu.Unlock()
 		return Status{}, failure("closed", "内核已关闭")
 	}
 	if err := ctx.Err(); err != nil {
+		e.mu.Unlock()
 		return Status{}, err
 	}
+	wasVPN := e.vpn
+	meshCtrl := e.mesh
 	e.stopLocked()
-	return e.statusLocked(), nil
+	st := e.statusLocked()
+	e.mu.Unlock()
+	if wasVPN && meshCtrl != nil {
+		meshCtrl.NotifyNetworkChange(mesh.NetworkChange{Reason: "vpn_changed", ForceRebind: true})
+	}
+	return st, nil
 }
 
 func (e *Engine) stopVPNLocked() {

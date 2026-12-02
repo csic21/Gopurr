@@ -570,6 +570,27 @@ func (e *Engine) meshProbeCall(ctx context.Context, params json.RawMessage) (any
 	}, nil
 }
 
+func (e *Engine) meshNetworkChangedCall(ctx context.Context, params json.RawMessage) (any, error) {
+	var req mesh.NetworkChange
+	if err := decodeParams(params, &req); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil, failure("closed", "内核已关闭")
+	}
+	ctrl := e.mesh
+	e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ctrl != nil {
+		ctrl.NotifyNetworkChange(req)
+	}
+	return map[string]any{"accepted": ctrl != nil}, nil
+}
+
 func (e *Engine) runtimeSourceForPlanLocked(forceMeshOnly bool) (string, profile.Profile, []byte, error) {
 	if forceMeshOnly {
 		if !e.meshActiveLocked() {

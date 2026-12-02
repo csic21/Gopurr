@@ -11,7 +11,7 @@ at phone and tablet widths with:
 .cache/nsh/nsh/bin/nsh test native/ui/AndroidPreview.tsx --target macos < native/ui/android-update-progress.steps.js
 ```
 
-The UI targets **NSH v0.7.0**. `Desktop.tsx` is the full eight-page desktop
+The UI targets **NSH v0.8.0**. `Desktop.tsx` is the full eight-page desktop
 entry; it uses `desktop.dispatch` and the existing desktop business model in a
 private helper process. `App.tsx` is the four-page mobile entry. It calls the native host's `engine.dispatch` handler and never
 falls back to a demo or remote desktop connection. The host returns the SDK JSON
@@ -96,10 +96,15 @@ Run the real native AppKit renderer (one instance at a time):
 
 ```sh
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-render.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-render-compact.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-dialogs.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-dark.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large-inspectors.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large-inspectors-dark.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-collapsed-pages.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-collapsed-pages-compact.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopExpandedPreview.tsx --target macos < native/ui/desktop-expanded.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopCollapsedPreview.tsx --target macos < native/ui/desktop-collapsed.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopMotionPreview.tsx --target macos < native/ui/desktop-motion.steps.js

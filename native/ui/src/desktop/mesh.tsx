@@ -290,7 +290,7 @@ export function MeshPage(p:PageProps){
         </Row>
         <Checkbox testID="mesh-quick-remember" checked={remember()} onChange={({checked})=>remember.set(checked)} accessibilityLabel={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')}
           style={{cursor:"pointer",flexDirection:"row",alignItems:"center",gap:8,minHeight:24}}
-          focusStyle={{outlineWidth:2,outlineColor:colors().accent,borderRadius:4}}
+          focusVisibleStyle={{outlineWidth:2,outlineColor:colors().accent,borderRadius:4}}
           indicatorStyle={{width:16,height:16,borderRadius:4,borderWidth:1,borderColor:remember()?colors().accent:colors().border,backgroundColor:remember()?colors().accent:colors().surface,alignItems:"center",justifyContent:"center",...MOTION}}
           indicator={<If when={remember()}><Image src={checkMark} style={{width:13,height:13,tintColor:colors().accentText}}/></If>}>
           <Label text={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')} size={12}/>

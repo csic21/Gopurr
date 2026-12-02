@@ -1082,9 +1082,27 @@ func (a *App) finishKernelBoot() {
 	// password again on every launch.
 	if a.Prefs().SystemProxyStartup == proxyStartupOff && a.sysApplied {
 		a.requestSystemProxy(false, false, false, nil)
+	} else if a.sysApplied {
+		a.adoptSystemProxyAsync()
 	} else if !a.sysApplied && a.Prefs().systemProxyOnStartup() {
 		a.requestSystemProxy(true, false, true, nil)
 	}
+}
+
+func (a *App) adoptSystemProxyAsync() {
+	if a.shutdownPending.Load() {
+		return
+	}
+	proxy := a.proxyController()
+	port := a.mixedPort()
+	go func() {
+		if a.shutdownPending.Load() {
+			return
+		}
+		if _, err := sysproxy.Adopt(proxy, port); err != nil {
+			log.Printf("adopt system proxy: %v", err)
+		}
+	}()
 }
 
 func (a *App) kernelBusyState() bool {

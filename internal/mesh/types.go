@@ -83,6 +83,15 @@ type ProbeResult struct {
 	Checked                  time.Time
 }
 
+// NetworkChange describes a host network or VPN socket-protection transition
+// reported by mobile/desktop platform callbacks.
+type NetworkChange struct {
+	Reason        string `json:"reason"`
+	InterfaceName string `json:"interfaceName"`
+	Gateway       string `json:"gateway"`
+	ForceRebind   bool   `json:"forceRebind"`
+}
+
 type Backend interface {
 	Read(context.Context) (Status, error)
 	Connect(context.Context) (string, error)

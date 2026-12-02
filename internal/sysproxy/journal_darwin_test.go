@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -187,4 +188,104 @@ func TestRecoveredLeaseRespectsExternalChangesAndCanRetry(t *testing.T) {
 		network.proxies[0] != newNetworkFixture().proxies[0] {
 		t.Fatal("recovery overwrote another client's settings or lost the original HTTP proxy")
 	}
+}
+
+func TestDirectHandoffWaitsForAdoptAndExpiresOnTimeout(t *testing.T) {
+	network := newNetworkFixture()
+	journal := filepath.Join(t.TempDir(), "recovery.json")
+
+	var nowSec atomic.Int64
+	nowSec.Store(1_000)
+	nowFn := func() time.Time { return time.Unix(nowSec.Load(), 0) }
+	observeFn := func() (State, error) { return currentUsing(network.run) }
+
+	oldCtrl := &helperController{
+		journal: journal,
+		command: network.run,
+		observe: observeFn,
+		watch:   func(string) error { return nil },
+	}
+	if err := oldCtrl.Enable(7890, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Handoff(oldCtrl, nowFn().Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if network.proxies[0].port != 7890 {
+		t.Fatal("Handoff tore down proxy prematurely")
+	}
+
+	// Watcher stays parked while within grace window, then exits cleanly once Adopt takes over (changing OwnerPID).
+	leases, err := loadLeases(journal, network.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases.owner = os.Getpid() + 100
+	if err := leases.persist(); err != nil {
+		t.Fatal(err)
+	}
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	defer cancelWatch()
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- watchLeaseWithClock(watchCtx, journal, os.Getpid()+100, func() bool { return false }, network.run, 5*time.Millisecond, nowFn)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	if network.proxies[0].port != 7890 {
+		t.Fatal("watcher restored proxy during active handoff grace window")
+	}
+
+	newWatched := false
+	newCtrl := &helperController{
+		journal: journal,
+		command: network.run,
+		observe: observeFn,
+		watch:   func(string) error { newWatched = true; return nil },
+	}
+	adopted, err := Adopt(newCtrl, 7890)
+	if err != nil || !adopted || !newWatched {
+		t.Fatalf("Adopt failed: adopted=%v newWatched=%v err=%v", adopted, newWatched, err)
+	}
+	select {
+	case err := <-watchDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("old watcher did not yield after Adopt")
+	}
+	cancelWatch()
+	if network.proxies[0].port != 7890 {
+		t.Fatal("Adopt disturbed live proxy")
+	}
+	if err := newCtrl.Close(); err != nil {
+		t.Fatal(err)
+	}
+	network.assertOriginal(t)
+
+	// Expired handoff: if no new UI adopts before deadline, watcher restores cleanly.
+	if err := oldCtrl.Enable(7890, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Handoff(oldCtrl, nowFn().Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	expiredDone := make(chan error, 1)
+	go func() {
+		expiredDone <- watchLeaseWithClock(context.Background(), journal, os.Getpid(), func() bool { return false }, network.run, 5*time.Millisecond, nowFn)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if network.proxies[0].port != 7890 {
+		t.Fatal("expired watcher restored before deadline")
+	}
+	nowSec.Store(1_015)
+	select {
+	case err := <-expiredDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not restore after handoff deadline expired")
+	}
+	network.assertOriginal(t)
 }

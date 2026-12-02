@@ -413,3 +413,134 @@ func TestSetUIActiveControlsBackgroundPolling(t *testing.T) {
 		}
 	})
 }
+
+type networkHealBackend struct {
+	fakeBackend
+	heals  []NetworkChange
+	healCh chan NetworkChange
+}
+
+func (b *networkHealBackend) HandleNetworkChange(_ context.Context, change NetworkChange) (bool, error) {
+	b.mu.Lock()
+	b.heals = append(b.heals, change)
+	if change.ForceRebind || !b.status.Running {
+		b.calls = append(b.calls, "rebind")
+		b.status.Running = true
+		b.status.ShieldsUp = true
+	}
+	b.mu.Unlock()
+	if b.healCh != nil {
+		select {
+		case b.healCh <- change:
+		default:
+		}
+	}
+	return true, nil
+}
+
+func TestNotifyNetworkChangeCoalescesPromotesLossAndPreservesIncoming(t *testing.T) {
+	b := &networkHealBackend{
+		fakeBackend: fakeBackend{status: Status{Installed: true, Official: true, ShieldsKnown: true, ShieldsUp: true}},
+		healCh:      make(chan NetworkChange, 16),
+	}
+	c := New(b, "", nil)
+	c.healDebounce = 25 * time.Millisecond
+	t.Cleanup(func() { _ = c.Shutdown() })
+
+	// Ignored before connecting.
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "wlan0", ForceRebind: true})
+	time.Sleep(50 * time.Millisecond)
+	b.mu.Lock()
+	if len(b.heals) != 0 {
+		b.mu.Unlock()
+		t.Fatalf("healed while disconnected: %+v", b.heals)
+	}
+	b.mu.Unlock()
+
+	c.Do("connect")
+	waitIdle(t, c)
+	c.Do("allow")
+	if s := waitIdle(t, c); s.Status.ShieldsUp {
+		t.Fatal("allow failed before network change")
+	}
+
+	// Burst of network_available + link_changed coalesces into one heal.
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "rmnet0", Gateway: "10.0.0.1", ForceRebind: true})
+	c.NotifyNetworkChange(NetworkChange{Reason: "link_changed", InterfaceName: "rmnet0", Gateway: "10.0.0.2", ForceRebind: false})
+
+	select {
+	case got := <-b.healCh:
+		if !got.ForceRebind || got.InterfaceName != "rmnet0" || got.Gateway != "10.0.0.2" {
+			t.Fatalf("unexpected coalesced heal: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("coalesced network heal did not fire")
+	}
+	s := waitIdle(t, c)
+	if s.Status.ShieldsUp {
+		t.Fatal("incoming access was not restored after self-heal reconnect")
+	}
+	time.Sleep(40 * time.Millisecond)
+	b.mu.Lock()
+	if len(b.heals) != 1 {
+		b.mu.Unlock()
+		t.Fatalf("expected 1 coalesced heal, got %d (%+v)", len(b.heals), b.heals)
+	}
+	b.mu.Unlock()
+
+	// network_lost followed by network_available promotes ForceRebind = true.
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_lost"})
+	time.Sleep(40 * time.Millisecond)
+	b.mu.Lock()
+	if len(b.heals) != 1 {
+		b.mu.Unlock()
+		t.Fatalf("network_lost alone should not trigger heal: %+v", b.heals)
+	}
+	b.mu.Unlock()
+
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "wlan0", Gateway: "192.168.1.1", ForceRebind: false})
+	select {
+	case got := <-b.healCh:
+		if !got.ForceRebind || got.InterfaceName != "wlan0" || got.Gateway != "192.168.1.1" {
+			t.Fatalf("network_lost -> network_available did not promote ForceRebind: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery after network_lost did not fire")
+	}
+	waitIdle(t, c)
+
+	// Ignored during NeedsLogin.
+	b.mu.Lock()
+	b.status.State = "NeedsLogin"
+	b.mu.Unlock()
+	c.Refresh()
+	waitIdle(t, c)
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "wlan0", ForceRebind: true})
+	time.Sleep(50 * time.Millisecond)
+	b.mu.Lock()
+	if len(b.heals) != 2 {
+		b.mu.Unlock()
+		t.Fatalf("healed during NeedsLogin: %+v", b.heals)
+	}
+	b.status.State = "Running"
+	b.mu.Unlock()
+	c.Refresh()
+	waitIdle(t, c)
+
+	// Ignored after disconnect and after Shutdown.
+	c.Do("disconnect")
+	waitIdle(t, c)
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "wlan0", ForceRebind: true})
+	time.Sleep(50 * time.Millisecond)
+	if err := c.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	c.NotifyNetworkChange(NetworkChange{Reason: "network_available", InterfaceName: "wlan0", ForceRebind: true})
+	time.Sleep(50 * time.Millisecond)
+	b.mu.Lock()
+	if len(b.heals) != 2 {
+		b.mu.Unlock()
+		t.Fatalf("healed after disconnect/shutdown: %+v", b.heals)
+	}
+	b.mu.Unlock()
+}

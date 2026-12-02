@@ -271,3 +271,177 @@ func TestShutdownWaitsForDownloadingProfileBeforeReadyAndHomeUnlock(t *testing.T
 	}
 	again.Close()
 }
+
+func TestShutdownRelaunchHandoffAndFallbacks(t *testing.T) {
+	t.Run("relaunch with service-owned runtime hands off proxy and preserves recovery state", func(t *testing.T) {
+		a, _ := newSettingsTestApp(t, nil)
+		prev := &sysproxy.State{Enabled: true, Server: "prev.example", Port: 8080}
+		a.prev, a.sysApplied, a.sysOn = prev, true, true
+		a.shutdown.relaunch = true
+		a.shutdown.serviceOwnsRuntime = func() bool { return true }
+
+		var handoffs, restores, closes int
+		a.proxy = proxyControllerFixture{
+			handoff: func(until time.Time) error {
+				handoffs++
+				if time.Until(until) <= 0 {
+					t.Fatalf("handoff deadline already expired: %v", until)
+				}
+				return nil
+			},
+			restore: func(int, *sysproxy.State) error { restores++; return nil },
+			close:   func() error { closes++; return nil },
+		}
+
+		if err := a.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if handoffs != 1 || restores != 0 || closes != 0 {
+			t.Fatalf("unexpected calls: handoffs=%d restores=%d closes=%d", handoffs, restores, closes)
+		}
+		if !a.ShutdownReady() || !a.sysApplied || !a.sysOn || a.prev != prev {
+			t.Fatalf("relaunch handoff cleared proxy state: ready=%v sysApplied=%v sysOn=%v prev=%+v", a.ShutdownReady(), a.sysApplied, a.sysOn, a.prev)
+		}
+	})
+
+	t.Run("relaunch falls back to Restore and Close when Handoff is unsupported", func(t *testing.T) {
+		a, _ := newSettingsTestApp(t, nil)
+		prev := &sysproxy.State{Enabled: true, Server: "prev.example", Port: 8080}
+		a.prev, a.sysApplied, a.sysOn = prev, true, true
+		a.shutdown.relaunch = true
+		a.shutdown.serviceOwnsRuntime = func() bool { return true }
+
+		var handoffs, restores, closes int
+		a.proxy = proxyControllerFixture{
+			handoff: func(time.Time) error { handoffs++; return sysproxy.ErrHandoffUnsupported },
+			restore: func(int, *sysproxy.State) error { restores++; return nil },
+			close:   func() error { closes++; return nil },
+		}
+
+		if err := a.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if handoffs != 1 || restores != 1 || closes != 1 {
+			t.Fatalf("fallback did not run Restore+Close: handoffs=%d restores=%d closes=%d", handoffs, restores, closes)
+		}
+		if !a.ShutdownReady() || a.sysApplied || a.sysOn || a.prev != nil {
+			t.Fatalf("fallback did not clear restored state: ready=%v sysApplied=%v prev=%+v", a.ShutdownReady(), a.sysApplied, a.prev)
+		}
+	})
+
+	t.Run("relaunch without system service tears down proxy normally", func(t *testing.T) {
+		a, _ := newSettingsTestApp(t, nil)
+		a.sysApplied, a.sysOn = true, true
+		a.shutdown.relaunch = true
+		a.shutdown.serviceOwnsRuntime = func() bool { return false }
+
+		var handoffs, restores, closes int
+		a.proxy = proxyControllerFixture{
+			handoff: func(time.Time) error { handoffs++; return nil },
+			restore: func(int, *sysproxy.State) error { restores++; return nil },
+			close:   func() error { closes++; return nil },
+		}
+
+		if err := a.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if handoffs != 0 || restores != 1 || closes != 1 {
+			t.Fatalf("non-service relaunch should not hand off: handoffs=%d restores=%d closes=%d", handoffs, restores, closes)
+		}
+	})
+
+	t.Run("normal quit with system service tears down proxy normally", func(t *testing.T) {
+		a, _ := newSettingsTestApp(t, nil)
+		a.sysApplied, a.sysOn = true, true
+		a.shutdown.relaunch = false
+		a.shutdown.serviceOwnsRuntime = func() bool { return true }
+
+		var handoffs, restores, closes int
+		a.proxy = proxyControllerFixture{
+			handoff: func(time.Time) error { handoffs++; return nil },
+			restore: func(int, *sysproxy.State) error { restores++; return nil },
+			close:   func() error { closes++; return nil },
+		}
+
+		if err := a.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if handoffs != 0 || restores != 1 || closes != 1 {
+			t.Fatalf("normal quit should not hand off: handoffs=%d restores=%d closes=%d", handoffs, restores, closes)
+		}
+	})
+
+	t.Run("mesh shutdown failure aborts relaunch before touching proxy handoff", func(t *testing.T) {
+		a, _ := newSettingsTestApp(t, nil)
+		prev := &sysproxy.State{Enabled: true, Server: "prev.example", Port: 8080}
+		a.prev, a.sysApplied, a.sysOn = prev, true, true
+		a.shutdown.relaunch = true
+		a.shutdown.serviceOwnsRuntime = func() bool { return true }
+		a.meshClient = &meshFixture{shutdownErr: errors.New("mesh still busy")}
+
+		var handoffs, restores, closes int
+		a.proxy = proxyControllerFixture{
+			handoff: func(time.Time) error { handoffs++; return nil },
+			restore: func(int, *sysproxy.State) error { restores++; return nil },
+			close:   func() error { closes++; return nil },
+		}
+
+		if err := a.Shutdown(); err == nil {
+			t.Fatal("expected mesh shutdown error")
+		}
+		if handoffs != 0 || restores != 0 || closes != 0 {
+			t.Fatalf("proxy touched after mesh shutdown failure: handoffs=%d restores=%d closes=%d", handoffs, restores, closes)
+		}
+		if a.ShutdownReady() || !a.sysApplied || a.prev != prev {
+			t.Fatal("aborted relaunch corrupted proxy/shutdown state")
+		}
+	})
+}
+
+func TestFinishKernelBootAdoptsSystemProxyUnlessDisabled(t *testing.T) {
+	a, _ := newSettingsTestApp(t, nil)
+	a.sysApplied, a.sysOn = true, true
+	adoptedCh := make(chan int, 2)
+	var restores atomic.Int32
+	a.proxy = proxyControllerFixture{
+		adopt: func(port int) (bool, error) {
+			adoptedCh <- port
+			return true, nil
+		},
+		restore: func(int, *sysproxy.State) error {
+			restores.Add(1)
+			return nil
+		},
+	}
+
+	a.finishKernelBoot()
+	select {
+	case gotPort := <-adoptedCh:
+		if gotPort != a.mixedPort() {
+			t.Fatalf("adopted port = %d, want %d", gotPort, a.mixedPort())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("finishKernelBoot did not call Adopt when sysApplied is true")
+	}
+
+	// When startup policy is explicit Off, finishKernelBoot restores instead of adopting.
+	if err := a.changePrefs(func(p *Prefs) { p.SystemProxyStartup = proxyStartupOff }); err != nil {
+		t.Fatal(err)
+	}
+	a.finishKernelBoot()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if restores.Load() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if restores.Load() != 1 {
+		t.Fatal("finishKernelBoot did not restore proxy when SystemProxyStartup is Off")
+	}
+	select {
+	case p := <-adoptedCh:
+		t.Fatalf("unexpected Adopt when SystemProxyStartup is Off: port=%d", p)
+	default:
+	}
+}
