@@ -133,7 +133,7 @@ void GopurrFree(char *response_json);
 
 Android 宿主拦截 `engine.start` / `engine.stop` 来执行系统授权与 VPN 生命周期；其他请求使用同一 JSON 协议。VPN 接通期间禁止激活其他配置，先断开后切换。
 
-Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.notifications` / `android.notifications.request`、`android.appearance`、`android.haptic` 与 `android.clipboard.read` 处理平台能力（其中共享剪贴板还通过系统 `ACTION_SEND` 分享入口、隐私复制通知与内存 `ClipboardImageProvider` 承载文本与图片收发）；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
+Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.notifications` / `android.notifications.request`、`android.appearance`、`android.haptic` 与 `android.clipboard.read` 处理平台能力（其中共享剪贴板还通过透明跳板 `ClipboardBridgeActivity`、划词菜单 `ACTION_PROCESS_TEXT`、无界面 `ACTION_SEND` 分享、快捷设置磁贴 `ClipboardTileService`、常驻通知栏行内「发剪贴板」按钮、隐私复制通知与内存 `ClipboardImageProvider` 承载文本与图片收发，收发全程无需打开主界面）；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
 
 Android 应用更新使用独立宿主方法 `android.update`、`android.update.check`、`android.update.download`、`android.update.cancel` 和 `android.update.install`。更新清单只接受 HTTPS GitHub Releases 地址，APK 必须与当前安装包同包名、同版本号且同一签名证书；下载文件放在应用私有缓存，安装由系统确认，不能静默覆盖。
 

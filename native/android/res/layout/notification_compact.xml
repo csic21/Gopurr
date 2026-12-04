@@ -30,6 +30,19 @@
             android:ellipsize="end" />
     </LinearLayout>
     <Button
+        android:id="@+id/notification_send_clip"
+        style="@android:style/Widget.Material.Button.Borderless"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:minWidth="64dp"
+        android:minHeight="0dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        android:textSize="13sp"
+        android:textAllCaps="false"
+        android:visibility="gone" />
+    <Button
         android:id="@+id/notification_disconnect"
         style="@android:style/Widget.Material.Button.Borderless"
         android:layout_width="wrap_content"

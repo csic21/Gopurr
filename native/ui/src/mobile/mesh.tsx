@@ -1017,7 +1017,10 @@ export function MeshPage(props: { onBack: () => void }) {
         <If when={!!clipSnap()?.enabled}>
           <View style={{ paddingHorizontal: 2 }}>
             <Label
-              text={tr("切回 Gopurr 时自动广播新复制的内容；也可在其他应用选中文本或图片，通过系统「分享 → Gopurr」直接发送。", "Clipboard changes auto-broadcast when returning to Gopurr; or Share text/images to Gopurr from any app.")}
+              text={tr(
+                "无需打开主界面：在其他应用划词点「发送到组网」、通过系统「分享」、下拉快捷开关或通知栏按钮即可广播；切回 Gopurr 时也会自动同步新复制内容。",
+                "No need to open Gopurr: select text → \"Send to Mesh\", use Share, Quick Settings tile, or notification button; returning to Gopurr also auto-syncs."
+              )}
               muted
               size={11.5}
             />

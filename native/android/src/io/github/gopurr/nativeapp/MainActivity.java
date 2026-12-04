@@ -126,7 +126,6 @@ public final class MainActivity extends Activity {
             updateListener = snapshot -> { if (app != null) app.send("android.update", snapshot); };
             updates.setListener(updateListener);
             updates.autoCheck();
-            ClipboardBridge.handleShareIntent(this, getIntent());
             NativeEngine.QUERIES.execute(() -> {
                 try {
                     String clipRaw = NativeEngine.get(this).dispatch("{\"method\":\"clipboard.status\"}");
@@ -241,11 +240,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        ClipboardBridge.setForegroundActivity(this, false);
         super.onPause();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        ClipboardBridge.setForegroundActivity(this, hasFocus);
         if (hasFocus) {
             getWindow().getDecorView().post(() -> ClipboardBridge.syncForegroundIfChanged(this));
         }
@@ -254,7 +255,6 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        ClipboardBridge.handleShareIntent(this, intent);
         String page = intent.getStringExtra("page");
         if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) {
             pendingPage = page;
@@ -270,6 +270,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        ClipboardBridge.setForegroundActivity(this, false);
         if (listener != null) controller.removeListener(listener);
         if (updateListener != null) updates.clearListener(updateListener);
         if (actions != null) actions.close();

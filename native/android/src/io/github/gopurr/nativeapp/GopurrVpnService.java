@@ -116,6 +116,13 @@ public final class GopurrVpnService extends VpnService {
             String response = engine.startVpn(tun.getFd(), this, plan.token);
             if (new JSONObject(response).has("error")) { stopTunnel(); return response; }
             watchUnderlyingNetwork();
+            NativeEngine.QUERIES.execute(() -> {
+                if (destroyed) return;
+                try {
+                    String clipRaw = engine.dispatch("{\"method\":\"clipboard.status\"}");
+                    controller.onEngineDispatch("clipboard.status", clipRaw);
+                } catch (Exception ignored) { }
+            });
             return response;
         } catch (Exception error) { stopTunnel(); throw error; }
     }
@@ -303,13 +310,14 @@ public final class GopurrVpnService extends VpnService {
         } else if (connected && trafficEnabled() && !getSystemService(PowerManager.class).isInteractive()) {
             expanded = chinese ? "熄屏时暂停速率更新；亮屏后恢复。" : "Rate updates pause while the screen is off and resume when it wakes.";
         }
-        String signature = content + "\n" + expanded + "\n" + description + "\n" + meshOnly;
+        boolean clipActive = ClipboardBridge.isActive();
+        String signature = content + "\n" + expanded + "\n" + description + "\n" + meshOnly + "\n" + clipActive;
         if (!foreground && signature.equals(lastNotification)) return;
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).putExtra("page", "overview").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent disconnect = PendingIntent.getService(this, 1,
                 new Intent(this, GopurrVpnService.class).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        RemoteViews compact = notificationContent(chinese, connected, meshOnly, description, open, disconnect);
+        RemoteViews compact = notificationContent(chinese, connected, meshOnly, clipActive, description, open, disconnect);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.notification_icon)
                 .setContentTitle("Gopurr").setContentText(content).setSubText(description).setContentIntent(open)
                 .setStyle(new Notification.DecoratedCustomViewStyle())
@@ -324,8 +332,8 @@ public final class GopurrVpnService extends VpnService {
         lastNotification = signature;
     }
 
-    private RemoteViews notificationContent(boolean chinese, boolean connected, boolean meshOnly, String description,
-                                            PendingIntent open, PendingIntent disconnect) {
+    private RemoteViews notificationContent(boolean chinese, boolean connected, boolean meshOnly, boolean clipActive,
+                                            String description, PendingIntent open, PendingIntent disconnect) {
         RemoteViews view = new RemoteViews(getPackageName(), R.layout.notification_compact);
         String down = description;
         String up = meshOnly ? (chinese ? "仅路由组网设备虚拟 IP" : "Mesh virtual IPs only") : (chinese ? "点击打开连接页" : "Tap to open Connect");
@@ -341,6 +349,20 @@ public final class GopurrVpnService extends VpnService {
         view.setTextViewText(R.id.notification_up, up);
         view.setContentDescription(R.id.notification_down, down);
         view.setContentDescription(R.id.notification_up, up);
+        if (clipActive) {
+            PendingIntent sendClip = PendingIntent.getActivity(this, 2,
+                    new Intent(this, ClipboardBridgeActivity.class)
+                            .setAction(ClipboardBridgeActivity.ACTION_SEND_CLIPBOARD)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            String sendLabel = chinese ? "发剪贴板" : "Send clip";
+            view.setViewVisibility(R.id.notification_send_clip, android.view.View.VISIBLE);
+            view.setTextViewText(R.id.notification_send_clip, sendLabel);
+            view.setContentDescription(R.id.notification_send_clip, sendLabel);
+            view.setOnClickPendingIntent(R.id.notification_send_clip, sendClip);
+        } else {
+            view.setViewVisibility(R.id.notification_send_clip, android.view.View.GONE);
+        }
         view.setTextViewText(R.id.notification_disconnect, meshOnly ? (chinese ? "断开组网" : "Disconnect") : (chinese ? "断开连接" : "Disconnect"));
         view.setOnClickPendingIntent(R.id.notification_body, open);
         view.setOnClickPendingIntent(R.id.notification_disconnect, disconnect);

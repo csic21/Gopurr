@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="clip_process_text_label">发送到组网</string>
+    <string name="clip_share_label">发送到组网剪贴板</string>
+    <string name="clip_tile_label">发送剪贴板</string>
+</resources>

@@ -22,11 +22,12 @@ import android.widget.Toast;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 
-/** Bridges Android ClipboardManager, system Share targets, and privacy notifications. */
+/** Bridges Android ClipboardManager, system Share/ProcessText targets, Quick Tile, and privacy notifications. */
 final class ClipboardBridge {
     static final String CHANNEL = "gopurr-clipboard";
     static final int NOTIFICATION_ID = 42;
@@ -35,14 +36,45 @@ final class ClipboardBridge {
     private static final long PRIVACY_TTL_MS = 60_000L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Object POLLER_LOCK = new Object();
+    private static final Object FOCUS_LOCK = new Object();
 
     private static volatile boolean pollerWanted;
+    private static volatile boolean clipboardActive;
     private static volatile Thread pollerThread;
     private static volatile long lastSeenTimestamp;
     private static volatile String lastKnownHash = "";
+    private static WeakReference<Activity> foregroundActivity;
     private static Runnable pendingExpireTask;
 
     private ClipboardBridge() { }
+
+    static boolean isActive() {
+        return clipboardActive;
+    }
+
+    static void setForegroundActivity(Activity activity, boolean focused) {
+        synchronized (FOCUS_LOCK) {
+            if (focused && activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                foregroundActivity = new WeakReference<>(activity);
+            } else if (!focused && foregroundActivity != null) {
+                Activity cur = foregroundActivity.get();
+                if (cur == null || activity == null || cur == activity) {
+                    foregroundActivity = null;
+                }
+            }
+        }
+    }
+
+    private static Activity currentFocusedActivity() {
+        synchronized (FOCUS_LOCK) {
+            if (foregroundActivity == null) return null;
+            Activity a = foregroundActivity.get();
+            if (a == null || a.isFinishing() || a.isDestroyed() || !a.hasWindowFocus()) {
+                return null;
+            }
+            return a;
+        }
+    }
 
     static JSONObject readSystemClipboard(Context context) throws Exception {
         ClipboardManager cm = context.getSystemService(ClipboardManager.class);
@@ -83,21 +115,193 @@ final class ClipboardBridge {
         return new JSONObject().put("kind", "text").put("text", text);
     }
 
-    static void applyToSystemClipboard(Context context, String kind, String text, byte[] pngBytes) {
+    static boolean applyToSystemClipboard(Context context, String kind, String text, byte[] pngBytes) {
         ClipboardManager cm = context.getSystemService(ClipboardManager.class);
-        if (cm == null) return;
-        if ("image".equals(kind) && pngBytes != null && pngBytes.length > 0) {
-            lastKnownHash = sha256Hex(pngBytes);
-            Uri uri = ClipboardImageProvider.put(pngBytes, PRIVACY_TTL_MS);
-            cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Gopurr", uri));
-        } else if (text != null) {
-            lastKnownHash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
-            cm.setPrimaryClip(ClipData.newPlainText("Gopurr", text));
+        if (cm == null) return false;
+        try {
+            if ("image".equals(kind) && pngBytes != null && pngBytes.length > 0) {
+                Uri uri = ClipboardImageProvider.put(pngBytes, PRIVACY_TTL_MS);
+                cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Gopurr", uri));
+                lastKnownHash = sha256Hex(pngBytes);
+            } else if (text != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Gopurr", text));
+                lastKnownHash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
+            } else {
+                return false;
+            }
+            ClipDescription desc = cm.getPrimaryClipDescription();
+            if (desc != null && Build.VERSION.SDK_INT >= 26) {
+                lastSeenTimestamp = desc.getTimestamp();
+            }
+            return true;
+        } catch (RuntimeException err) {
+            return false;
         }
-        ClipDescription desc = cm.getPrimaryClipDescription();
-        if (desc != null && Build.VERSION.SDK_INT >= 26) {
-            lastSeenTimestamp = desc.getTimestamp();
+    }
+
+    static void consumeAndApplyFromFocusedActivity(Activity activity, String token, Runnable onDone) {
+        final Context appCtx = activity.getApplicationContext();
+        final boolean chinese = isChinese(appCtx);
+        cancelNotification(appCtx);
+        if (token == null || token.isEmpty()) {
+            if (onDone != null) MAIN.post(onDone);
+            return;
         }
+        NativeEngine.WORKER.execute(() -> {
+            byte[] imageBytes = null;
+            try {
+                String req = new JSONObject().put("method", "clipboard.consume")
+                        .put("params", new JSONObject().put("token", token)).toString();
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                if (resp.has("error")) {
+                    String msg = resp.getJSONObject("error").optString("message", chinese ? "剪贴板已过期" : "Expired");
+                    MAIN.post(() -> {
+                        Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show();
+                        if (onDone != null) onDone.run();
+                    });
+                    return;
+                }
+                JSONObject res = resp.getJSONObject("result");
+                String kind = res.optString("kind", "text");
+                String text = res.optString("text", "");
+                if ("image".equals(kind)) {
+                    String b64 = res.optString("dataBase64", "");
+                    imageBytes = Base64.decode(b64, Base64.DEFAULT);
+                }
+                final byte[] finalImg = imageBytes;
+                imageBytes = null;
+                MAIN.post(() -> {
+                    boolean applied = applyToSystemClipboard(activity, kind, text, finalImg);
+                    if (finalImg != null) Arrays.fill(finalImg, (byte) 0);
+                    Toast.makeText(appCtx,
+                            applied
+                                    ? (chinese ? "已复制到剪贴板" : "Copied to clipboard")
+                                    : (chinese ? "复制失败，请重试" : "Copy failed, please try again"),
+                            Toast.LENGTH_SHORT).show();
+                    if (onDone != null) onDone.run();
+                });
+            } catch (Exception err) {
+                if (imageBytes != null) Arrays.fill(imageBytes, (byte) 0);
+                MAIN.post(() -> {
+                    Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show();
+                    if (onDone != null) onDone.run();
+                });
+            }
+        });
+    }
+
+    static void sendClipboardFromFocusedActivity(Activity activity, Runnable onReadyToFinish) {
+        final Context appCtx = activity.getApplicationContext();
+        final boolean chinese = isChinese(appCtx);
+        ClipboardManager cm = activity.getSystemService(ClipboardManager.class);
+        if (cm == null) {
+            Toast.makeText(appCtx, chinese ? "剪贴板服务不可用" : "Clipboard service unavailable", Toast.LENGTH_SHORT).show();
+            if (onReadyToFinish != null) onReadyToFinish.run();
+            return;
+        }
+        ClipData clip = cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            Toast.makeText(appCtx, chinese ? "当前剪贴板为空" : "Clipboard is empty", Toast.LENGTH_SHORT).show();
+            if (onReadyToFinish != null) onReadyToFinish.run();
+            return;
+        }
+        ClipDescription desc = clip.getDescription();
+        if (desc != null && Build.VERSION.SDK_INT >= 33) {
+            PersistableBundle extras = desc.getExtras();
+            if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)) {
+                Toast.makeText(appCtx, chinese ? "检测到敏感剪贴板内容，已跳过发送" : "Skipped sensitive clipboard content", Toast.LENGTH_SHORT).show();
+                if (onReadyToFinish != null) onReadyToFinish.run();
+                return;
+            }
+        }
+        final long clipTs = (desc != null && Build.VERSION.SDK_INT >= 26) ? desc.getTimestamp() : 0L;
+        ClipData.Item item = clip.getItemAt(0);
+        Uri uri = item.getUri();
+        if (uri != null && hasImageMime(desc)) {
+            NativeEngine.WORKER.execute(() -> {
+                byte[] bytes = null;
+                boolean finished = false;
+                try {
+                    bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
+                    String hash = sha256Hex(bytes);
+                    String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                    Arrays.fill(bytes, (byte) 0);
+                    bytes = null;
+                    if (onReadyToFinish != null) {
+                        MAIN.post(onReadyToFinish);
+                        finished = true;
+                    }
+                    String req = new JSONObject().put("method", "clipboard.send")
+                            .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
+                    JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                    if (!resp.has("error")) {
+                        if (!hash.isEmpty()) lastKnownHash = hash;
+                        if (clipTs > 0) lastSeenTimestamp = clipTs;
+                    }
+                    showShareResult(appCtx, chinese, resp);
+                } catch (Exception err) {
+                    if (!finished && onReadyToFinish != null) MAIN.post(onReadyToFinish);
+                    MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+                } finally {
+                    if (bytes != null) Arrays.fill(bytes, (byte) 0);
+                }
+            });
+            return;
+        }
+
+        CharSequence cs = item.coerceToText(appCtx);
+        String text = cs == null ? "" : cs.toString();
+        if (text.isEmpty()) {
+            Toast.makeText(appCtx, chinese ? "当前剪贴板没有可发送的文本或图片" : "No text or image in clipboard", Toast.LENGTH_SHORT).show();
+            if (onReadyToFinish != null) onReadyToFinish.run();
+            return;
+        }
+        final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_TEXT_BYTES) {
+            Toast.makeText(appCtx, chinese ? "剪贴板文本超过 1 MiB 上限" : "Clipboard text exceeds 1 MiB limit", Toast.LENGTH_SHORT).show();
+            if (onReadyToFinish != null) onReadyToFinish.run();
+            return;
+        }
+        if (onReadyToFinish != null) onReadyToFinish.run();
+        NativeEngine.WORKER.execute(() -> {
+            try {
+                String hash = sha256Hex(utf8);
+                String req = new JSONObject().put("method", "clipboard.send")
+                        .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                if (!resp.has("error")) {
+                    if (!hash.isEmpty()) lastKnownHash = hash;
+                    if (clipTs > 0) lastSeenTimestamp = clipTs;
+                }
+                showShareResult(appCtx, chinese, resp);
+            } catch (Exception err) {
+                MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    static void sendExplicitText(Context context, CharSequence cs) {
+        final Context appCtx = context.getApplicationContext();
+        final boolean chinese = isChinese(appCtx);
+        if (cs == null || cs.length() == 0) {
+            Toast.makeText(appCtx, chinese ? "选中文本为空" : "Selected text is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String text = cs.toString();
+        if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+            Toast.makeText(appCtx, chinese ? "所选文本超过 1 MiB 上限" : "Selected text exceeds 1 MiB limit", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        NativeEngine.WORKER.execute(() -> {
+            try {
+                String req = new JSONObject().put("method", "clipboard.send")
+                        .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                showShareResult(appCtx, chinese, resp);
+            } catch (Exception err) {
+                MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     /** Auto-broadcasts local clipboard changes when Gopurr regains window focus. */
@@ -123,16 +327,7 @@ final class ClipboardBridge {
         if (clip == null || clip.getItemCount() == 0) return;
         ClipData.Item item = clip.getItemAt(0);
         Uri uri = item.getUri();
-        boolean isImage = false;
-        if (uri != null) {
-            for (int i = 0; i < desc.getMimeTypeCount(); i++) {
-                String mime = desc.getMimeType(i);
-                if (mime != null && mime.startsWith("image/")) {
-                    isImage = true;
-                    break;
-                }
-            }
-        }
+        boolean isImage = uri != null && hasImageMime(desc);
 
         final Context appCtx = activity.getApplicationContext();
         if (isImage) {
@@ -172,6 +367,21 @@ final class ClipboardBridge {
         });
     }
 
+    private static boolean hasImageMime(ClipDescription desc) {
+        if (desc == null) return false;
+        for (int i = 0; i < desc.getMimeTypeCount(); i++) {
+            String mime = desc.getMimeType(i);
+            if (mime != null && mime.startsWith("image/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isChinese(Context context) {
+        return context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+    }
+
     private static String sha256Hex(byte[] data) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
@@ -191,7 +401,7 @@ final class ClipboardBridge {
     static void showIncomingNotification(Context context, String token, String fromDevice, String kind, int sizeBytes) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        boolean chinese = context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+        boolean chinese = isChinese(context);
         if (nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL,
                     chinese ? "共享剪贴板" : "Shared Clipboard",
@@ -205,13 +415,16 @@ final class ClipboardBridge {
         String sizeText = TrafficText.bytes(Math.max(0, sizeBytes));
         String kindLabel = "image".equals(kind) ? (chinese ? "图片" : "Image") : (chinese ? "纯文本" : "Text");
         String title = chinese ? ("来自 " + sender + " 的剪贴板") : ("Clipboard from " + sender);
-        String body = chinese ? (kindLabel + " · " + sizeText + "（60 秒后自动清除）")
-                : (kindLabel + " · " + sizeText + " (clears in 60s)");
+        String body = chinese ? (kindLabel + " · " + sizeText + "（点击复制到剪贴板，60 秒后自动清除）")
+                : (kindLabel + " · " + sizeText + " (tap to copy, clears in 60s)");
 
-        PendingIntent copyPi = PendingIntent.getBroadcast(context, 101,
-                new Intent(context, ClipboardActionReceiver.class)
-                        .setAction(ClipboardActionReceiver.ACTION_COPY)
-                        .putExtra(ClipboardActionReceiver.EXTRA_TOKEN, token),
+        Intent copyIntent = new Intent(context, ClipboardBridgeActivity.class)
+                .setAction(ClipboardBridgeActivity.ACTION_APPLY_INCOMING)
+                .putExtra(ClipboardBridgeActivity.EXTRA_TOKEN, token)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        PendingIntent copyPi = PendingIntent.getActivity(context, 101, copyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent dismissPi = PendingIntent.getBroadcast(context, 102,
                 new Intent(context, ClipboardActionReceiver.class)
@@ -223,6 +436,7 @@ final class ClipboardBridge {
                 .setSmallIcon(R.drawable.notification_icon)
                 .setContentTitle(title)
                 .setContentText(body)
+                .setContentIntent(copyPi)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(false)
@@ -261,61 +475,147 @@ final class ClipboardBridge {
     }
 
     static void syncPoller(Context context, boolean active) {
+        boolean notifyActive = false;
+        boolean notifyInactive = false;
         synchronized (POLLER_LOCK) {
             if (!active) {
                 pollerWanted = false;
-                return;
+                if (clipboardActive) {
+                    clipboardActive = false;
+                    notifyInactive = true;
+                }
+            } else {
+                if (!clipboardActive) {
+                    clipboardActive = true;
+                    notifyActive = true;
+                }
+                if (!pollerWanted || pollerThread == null || !pollerThread.isAlive()) {
+                    pollerWanted = true;
+                    Context appCtx = context.getApplicationContext();
+                    Thread t = new Thread(() -> runPoller(appCtx), "gopurr-clipboard-poll");
+                    t.setDaemon(true);
+                    pollerThread = t;
+                    t.start();
+                }
             }
-            if (pollerWanted && pollerThread != null && pollerThread.isAlive()) return;
-            pollerWanted = true;
+        }
+        if (context != null && (notifyActive || notifyInactive)) {
             Context appCtx = context.getApplicationContext();
-            Thread t = new Thread(() -> runPoller(appCtx), "gopurr-clipboard-poll");
-            t.setDaemon(true);
-            pollerThread = t;
-            t.start();
+            appCtx.sendBroadcast(new Intent(GopurrVpnService.NOTIFICATION_CHANGED).setPackage(appCtx.getPackageName()));
+            ClipboardTileService.requestRefresh(appCtx);
+        }
+    }
+
+    private static boolean tryApplyInForeground(Context appCtx, Activity fg, String token, String fromDevice) {
+        if (fg == null || fg.isFinishing() || fg.isDestroyed() || !fg.hasWindowFocus()) return false;
+        final boolean chinese = isChinese(appCtx);
+        final String sender = (fromDevice == null || fromDevice.isEmpty())
+                ? (chinese ? "同组网设备" : "Mesh device")
+                : fromDevice;
+        byte[] imageBytes = null;
+        try {
+            String req = new JSONObject().put("method", "clipboard.consume")
+                    .put("params", new JSONObject().put("token", token)).toString();
+            JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+            if (resp.has("error")) return false;
+            JSONObject res = resp.getJSONObject("result");
+            String kind = res.optString("kind", "text");
+            String text = res.optString("text", "");
+            if ("image".equals(kind)) {
+                String b64 = res.optString("dataBase64", "");
+                imageBytes = Base64.decode(b64, Base64.DEFAULT);
+            }
+            final byte[] finalImg = imageBytes;
+            imageBytes = null;
+            MAIN.post(() -> {
+                boolean applied = !fg.isFinishing() && !fg.isDestroyed()
+                        && applyToSystemClipboard(fg, kind, text, finalImg);
+                if (finalImg != null) Arrays.fill(finalImg, (byte) 0);
+                if (applied) {
+                    Toast.makeText(appCtx,
+                            chinese ? ("已同步来自 " + sender + " 的剪贴板") : ("Synced clipboard from " + sender),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(appCtx,
+                            chinese ? "复制失败，请重试" : "Copy failed, please try again",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            return true;
+        } catch (Exception ignored) {
+            if (imageBytes != null) Arrays.fill(imageBytes, (byte) 0);
+            return false;
         }
     }
 
     private static void runPoller(Context context) {
         String lastToken = "";
-        while (pollerWanted) {
-            try {
-                String req = new JSONObject()
-                        .put("method", "clipboard.poll")
-                        .put("params", new JSONObject().put("afterToken", lastToken).put("waitMs", 15000))
-                        .toString();
-                String raw = NativeEngine.get(context).dispatch(req);
-                JSONObject resp = new JSONObject(raw);
-                if (resp.has("error")) break;
-                JSONObject res = resp.optJSONObject("result");
-                if (res == null || !res.optBoolean("active", false)) {
-                    synchronized (POLLER_LOCK) { pollerWanted = false; }
-                    break;
-                }
-                JSONObject pending = res.optJSONObject("pending");
-                if (pending != null) {
-                    String token = pending.optString("token", "");
-                    if (!token.isEmpty() && !token.equals(lastToken)) {
-                        lastToken = token;
-                        showIncomingNotification(context, token,
-                                pending.optString("fromDevice", ""),
-                                pending.optString("kind", "text"),
-                                pending.optInt("size", 0));
+        try {
+            while (pollerWanted) {
+                try {
+                    String req = new JSONObject()
+                            .put("method", "clipboard.poll")
+                            .put("params", new JSONObject().put("afterToken", lastToken).put("waitMs", 15000))
+                            .toString();
+                    String raw = NativeEngine.get(context).dispatch(req);
+                    JSONObject resp = new JSONObject(raw);
+                    if (resp.has("error")) {
+                        JSONObject err = resp.optJSONObject("error");
+                        String code = err != null ? err.optString("code", "") : "";
+                        if ("closed".equals(code)) break;
+                        Thread.sleep(1000);
+                        continue;
                     }
+                    JSONObject res = resp.optJSONObject("result");
+                    if (res == null || !res.optBoolean("active", false)) {
+                        synchronized (POLLER_LOCK) { pollerWanted = false; }
+                        break;
+                    }
+                    JSONObject pending = res.optJSONObject("pending");
+                    if (pending != null) {
+                        String token = pending.optString("token", "");
+                        if (!token.isEmpty() && !token.equals(lastToken)) {
+                            lastToken = token;
+                            String fromDevice = pending.optString("fromDevice", "");
+                            String kind = pending.optString("kind", "text");
+                            int size = pending.optInt("size", 0);
+                            Activity fg = currentFocusedActivity();
+                            if (fg == null || !tryApplyInForeground(context, fg, token, fromDevice)) {
+                                showIncomingNotification(context, token, fromDevice, kind, size);
+                            }
+                        }
+                    }
+                } catch (InterruptedException ie) {
+                    break;
+                } catch (Exception ignored) {
+                    try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
                 }
-            } catch (Exception ignored) {
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
+            }
+        } finally {
+            boolean becameInactive = false;
+            synchronized (POLLER_LOCK) {
+                if (pollerThread == Thread.currentThread()) {
+                    pollerThread = null;
+                }
+                if (!pollerWanted && clipboardActive) {
+                    clipboardActive = false;
+                    becameInactive = true;
+                }
+            }
+            if (becameInactive && context != null) {
+                Context appCtx = context.getApplicationContext();
+                appCtx.sendBroadcast(new Intent(GopurrVpnService.NOTIFICATION_CHANGED).setPackage(appCtx.getPackageName()));
+                ClipboardTileService.requestRefresh(appCtx);
             }
         }
     }
 
-    @SuppressWarnings("deprecation")
-    static boolean handleShareIntent(Activity activity, Intent intent) {
+    static boolean handleShareIntent(Activity activity, Intent intent, Runnable onReadyToFinish) {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
         String type = intent.getType();
         if (type == null) return false;
         final Context appCtx = activity.getApplicationContext();
-        final boolean chinese = activity.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+        final boolean chinese = isChinese(appCtx);
 
         if (type.startsWith("text/")) {
             CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -323,8 +623,10 @@ final class ClipboardBridge {
             final String text = cs.toString();
             if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
                 Toast.makeText(appCtx, chinese ? "分享文本超过 1 MiB 上限" : "Shared text exceeds 1 MiB limit", Toast.LENGTH_SHORT).show();
+                if (onReadyToFinish != null) onReadyToFinish.run();
                 return true;
             }
+            if (onReadyToFinish != null) onReadyToFinish.run();
             NativeEngine.WORKER.execute(() -> {
                 try {
                     String req = new JSONObject().put("method", "clipboard.send")
@@ -338,18 +640,26 @@ final class ClipboardBridge {
             return true;
         }
         if (type.startsWith("image/")) {
-            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            Uri uri = sharedImageUri(intent);
             if (uri == null) return false;
             NativeEngine.WORKER.execute(() -> {
                 byte[] bytes = null;
+                boolean finished = false;
                 try {
                     bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
                     String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                    Arrays.fill(bytes, (byte) 0);
+                    bytes = null;
+                    if (onReadyToFinish != null) {
+                        MAIN.post(onReadyToFinish);
+                        finished = true;
+                    }
                     String req = new JSONObject().put("method", "clipboard.send")
                             .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
                     JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
                     showShareResult(appCtx, chinese, resp);
                 } catch (Exception err) {
+                    if (!finished && onReadyToFinish != null) MAIN.post(onReadyToFinish);
                     MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
                 } finally {
                     if (bytes != null) Arrays.fill(bytes, (byte) 0);
@@ -358,6 +668,14 @@ final class ClipboardBridge {
             return true;
         }
         return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Uri sharedImageUri(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        }
+        return intent.getParcelableExtra(Intent.EXTRA_STREAM);
     }
 
     private static void showShareResult(Context ctx, boolean chinese, JSONObject resp) {
