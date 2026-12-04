@@ -181,25 +181,23 @@ export function fixtureTransport(empty = false): Transport {
     selfDeviceId: "self-android",
     selfFingerprint: "9F8E-7D6C-5B4A-3210",
     peers: [],
-    meshPeers: [],
-    pairing: null,
     lastActivity: "",
     error: "",
   };
+  const clipPerms = new Map<string, { allowSend: boolean; allowReceive: boolean }>();
   const syncClipPeers = () => {
     clip.meshRunning = mesh.status.running;
-    clip.meshPeers = mesh.status.peers.map(p => ({
-      deviceId: p.id,
-      name: p.name,
-      online: p.online,
-      paired: clip.peers.some(tp => tp.deviceId === p.id),
-      blocked: mesh.status.blocked.includes(p.id),
-    }));
-    for (const tp of clip.peers) {
-      const mp = mesh.status.peers.find(p => p.id === tp.deviceId);
-      tp.online = mesh.status.running && !!mp?.online;
-      tp.blocked = mesh.status.blocked.includes(tp.deviceId);
-    }
+    clip.peers = mesh.status.peers.map(p => {
+      const perm = clipPerms.get(p.id) ?? { allowSend: true, allowReceive: true };
+      return {
+        deviceId: p.id,
+        name: p.name,
+        online: mesh.status.running && p.online,
+        blocked: mesh.status.blocked.includes(p.id),
+        allowSend: perm.allowSend,
+        allowReceive: perm.allowReceive,
+      };
+    });
   };
 
   const syncMeshSummary = () => {
@@ -649,56 +647,20 @@ export function fixtureTransport(empty = false): Transport {
       case "clipboard.enable":
         clip.enabled = !!params.enabled;
         if (!clip.enabled) {
-          clip.pairing = null;
           clip.lastActivity = "";
         }
         syncClipPeers();
         return JSON.parse(JSON.stringify(clip));
-      case "clipboard.pair.start":
-        clip.pairing = { role: "host", state: "waiting", code: "482913", expiresAt: "2026-12-04T11:30:00Z" };
-        syncClipPeers();
-        return { pairing: clip.pairing, status: JSON.parse(JSON.stringify(clip)) };
-      case "clipboard.pair.join": {
-        const target = mesh.status.peers.find(p => p.id === params.deviceId);
-        clip.pairing = { role: "joiner", state: "confirming", sas: "739204", peerId: String(params.deviceId), peerName: target?.name ?? String(params.deviceId), expiresAt: "2026-12-04T11:30:00Z" };
-        syncClipPeers();
-        return { pairing: clip.pairing, status: JSON.parse(JSON.stringify(clip)) };
-      }
-      case "clipboard.pair.confirm": {
-        if (clip.pairing?.peerId && !clip.peers.some(x => x.deviceId === clip.pairing!.peerId)) {
-          clip.peers.push({
-            deviceId: clip.pairing.peerId,
-            name: clip.pairing.peerName || clip.pairing.peerId,
-            fingerprint: "A1B2-C3D4-E5F6-7890",
-            online: true,
-            blocked: false,
-            allowSend: true,
-            allowReceive: true,
-            pairedAt: "2026-12-04T11:15:00Z",
-          });
-        }
-        clip.pairing = null;
-        clip.lastActivity = "已与 MacBook Pro 建立加密信任（无历史留存）";
-        syncClipPeers();
-        return JSON.parse(JSON.stringify(clip));
-      }
-      case "clipboard.pair.cancel":
-        clip.pairing = null;
-        syncClipPeers();
-        return JSON.parse(JSON.stringify(clip));
       case "clipboard.peer.update": {
-        const peer = clip.peers.find(x => x.deviceId === params.deviceId);
-        if (peer) {
-          if (typeof params.allowSend === "boolean") peer.allowSend = params.allowSend;
-          if (typeof params.allowReceive === "boolean") peer.allowReceive = params.allowReceive;
-        }
+        const id = String(params.deviceId ?? "");
+        const prev = clipPerms.get(id) ?? { allowSend: true, allowReceive: true };
+        clipPerms.set(id, {
+          allowSend: typeof params.allowSend === "boolean" ? params.allowSend : prev.allowSend,
+          allowReceive: typeof params.allowReceive === "boolean" ? params.allowReceive : prev.allowReceive,
+        });
         syncClipPeers();
         return JSON.parse(JSON.stringify(clip));
       }
-      case "clipboard.peer.remove":
-        clip.peers = clip.peers.filter(x => x.deviceId !== params.deviceId);
-        syncClipPeers();
-        return JSON.parse(JSON.stringify(clip));
       case "clipboard.send":
         clip.lastActivity = params.kind === "image" ? "已发送图片（12.0 KiB）" : "已发送文本（14 B）";
         syncClipPeers();

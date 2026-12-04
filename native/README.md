@@ -127,9 +127,8 @@ void GopurrFree(char *response_json);
 | `proxies.delay` | `{name,url?}` |
 | `logs.list` | 无 |
 | `mesh.status` / `mesh.action` / `mesh.services` / `mesh.block` / `mesh.autoConnect` / `mesh.probe` / `mesh.networkChanged` | 内置组网状态、操作、入站服务、封禁、自动连接、端口探测与切网自愈 |
-| `clipboard.status` / `clipboard.enable` / `clipboard.send` | 共享剪贴板开关状态、启用与显式发送文本/图片 |
-| `clipboard.pair.start` / `clipboard.pair.join` / `clipboard.pair.confirm` / `clipboard.pair.cancel` | 一次性 6 位配对码与 SAS 安全校验码配对流程 |
-| `clipboard.peer.update` / `clipboard.peer.remove` | 已配对设备的发送/接收授权与解除信任 |
+| `clipboard.status` / `clipboard.enable` / `clipboard.send` | 共享剪贴板状态与单开关启停（开启即自动广播；`clipboard.send` 供系统分享与 Android 前台焦点同步调用） |
+| `clipboard.peer.update` | 按组网设备调整双向/单向发送接收授权 |
 | `clipboard.poll` / `clipboard.consume` / `clipboard.dismiss` | Android 宿主拉取、复制消费或忽略待通知的加密剪贴板推送 |
 
 Android 宿主拦截 `engine.start` / `engine.stop` 来执行系统授权与 VPN 生命周期；其他请求使用同一 JSON 协议。VPN 接通期间禁止激活其他配置，先断开后切换。

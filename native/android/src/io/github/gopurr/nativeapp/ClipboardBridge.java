@@ -23,6 +23,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 
 /** Bridges Android ClipboardManager, system Share targets, and privacy notifications. */
@@ -37,6 +38,8 @@ final class ClipboardBridge {
 
     private static volatile boolean pollerWanted;
     private static volatile Thread pollerThread;
+    private static volatile long lastSeenTimestamp;
+    private static volatile String lastKnownHash = "";
     private static Runnable pendingExpireTask;
 
     private ClipboardBridge() { }
@@ -84,10 +87,104 @@ final class ClipboardBridge {
         ClipboardManager cm = context.getSystemService(ClipboardManager.class);
         if (cm == null) return;
         if ("image".equals(kind) && pngBytes != null && pngBytes.length > 0) {
+            lastKnownHash = sha256Hex(pngBytes);
             Uri uri = ClipboardImageProvider.put(pngBytes, PRIVACY_TTL_MS);
             cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Gopurr", uri));
         } else if (text != null) {
+            lastKnownHash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
             cm.setPrimaryClip(ClipData.newPlainText("Gopurr", text));
+        }
+        ClipDescription desc = cm.getPrimaryClipDescription();
+        if (desc != null && Build.VERSION.SDK_INT >= 26) {
+            lastSeenTimestamp = desc.getTimestamp();
+        }
+    }
+
+    /** Auto-broadcasts local clipboard changes when Gopurr regains window focus. */
+    static void syncForegroundIfChanged(Activity activity) {
+        if (!pollerWanted || activity == null || activity.isFinishing() || !activity.hasWindowFocus()) return;
+        ClipboardManager cm = activity.getSystemService(ClipboardManager.class);
+        if (cm == null) return;
+        ClipDescription desc = cm.getPrimaryClipDescription();
+        if (desc == null) return;
+
+        long ts = Build.VERSION.SDK_INT >= 26 ? desc.getTimestamp() : 0L;
+        if (ts > 0 && ts == lastSeenTimestamp) return;
+        if (Build.VERSION.SDK_INT >= 33) {
+            PersistableBundle extras = desc.getExtras();
+            if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)) {
+                if (ts > 0) lastSeenTimestamp = ts;
+                return;
+            }
+        }
+        if (ts > 0) lastSeenTimestamp = ts;
+
+        ClipData clip = cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return;
+        ClipData.Item item = clip.getItemAt(0);
+        Uri uri = item.getUri();
+        boolean isImage = false;
+        if (uri != null) {
+            for (int i = 0; i < desc.getMimeTypeCount(); i++) {
+                String mime = desc.getMimeType(i);
+                if (mime != null && mime.startsWith("image/")) {
+                    isImage = true;
+                    break;
+                }
+            }
+        }
+
+        final Context appCtx = activity.getApplicationContext();
+        if (isImage) {
+            NativeEngine.WORKER.execute(() -> {
+                byte[] bytes = null;
+                try {
+                    bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
+                    String hash = sha256Hex(bytes);
+                    if (hash.isEmpty() || hash.equals(lastKnownHash)) return;
+                    lastKnownHash = hash;
+                    String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                    String req = new JSONObject().put("method", "clipboard.send")
+                            .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
+                    NativeEngine.get(appCtx).dispatch(req);
+                } catch (Exception ignored) {
+                } finally {
+                    if (bytes != null) Arrays.fill(bytes, (byte) 0);
+                }
+            });
+            return;
+        }
+
+        CharSequence cs = item.coerceToText(appCtx);
+        String text = cs == null ? "" : cs.toString();
+        if (text.isEmpty()) return;
+        final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_TEXT_BYTES) return;
+        NativeEngine.WORKER.execute(() -> {
+            try {
+                String hash = sha256Hex(utf8);
+                if (hash.isEmpty() || hash.equals(lastKnownHash)) return;
+                lastKnownHash = hash;
+                String req = new JSONObject().put("method", "clipboard.send")
+                        .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
+                NativeEngine.get(appCtx).dispatch(req);
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private static String sha256Hex(byte[] data) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+            char[] hex = new char[digest.length * 2];
+            final char[] digits = "0123456789abcdef".toCharArray();
+            for (int i = 0; i < digest.length; i++) {
+                int v = digest[i] & 0xFF;
+                hex[i * 2] = digits[v >>> 4];
+                hex[i * 2 + 1] = digits[v & 0x0F];
+            }
+            return new String(hex);
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -100,11 +197,11 @@ final class ClipboardBridge {
                     chinese ? "共享剪贴板" : "Shared Clipboard",
                     NotificationManager.IMPORTANCE_DEFAULT);
             ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
-            ch.setDescription(chinese ? "来自已配对设备的端到端加密剪贴板（隐藏正文）"
-                    : "E2EE clipboard pushes from paired devices (content hidden)");
+            ch.setDescription(chinese ? "来自同组网设备的端到端加密剪贴板（隐藏正文）"
+                    : "E2EE clipboard pushes from mesh devices (content hidden)");
             nm.createNotificationChannel(ch);
         }
-        String sender = (fromDevice == null || fromDevice.isEmpty()) ? (chinese ? "已配对设备" : "Paired device") : fromDevice;
+        String sender = (fromDevice == null || fromDevice.isEmpty()) ? (chinese ? "同组网设备" : "Mesh device") : fromDevice;
         String sizeText = TrafficText.bytes(Math.max(0, sizeBytes));
         String kindLabel = "image".equals(kind) ? (chinese ? "图片" : "Image") : (chinese ? "纯文本" : "Text");
         String title = chinese ? ("来自 " + sender + " 的剪贴板") : ("Clipboard from " + sender);
@@ -270,7 +367,7 @@ final class ClipboardBridge {
                 String msg = err != null ? err.optString("message", "Send failed") : "Send failed";
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(ctx, chinese ? "已发送到已配对设备" : "Sent to paired devices", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, chinese ? "已广播到在线组网设备" : "Broadcast to mesh devices", Toast.LENGTH_SHORT).show();
             }
         });
     }

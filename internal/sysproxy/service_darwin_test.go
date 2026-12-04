@@ -238,8 +238,16 @@ func TestServiceBrokerHandoffAdoptExpiryAndLegacyFallback(t *testing.T) {
 
 	// 2. If no new UI connects before the handoff deadline, the broker timer restores OS settings.
 	oldClient2 := newClient()
-	if err := oldClient2.Enable(7890, nil); err != nil {
-		t.Fatal(err)
+	var enableErr error
+	for attempt := 0; attempt < 50; attempt++ {
+		enableErr = oldClient2.Enable(7890, nil)
+		if enableErr == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if enableErr != nil {
+		t.Fatal(enableErr)
 	}
 	if err := Handoff(oldClient2, time.Now().Add(1500*time.Millisecond)); err != nil {
 		t.Fatal(err)

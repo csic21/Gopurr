@@ -12,14 +12,11 @@ export function meshFixtureTransport(language:'en'|'zh-Hans'='zh-Hans') {
     s.clipboard={
       enabled:true,autoSend:true,supportsWatch:true,meshRunning:true,selfDeviceId:'self',selfFingerprint:'A1B2-C3D4-E5F6-7890',
       peers:[
-        {deviceId:'peer-1',name:'KarldeMacBook-Air.local-gopurr · 用于远程工作的 MacBook',fingerprint:'9F8E-7D6C-5B4A-3210',online:true,blocked:false,allowSend:true,allowReceive:true,pairedAt:'2026-12-04T10:00:00Z'},
+        {deviceId:'peer-1',name:'KarldeMacBook-Air.local-gopurr · 用于远程工作的 MacBook',online:true,blocked:false,allowSend:true,allowReceive:true},
+        {deviceId:'peer-2',name:'Home Server',online:true,blocked:false,allowSend:true,allowReceive:false},
+        {deviceId:'peer-3',name:'DESKTOP-IH8OK35-gopurr',online:false,blocked:false,allowSend:true,allowReceive:true},
       ],
-      meshPeers:[
-        {deviceId:'peer-1',name:'KarldeMacBook-Air.local-gopurr · 用于远程工作的 MacBook',online:true,paired:true,blocked:false},
-        {deviceId:'peer-2',name:'Home Server',online:true,paired:false,blocked:false},
-        {deviceId:'peer-3',name:'DESKTOP-IH8OK35-gopurr',online:false,paired:false,blocked:false},
-      ],
-      pairing:null,lastActivity:language==='en'?'Applied from KarldeMacBook-Air: text (42 B)':'已接收来自 KarldeMacBook-Air 的文本（42 B）',error:'',
+      lastActivity:language==='en'?'Applied from KarldeMacBook-Air: text (42 B)':'已接收来自 KarldeMacBook-Air 的文本（42 B）',error:'',
     };
     s.meshAccess.ready=false;
     return s;

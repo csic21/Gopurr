@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -32,13 +34,10 @@ type Service struct {
 	wake         func()
 	now          func() time.Time
 	id           *identity
-	enabled      bool
-	autoSend     bool
-	meshRunning  bool
-	peers        []TrustedPeer
-	pairing      *activePairing
-	pairFailures int
-	pairLockTill time.Time
+	enabled     bool
+	autoSend    bool
+	meshRunning bool
+	peers       []TrustedPeer
 
 	lastAppliedHash [32]byte
 	lastAppliedAt   time.Time
@@ -113,6 +112,15 @@ func (s *Service) ensureIdentityLocked() (*identity, error) {
 	return id, nil
 }
 
+func (s *Service) peerPermissionsLocked(deviceID string) (allowSend, allowReceive bool) {
+	for _, p := range s.peers {
+		if p.DeviceID == deviceID {
+			return p.AllowSend, p.AllowReceive
+		}
+	}
+	return true, true
+}
+
 func (s *Service) Status() Status {
 	var self mesh.Device
 	var meshPeers []mesh.Device
@@ -126,48 +134,31 @@ func (s *Service) Status() Status {
 	defer s.mu.Unlock()
 	s.meshRunning = running
 
-	onlineMap := map[string]bool{}
-	nameMap := map[string]string{}
-	for _, mp := range meshPeers {
-		onlineMap[mp.ID] = mp.Online
-		if mp.Name != "" {
-			nameMap[mp.ID] = mp.Name
-		}
-	}
-
-	pairedMap := map[string]bool{}
-	peerViews := make([]PeerView, 0, len(s.peers))
-	for _, p := range s.peers {
-		pairedMap[p.DeviceID] = true
-		name := p.Name
-		if live := nameMap[p.DeviceID]; live != "" {
-			name = live
-		}
-		peerViews = append(peerViews, PeerView{
-			DeviceID:     p.DeviceID,
-			Name:         name,
-			Fingerprint:  KeyFingerprint(p.PublicKey),
-			Online:       running && onlineMap[p.DeviceID],
-			Blocked:      slices.Contains(blocked, p.DeviceID),
-			AllowSend:    p.AllowSend,
-			AllowReceive: p.AllowReceive,
-			PairedAt:     p.PairedAt,
-		})
-	}
-
-	meshOptions := make([]MeshPeerOption, 0, len(meshPeers))
+	peerViews := make([]PeerView, 0, len(meshPeers))
 	for _, mp := range meshPeers {
 		if mp.ID == "" || mp.ID == self.ID {
 			continue
 		}
-		meshOptions = append(meshOptions, MeshPeerOption{
-			DeviceID: mp.ID,
-			Name:     mp.Name,
-			Online:   mp.Online,
-			Paired:   pairedMap[mp.ID],
-			Blocked:  slices.Contains(blocked, mp.ID),
+		allowSend, allowRecv := s.peerPermissionsLocked(mp.ID)
+		name := mp.Name
+		if name == "" {
+			name = mp.ID
+		}
+		peerViews = append(peerViews, PeerView{
+			DeviceID:     mp.ID,
+			Name:         name,
+			Online:       running && mp.Online,
+			Blocked:      slices.Contains(blocked, mp.ID),
+			AllowSend:    allowSend,
+			AllowReceive: allowRecv,
 		})
 	}
+	sort.Slice(peerViews, func(i, j int) bool {
+		if peerViews[i].Online != peerViews[j].Online {
+			return peerViews[i].Online
+		}
+		return peerViews[i].Name < peerViews[j].Name
+	})
 
 	var selfFP string
 	if s.id != nil {
@@ -181,8 +172,6 @@ func (s *Service) Status() Status {
 		SelfDeviceID:    self.ID,
 		SelfFingerprint: selfFP,
 		Peers:           peerViews,
-		MeshPeers:       meshOptions,
-		Pairing:         s.pairing.view(s.pairLockTill),
 		LastActivity:    s.lastActivity,
 		Error:           s.initErr,
 	}
@@ -193,11 +182,6 @@ func (s *Service) OnMeshStateChanged(running bool) {
 	prev := s.meshRunning
 	s.meshRunning = running
 	enabled := s.enabled
-	if !running && s.pairing != nil {
-		p := s.pairing
-		s.pairing = nil
-		go p.close()
-	}
 	s.mu.Unlock()
 
 	if running && enabled && !prev && s.transport != nil {
@@ -253,11 +237,6 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 	s.autoSend = nextAuto
 	s.initErr = ""
 	if !enabled {
-		if s.pairing != nil {
-			p := s.pairing
-			s.pairing = nil
-			go p.close()
-		}
 		s.clearPendingLocked()
 		s.lastActivity = ""
 		clear(s.lastAppliedHash[:])
@@ -271,13 +250,20 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 }
 
 func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) error {
-	s.mu.Lock()
-	idx := slices.IndexFunc(s.peers, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
-	if idx < 0 {
-		s.mu.Unlock()
-		return errors.New(localize.Text("未找到已配对的设备"))
+	if deviceID == "" {
+		return errors.New("deviceId is required")
 	}
+	s.mu.Lock()
 	next := slices.Clone(s.peers)
+	idx := slices.IndexFunc(next, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
+	if idx < 0 {
+		next = append(next, TrustedPeer{
+			DeviceID:     deviceID,
+			AllowSend:    true,
+			AllowReceive: true,
+		})
+		idx = len(next) - 1
+	}
 	if allowSend != nil {
 		next[idx].AllowSend = *allowSend
 	}
@@ -294,41 +280,10 @@ func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) err
 	return nil
 }
 
-func (s *Service) RemovePeer(deviceID string) error {
-	s.mu.Lock()
-	idx := slices.IndexFunc(s.peers, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
-	if idx < 0 {
-		s.mu.Unlock()
-		return nil
-	}
-	next := slices.Delete(slices.Clone(s.peers), idx, idx+1)
-	if err := saveTrust(s.dir, next); err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	s.peers = next
-	if s.pending != nil && s.pending.meta.FromDeviceID == deviceID {
-		s.clearPendingLocked()
-	}
-	s.mu.Unlock()
-	s.notify()
-	return nil
-}
-
 func (s *Service) onPeerRevoked(deviceID string) {
 	s.mu.Lock()
 	if s.pending != nil && (deviceID == "" || s.pending.meta.FromDeviceID == deviceID) {
 		s.clearPendingLocked()
-	}
-	if s.pairing != nil {
-		s.pairing.mu.Lock()
-		match := deviceID == "" || s.pairing.peerID == deviceID
-		s.pairing.mu.Unlock()
-		if match {
-			p := s.pairing
-			s.pairing = nil
-			go p.close()
-		}
 	}
 	s.mu.Unlock()
 	s.notify()
@@ -342,7 +297,7 @@ func (s *Service) syncWatcher() {
 		s.watchCancel = cancel
 		s.mu.Unlock()
 		go s.sys.Watch(ctx, func() {
-			sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
+			sendCtx, sendCancel := context.WithTimeout(ctx, 60*time.Second)
 			defer sendCancel()
 			_ = s.SendFromSystem(sendCtx, true)
 		})
@@ -436,63 +391,64 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 		s.mu.Unlock()
 		return err
 	}
-	onlineMap := map[string]bool{}
+	var targets []string
 	for _, mp := range meshPeers {
-		onlineMap[mp.ID] = mp.Online
-	}
-	var targets []TrustedPeer
-	for _, tp := range s.peers {
-		if tp.AllowSend && onlineMap[tp.DeviceID] && !slices.Contains(blocked, tp.DeviceID) {
-			targets = append(targets, tp)
+		if mp.ID == "" || mp.ID == self.ID || !mp.Online || slices.Contains(blocked, mp.ID) {
+			continue
+		}
+		allowSend, _ := s.peerPermissionsLocked(mp.ID)
+		if allowSend {
+			targets = append(targets, mp.ID)
 		}
 	}
 	s.mu.Unlock()
 
 	if len(targets) == 0 {
-		return errors.New(localize.Text("没有可接收的在线已配对设备"))
+		return errors.New(localize.Text("没有可发送的在线组网设备"))
 	}
 
-	frame, err := encodePush(p)
-	if err != nil {
-		return err
+	var sent atomic.Int32
+	var wg sync.WaitGroup
+	for _, targetID := range targets {
+		wg.Add(1)
+		go func(idTarget string) {
+			defer wg.Done()
+			if s.pushToPeer(ctx, id, self.ID, idTarget, p) == nil {
+				sent.Add(1)
+			}
+		}(targetID)
 	}
-	defer clear(frame)
+	wg.Wait()
 
-	var sent int
-	var lastErr error
-	for _, target := range targets {
-		if err := s.pushToPeer(ctx, id, self.ID, target, frame, p.SHA256); err != nil {
-			lastErr = err
-		} else {
-			sent++
-		}
-	}
-	if sent == 0 && lastErr != nil {
-		return lastErr
+	sentCount := int(sent.Load())
+	if sentCount == 0 {
+		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}
 	s.mu.Lock()
 	if p.Kind == KindImage {
-		s.lastActivity = fmt.Sprintf(localize.Text("已向 %d 台设备发送图片（%s）"), sent, formatBytes(len(p.Data)))
+		s.lastActivity = fmt.Sprintf(localize.Text("已向 %d 台设备发送图片（%s）"), sentCount, formatBytes(len(p.Data)))
 	} else {
-		s.lastActivity = fmt.Sprintf(localize.Text("已向 %d 台设备发送文本（%s）"), sent, formatBytes(len(p.Data)))
+		s.lastActivity = fmt.Sprintf(localize.Text("已向 %d 台设备发送文本（%s）"), sentCount, formatBytes(len(p.Data)))
 	}
 	s.mu.Unlock()
 	s.notify()
 	return nil
 }
 
-func (s *Service) pushToPeer(ctx context.Context, id *identity, selfID string, target TrustedPeer, frame []byte, sum [32]byte) error {
-	conn, _, err := s.transport.DialClipboard(ctx, target.DeviceID)
+func (s *Service) pushToPeer(ctx context.Context, id *identity, selfID, targetID string, p Payload) error {
+	dialCtx, cancel := context.WithTimeout(ctx, dialHandshakeTimeout)
+	conn, _, err := s.transport.DialClipboard(dialCtx, targetID)
+	cancel()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	ac, err := HandshakeSyncClient(conn, id, selfID, target.DeviceID, target.PublicKey, s.now())
+	ac, err := HandshakeSyncClient(conn, id, selfID, targetID, nil, s.now())
 	if err != nil {
 		return err
 	}
-	if err := ac.WritePlain(frame); err != nil {
+	if err := writePushStream(ac, p); err != nil {
 		return err
 	}
 	ackRaw, err := ac.ReadPlain()
@@ -501,7 +457,7 @@ func (s *Service) pushToPeer(ctx context.Context, id *identity, selfID string, t
 	}
 	defer clear(ackRaw)
 	msgType, _, ackOK, ackSum, ackReason, err := decodeMessage(ackRaw)
-	if err != nil || msgType != msgClipAck || ackSum != sum {
+	if err != nil || msgType != msgClipAck || ackSum != p.SHA256 {
 		return errors.New(localize.Text("对端剪贴板确认无效"))
 	}
 	if !ackOK {
@@ -518,62 +474,35 @@ func (s *Service) pushToPeer(ctx context.Context, id *identity, selfID string, t
 }
 
 func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
-	closeOnExit := true
-	defer func() {
-		if closeOnExit {
-			_ = conn.Close()
-		}
-	}()
+	defer conn.Close()
 	helloRaw, err := readFrame(conn, handshakeMaxFrame)
 	if err != nil {
 		return
 	}
 	var h helloHeader
-	if json.Unmarshal(helloRaw, &h) != nil {
-		return
-	}
-	if h.Mode == "pair" {
-		closeOnExit = false
-		s.handlePairInbound(conn, peer, h)
-		return
-	}
-	if h.Mode != "sync" {
+	if json.Unmarshal(helloRaw, &h) != nil || h.Mode != "sync" {
 		return
 	}
 
 	self, _, running, blocked := s.transport.ClipboardPeers()
 	s.mu.Lock()
 	enabled := s.enabled
-	var trusted TrustedPeer
-	found := false
-	for _, tp := range s.peers {
-		if tp.DeviceID == peer.ID {
-			trusted = tp
-			found = true
-			break
-		}
-	}
+	_, allowRecv := s.peerPermissionsLocked(peer.ID)
 	var id *identity
-	if enabled && running && self.ID != "" && found && !slices.Contains(blocked, peer.ID) {
+	if enabled && running && self.ID != "" && peer.ID != "" && !slices.Contains(blocked, peer.ID) {
 		id, err = s.ensureIdentityLocked()
 	}
 	s.mu.Unlock()
-	if !enabled || !running || self.ID == "" || !found || id == nil || err != nil || slices.Contains(blocked, peer.ID) {
+	if !enabled || !running || self.ID == "" || peer.ID == "" || id == nil || err != nil || slices.Contains(blocked, peer.ID) || !allowRecv {
 		return
 	}
 
-	ac, err := HandshakeSyncServer(conn, helloRaw, h, id, self.ID, peer.ID, trusted.PublicKey, s.now())
+	ac, err := HandshakeSyncServer(conn, helloRaw, h, id, self.ID, peer.ID, nil, s.now())
 	if err != nil {
 		return
 	}
-	raw, err := ac.ReadPlain()
+	push, err := readPushStream(ac)
 	if err != nil {
-		return
-	}
-	defer clear(raw)
-
-	msgType, push, _, _, _, err := decodeMessage(raw)
-	if err != nil || msgType != msgClipPush {
 		return
 	}
 	defer push.Zero()
@@ -581,13 +510,7 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 	// Re-check enabled and per-peer Receive permission right before applying.
 	s.mu.Lock()
 	stillEnabled := s.enabled
-	allowRecv := false
-	for _, tp := range s.peers {
-		if tp.DeviceID == peer.ID {
-			allowRecv = tp.AllowReceive
-			break
-		}
-	}
+	_, allowRecv = s.peerPermissionsLocked(peer.ID)
 	s.mu.Unlock()
 
 	if !stillEnabled {
@@ -781,8 +704,6 @@ func (s *Service) Close() {
 	s.closed = true
 	cancel := s.watchCancel
 	s.watchCancel = nil
-	p := s.pairing
-	s.pairing = nil
 	s.clearPendingLocked()
 	s.lastActivity = ""
 	clear(s.lastAppliedHash[:])
@@ -794,9 +715,6 @@ func (s *Service) Close() {
 
 	if cancel != nil {
 		cancel()
-	}
-	if p != nil {
-		p.close()
 	}
 	if s.transport != nil {
 		_ = s.transport.SetClipboardAccess(context.Background(), false)

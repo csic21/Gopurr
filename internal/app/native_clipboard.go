@@ -49,31 +49,6 @@ func (a *App) nativeClipboardCall(ctx context.Context, method string, p map[stri
 			return nil, err
 		}
 		return svc.Status(), nil
-	case "desktop.clipboard.pair.start":
-		pv, err := svc.StartPairing()
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"pairing": pv, "status": svc.Status()}, nil
-	case "desktop.clipboard.pair.join":
-		deviceID := nativeString(p, "deviceId")
-		code := nativeString(p, "code")
-		if deviceID == "" {
-			return nil, errors.New("deviceId is required")
-		}
-		pv, err := svc.JoinPairing(ctx, deviceID, code)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"pairing": pv, "status": svc.Status()}, nil
-	case "desktop.clipboard.pair.confirm":
-		if err := svc.ConfirmPairing(); err != nil {
-			return nil, err
-		}
-		return svc.Status(), nil
-	case "desktop.clipboard.pair.cancel":
-		svc.CancelPairing()
-		return svc.Status(), nil
 	case "desktop.clipboard.peer.update":
 		deviceID := nativeString(p, "deviceId")
 		if deviceID == "" {
@@ -95,15 +70,6 @@ func (a *App) nativeClipboardCall(ctx context.Context, method string, p map[stri
 			allowReceive = &b
 		}
 		if err := svc.UpdatePeer(deviceID, allowSend, allowReceive); err != nil {
-			return nil, err
-		}
-		return svc.Status(), nil
-	case "desktop.clipboard.peer.remove":
-		deviceID := nativeString(p, "deviceId")
-		if deviceID == "" {
-			return nil, errors.New("deviceId is required")
-		}
-		if err := svc.RemovePeer(deviceID); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil

@@ -59,34 +59,23 @@ test('a failed client launch preserves the draft and shows its error in the dial
   await app.press('id:desktop-tab-vnc');expect(app.texts()).not.toContain('Client unavailable; keep your settings.');
 });
 
-test('desktop mesh clipboard requires opt-in, pairs via SAS code, toggles peer rules and retains no history',async()=>{
+test('desktop mesh clipboard auto-broadcasts with opt-in, shows peers immediately, updates direction and retains no history',async()=>{
   const f=fixture(),app=await open('./Desktop.tsx',{host:f.host,width:1060,height:720,locale:'en-US',platform:'macos'});
   await app.press('id:desktop-tab-clipboard');
   await app.waitFor('id:mesh-clipboard-enable');
   expect(app.shows('id:mesh-clipboard-send')).toBe(false);
+  expect(app.shows('id:mesh-clipboard-autosend')).toBe(false);
+  expect(app.shows('id:clip-dir-peer-2')).toBe(false);
 
   await app.press('id:mesh-clipboard-enable');
-  await app.waitFor('id:mesh-clipboard-send');
+  await app.waitFor('id:clip-dir-peer-2');
+  expect(f.calls.some(c=>c.method==='desktop.clipboard.enable'&&c.params?.enabled===true)).toBe(true);
+  expect(app.shows('id:mesh-clipboard-send')).toBe(false);
+  expect(app.shows('id:mesh-clipboard-autosend')).toBe(false);
   expect(app.texts()).not.toContain('Clipboard history');
 
-  // Pair new device via Join + SAS verification
-  await app.press('id:mesh-clipboard-pair');
-  await app.waitFor('id:mesh-clip-pair-modal');
-  await app.press('text:Enter code');
-  await app.waitFor('id:mesh-clip-code-input');
-  await app.type('id:mesh-clip-code-input','123456');
-  await app.press('id:mesh-clip-pair-join');
-  await app.waitFor('id:mesh-clip-sas');
-  expect(app.texts()).toContain('739204');
-  await app.press('id:mesh-clip-pair-confirm');
-  await app.waitFor('id:mesh-clip-pair-modal',{state:'gone'});
-
-  // Update per-peer direction and unpair
+  // Update per-peer direction without pairing or manual send
   await app.press('id:clip-dir-peer-2');
   await app.press('text:Receive only');
   expect(f.calls.some(c=>c.method==='desktop.clipboard.peer.update'&&c.params?.deviceId==='peer-2'&&c.params?.allowSend===false&&c.params?.allowReceive===true)).toBe(true);
-  await app.press('id:clip-unpair-peer-2');
-  await app.waitFor('id:mesh-clip-unpair-confirm');
-  await app.press('id:mesh-clip-unpair-confirm');
-  expect(f.calls.some(c=>c.method==='desktop.clipboard.peer.remove'&&c.params?.deviceId==='peer-2')).toBe(true);
 });

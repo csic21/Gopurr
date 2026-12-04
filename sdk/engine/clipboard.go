@@ -46,45 +46,6 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 			return nil, err
 		}
 		return svc.Status(), nil
-	case "clipboard.pair.start":
-		if err := emptyParams(params); err != nil {
-			return nil, err
-		}
-		pv, err := svc.StartPairing()
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"pairing": pv, "status": svc.Status()}, nil
-	case "clipboard.pair.join":
-		var p struct {
-			DeviceID string `json:"deviceId"`
-			Code     string `json:"code"`
-		}
-		if err := decodeParams(params, &p); err != nil {
-			return nil, err
-		}
-		if p.DeviceID == "" {
-			return nil, failure("invalid_params", "请选择要配对的设备")
-		}
-		pv, err := svc.JoinPairing(ctx, p.DeviceID, p.Code)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"pairing": pv, "status": svc.Status()}, nil
-	case "clipboard.pair.confirm":
-		if err := emptyParams(params); err != nil {
-			return nil, err
-		}
-		if err := svc.ConfirmPairing(); err != nil {
-			return nil, err
-		}
-		return svc.Status(), nil
-	case "clipboard.pair.cancel":
-		if err := emptyParams(params); err != nil {
-			return nil, err
-		}
-		svc.CancelPairing()
-		return svc.Status(), nil
 	case "clipboard.peer.update":
 		var p struct {
 			DeviceID     string `json:"deviceId"`
@@ -98,20 +59,6 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 			return nil, failure("invalid_params", "设备标识无效")
 		}
 		if err := svc.UpdatePeer(p.DeviceID, p.AllowSend, p.AllowReceive); err != nil {
-			return nil, err
-		}
-		return svc.Status(), nil
-	case "clipboard.peer.remove":
-		var p struct {
-			DeviceID string `json:"deviceId"`
-		}
-		if err := decodeParams(params, &p); err != nil {
-			return nil, err
-		}
-		if p.DeviceID == "" {
-			return nil, failure("invalid_params", "设备标识无效")
-		}
-		if err := svc.RemovePeer(p.DeviceID); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil

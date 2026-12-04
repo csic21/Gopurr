@@ -4,16 +4,108 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"image/png"
+	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"gopurr/internal/backup"
+	"gopurr/internal/mesh"
 )
+
+type fakeMeshHub struct {
+	mu    sync.Mutex
+	nodes map[string]*fakeMeshTransport
+}
+
+func newFakeMeshHub() *fakeMeshHub {
+	return &fakeMeshHub{nodes: map[string]*fakeMeshTransport{}}
+}
+
+type fakeMeshTransport struct {
+	hub     *fakeMeshHub
+	self    mesh.Device
+	running bool
+	allow   bool
+	blocked map[string]bool
+	onConn  func(mesh.Device, net.Conn)
+	onRev   func(string)
+}
+
+func (h *fakeMeshHub) add(id, name string) *fakeMeshTransport {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := &fakeMeshTransport{
+		hub:     h,
+		self:    mesh.Device{ID: id, Name: name, Online: true},
+		running: true,
+		blocked: map[string]bool{},
+	}
+	h.nodes[id] = t
+	return t
+}
+
+func (t *fakeMeshTransport) SetClipboardCallbacks(onConn func(mesh.Device, net.Conn), onRevoke func(string)) {
+	t.hub.mu.Lock()
+	t.onConn = onConn
+	t.onRev = onRevoke
+	t.hub.mu.Unlock()
+}
+
+func (t *fakeMeshTransport) SetClipboardAccess(_ context.Context, allow bool) error {
+	t.hub.mu.Lock()
+	defer t.hub.mu.Unlock()
+	if allow && !t.running {
+		return errors.New("mesh stopped")
+	}
+	t.allow = allow
+	return nil
+}
+
+func (t *fakeMeshTransport) DialClipboard(_ context.Context, deviceID string) (net.Conn, mesh.Device, error) {
+	t.hub.mu.Lock()
+	if !t.running || !t.allow || t.blocked[deviceID] {
+		t.hub.mu.Unlock()
+		return nil, mesh.Device{}, errors.New("clipboard dial blocked")
+	}
+	peer := t.hub.nodes[deviceID]
+	if peer == nil || !peer.running || !peer.allow || peer.blocked[t.self.ID] || peer.onConn == nil {
+		t.hub.mu.Unlock()
+		return nil, mesh.Device{}, errors.New("peer unavailable")
+	}
+	handler := peer.onConn
+	self := t.self
+	peerDev := peer.self
+	t.hub.mu.Unlock()
+
+	c1, c2 := net.Pipe()
+	go handler(self, c2)
+	return c1, peerDev, nil
+}
+
+func (t *fakeMeshTransport) ClipboardPeers() (mesh.Device, []mesh.Device, bool, []string) {
+	t.hub.mu.Lock()
+	defer t.hub.mu.Unlock()
+	var peers []mesh.Device
+	for id, n := range t.hub.nodes {
+		if id != t.self.ID {
+			d := n.self
+			d.Online = n.running
+			peers = append(peers, d)
+		}
+	}
+	var blocked []string
+	for id, b := range t.blocked {
+		if b {
+			blocked = append(blocked, id)
+		}
+	}
+	return t.self, peers, t.running, blocked
+}
 
 type mockSysClipboard struct {
 	mu        sync.Mutex
@@ -50,35 +142,6 @@ func (m *mockSysClipboard) Write(p Payload) error {
 	cp := Payload{Kind: p.Kind, MIME: p.MIME, Data: append([]byte(nil), p.Data...), SHA256: p.SHA256}
 	m.writes = append(m.writes, cp)
 	return nil
-}
-
-func pairTwoServices(t *testing.T, svcA, svcB *Service) {
-	t.Helper()
-	idA := svcA.Status().SelfDeviceID
-	idB := svcB.Status().SelfDeviceID
-	pv, err := svcA.StartPairing()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svcB.JoinPairing(context.Background(), idA, pv.Code); err != nil {
-		t.Fatal(err)
-	}
-	if err := svcA.ConfirmPairing(); err != nil {
-		t.Fatal(err)
-	}
-	if err := svcB.ConfirmPairing(); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		hasB := slices.ContainsFunc(svcA.Status().Peers, func(p PeerView) bool { return p.DeviceID == idB })
-		hasA := slices.ContainsFunc(svcB.Status().Peers, func(p PeerView) bool { return p.DeviceID == idA })
-		if hasB && hasA {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("pairTwoServices timed out")
 }
 
 func TestDefaultsOffCorruptConfigFailsClosedAndBackupExcludesClipboardFiles(t *testing.T) {
@@ -140,6 +203,7 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	defer svcB.Close()
 	svcC := New(t.TempDir(), trC, noopSystem{}, nil)
 	defer svcC.Close()
+	_ = hub.add("dev-D", "NonGopurrTailnetNode") // present on tailnet, not running Gopurr clipboard
 
 	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
 		t.Fatal(err)
@@ -150,10 +214,14 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	if err := svcC.SetEnabled(context.Background(), true, nil); err != nil {
 		t.Fatal(err)
 	}
-	pairTwoServices(t, svcA, svcB)
-	pairTwoServices(t, svcA, svcC)
 
-	// 1. Both text and image sync A -> B (desktop) & A -> C (mobile pending pull)
+	// Peer list appears immediately on enable with default two-way permissions (zero pairing).
+	if stA := svcA.Status(); len(stA.Peers) != 3 || !stA.Peers[0].AllowSend || !stA.Peers[0].AllowReceive {
+		t.Fatalf("expected immediate mesh peer list with default allow: %+v", stA.Peers)
+	}
+
+	// 1. Both text and image sync A -> B (desktop) & A -> C (mobile pending pull),
+	// while non-Gopurr tailnet node dev-D failing dial does not block delivery.
 	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("sync-text-v1")}); err != nil {
 		t.Fatalf("SendPayload text: %v", err)
 	}
@@ -209,8 +277,7 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	if err := svcB.SetEnabled(context.Background(), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Remove C temporarily so only B is targeted
-	_ = svcA.RemovePeer("dev-C")
+	_ = svcC.SetEnabled(context.Background(), false, nil)
 	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("blocked-by-off")}); err == nil {
 		t.Fatal("succeeded sending to disabled peer B")
 	}
@@ -218,7 +285,7 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 		t.Fatal("disabled peer B wrote clipboard")
 	}
 
-	// 5. Re-enable B but turn AllowReceive=false -> rejected
+	// 5. Re-enable B but turn AllowReceive=false -> rejected without pairing
 	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +295,16 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	}
 	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("receive-denied")}); err == nil {
 		t.Fatal("succeeded when receiver disallowed receiving from sender")
+	}
+
+	// Verify AllowSend=false on A skips B even when B has sharing on
+	if err := svcA.UpdatePeer("dev-B", &f, nil); err != nil {
+		t.Fatal(err)
+	}
+	tTrue := true
+	_ = svcB.UpdatePeer("dev-A", nil, &tTrue)
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("send-denied")}); err == nil {
+		t.Fatal("succeeded when sender disallowed sending to target")
 	}
 
 	// 6. Verify ZERO history retained on disk or in status

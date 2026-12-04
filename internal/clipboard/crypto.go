@@ -126,11 +126,12 @@ func (c *AEADConn) ReadPlain() ([]byte, error) {
 
 func (c *AEADConn) Close() error { return c.conn.Close() }
 
-func syncTranscript(clientHelloRaw []byte, serverID string, serverEphPub, serverNonce []byte) [32]byte {
+func syncTranscript(clientHelloRaw []byte, serverID string, serverEdPub, serverEphPub, serverNonce []byte) [32]byte {
 	h := sha256.New()
 	h.Write([]byte("gopurr-clip-v1-sync"))
 	writeLenPrefixed(h, clientHelloRaw)
 	writeLenPrefixed(h, []byte(serverID))
+	writeLenPrefixed(h, serverEdPub)
 	writeLenPrefixed(h, serverEphPub)
 	writeLenPrefixed(h, serverNonce)
 	var sum [32]byte
@@ -146,7 +147,7 @@ func writeLenPrefixed(h interface{ Write([]byte) (int, error) }, b []byte) {
 }
 
 func HandshakeSyncClient(conn net.Conn, id *identity, selfID, expectedPeerID string, expectedPeerPub ed25519.PublicKey, now time.Time) (*AEADConn, error) {
-	if id == nil || len(expectedPeerPub) != ed25519.PublicKeySize || selfID == "" || expectedPeerID == "" {
+	if id == nil || selfID == "" || expectedPeerID == "" || (len(expectedPeerPub) != 0 && len(expectedPeerPub) != ed25519.PublicKeySize) {
 		return nil, errors.New("invalid sync handshake identity")
 	}
 	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -161,6 +162,7 @@ func HandshakeSyncClient(conn net.Conn, id *identity, selfID, expectedPeerID str
 		Version:   protocolVersion,
 		Mode:      "sync",
 		ClientID:  selfID,
+		EdPub:     id.pub,
 		EphPub:    ephPriv.PublicKey().Bytes(),
 		Nonce:     nonce[:],
 		Timestamp: now.Unix(),
@@ -179,15 +181,19 @@ func HandshakeSyncClient(conn net.Conn, id *identity, selfID, expectedPeerID str
 	if err := json.Unmarshal(shRaw, &sh); err != nil {
 		return nil, err
 	}
-	if sh.ServerID != expectedPeerID || len(sh.EphPub) != 32 || len(sh.Nonce) != 16 || len(sh.Sig) != ed25519.SignatureSize {
+	verifyPub := expectedPeerPub
+	if len(verifyPub) == 0 {
+		verifyPub = sh.EdPub
+	}
+	if sh.ServerID != expectedPeerID || len(verifyPub) != ed25519.PublicKeySize || len(sh.EphPub) != 32 || len(sh.Nonce) != 16 || len(sh.Sig) != ed25519.SignatureSize {
 		return nil, errors.New("unexpected server handshake identity")
 	}
 	peerEph, err := ecdh.X25519().NewPublicKey(sh.EphPub)
 	if err != nil {
 		return nil, err
 	}
-	transcript := syncTranscript(helloRaw, sh.ServerID, sh.EphPub, sh.Nonce)
-	if !ed25519.Verify(expectedPeerPub, transcript[:], sh.Sig) {
+	transcript := syncTranscript(helloRaw, sh.ServerID, sh.EdPub, sh.EphPub, sh.Nonce)
+	if !ed25519.Verify(verifyPub, transcript[:], sh.Sig) {
 		return nil, errors.New("server signature verification failed")
 	}
 	clientLabel := append([]byte("gopurr-clip-v1-client"), transcript[:]...)
@@ -211,7 +217,11 @@ func HandshakeSyncServer(conn net.Conn, helloRaw []byte, h helloHeader, id *iden
 	if h.Version != protocolVersion || h.Mode != "sync" || h.ClientID != peerID {
 		return nil, errors.New("invalid client hello")
 	}
-	if len(h.EphPub) != 32 || len(h.Nonce) != 16 || len(peerPub) != ed25519.PublicKeySize {
+	verifyPub := peerPub
+	if len(verifyPub) == 0 {
+		verifyPub = h.EdPub
+	}
+	if len(h.EphPub) != 32 || len(h.Nonce) != 16 || len(verifyPub) != ed25519.PublicKeySize {
 		return nil, errors.New("invalid client key material")
 	}
 	skew := now.Sub(time.Unix(h.Timestamp, 0))
@@ -230,10 +240,11 @@ func HandshakeSyncServer(conn net.Conn, helloRaw []byte, h helloHeader, id *iden
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	transcript := syncTranscript(helloRaw, selfID, ephPriv.PublicKey().Bytes(), nonce[:])
+	transcript := syncTranscript(helloRaw, selfID, id.pub, ephPriv.PublicKey().Bytes(), nonce[:])
 	sig := ed25519.Sign(id.priv, transcript[:])
 	shRaw, err := json.Marshal(serverHello{
 		ServerID: selfID,
+		EdPub:    id.pub,
 		EphPub:   ephPriv.PublicKey().Bytes(),
 		Nonce:    nonce[:],
 		Sig:      sig,
@@ -253,7 +264,7 @@ func HandshakeSyncServer(conn net.Conn, helloRaw []byte, h helloHeader, id *iden
 		return nil, err
 	}
 	clientLabel := append([]byte("gopurr-clip-v1-client"), transcript[:]...)
-	if !ed25519.Verify(peerPub, clientLabel, fin.Sig) {
+	if !ed25519.Verify(verifyPub, clientLabel, fin.Sig) {
 		return nil, errors.New("client signature verification failed")
 	}
 	ss, err := ephPriv.ECDH(peerEph)

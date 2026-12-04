@@ -5,7 +5,6 @@ import (
 	"net"
 	"sync"
 	"testing"
-	"time"
 
 	"gopurr/internal/clipboard"
 	"gopurr/internal/mesh"
@@ -110,31 +109,11 @@ func TestNativeClipboardDispatchAndSnapshot(t *testing.T) {
 	}
 
 	st = nativeInvoke(t, a, "desktop.clipboard.enable", map[string]any{"enabled": true, "autoSend": false}).(clipboard.Status)
-	if !st.Enabled || st.AutoSend {
+	if !st.Enabled || st.AutoSend || len(st.Peers) != 1 || !st.Peers[0].AllowSend {
 		t.Fatalf("unexpected status after enable: %+v", st)
 	}
 	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
 		t.Fatal(err)
-	}
-
-	pairRes := nativeInvoke(t, a, "desktop.clipboard.pair.start", map[string]any{}).(map[string]any)
-	pv := pairRes["pairing"].(clipboard.PairingView)
-	if _, err := svcB.JoinPairing(context.Background(), "dev-A", pv.Code); err != nil {
-		t.Fatal(err)
-	}
-	st = nativeInvoke(t, a, "desktop.clipboard.pair.confirm", map[string]any{}).(clipboard.Status)
-	_ = st
-	if err := svcB.ConfirmPairing(); err != nil {
-		t.Fatal(err)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		cur := nativeInvoke(t, a, "desktop.clipboard.status", map[string]any{}).(clipboard.Status)
-		if len(cur.Peers) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	_ = nativeInvoke(t, a, "desktop.clipboard.send", map[string]any{})
@@ -148,8 +127,7 @@ func TestNativeClipboardDispatchAndSnapshot(t *testing.T) {
 	}
 
 	_ = nativeInvoke(t, a, "desktop.clipboard.peer.update", map[string]any{"deviceId": "dev-B", "allowSend": false})
-	_ = nativeInvoke(t, a, "desktop.clipboard.peer.remove", map[string]any{"deviceId": "dev-B"})
-	if cur := nativeInvoke(t, a, "desktop.clipboard.status", map[string]any{}).(clipboard.Status); len(cur.Peers) != 0 {
-		t.Fatalf("peer not removed: %+v", cur.Peers)
+	if cur := nativeInvoke(t, a, "desktop.clipboard.status", map[string]any{}).(clipboard.Status); len(cur.Peers) != 1 || cur.Peers[0].AllowSend {
+		t.Fatalf("expected peer allowSend=false: %+v", cur.Peers)
 	}
 }

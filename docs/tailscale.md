@@ -58,9 +58,9 @@ Android 手机端通过 `sdk/engine` 共用 `internal/mesh`，底层经由 `dial
 
 安全与零留存约束：
 
-- **身份与配对绑定**：首次启用生成设备级 Ed25519 长期身份密钥（`tailnet/clipboard-identity.json`）与可信设备列表（`tailnet/clipboard-trust.json`，连同 `tailnet/clipboard-config.json` 均受 `backup` 严格白名单隔离，不进入配置导出与备份）。其他同网设备默认没有任何发送/接收权限；配对需要 6 位一次性配对码（5 分钟有效、连续 3 次验证失败立即锁定作废），双方完成 X25519 密钥协商后还须核对一致的 6 位安全校验码（SAS）才会互相写入信任列表。
-- **端到端加密与防重放**：应用载荷使用双方 Ed25519 公钥与临时 X25519 ECDH 经过 HKDF-SHA256 派生的会话密钥，通过 ChaCha20-Poly1305 AEAD 分帧加密并绑定发送方/接收方 `DeviceID` 与单调递增序号防重放。
-- **收发双向开关与即时撤销**：默认关闭，收发双方必须同时开启「共享剪贴板」且在各自信任列表启用对方发送/接收权限；用户封禁设备、解除信任、关闭共享剪贴板或断开组网时，同步撤销所有活跃剪贴板会话连接。
+- **身份、单开关自动广播与双向 Opt-in**：默认关闭，只有收发双方都在同一组网内打开「共享剪贴板」单开关时才会建立互访通道；开启后即自动广播本机非敏感复制（桌面端由系统剪贴板监听触发，Android 端在切回前台获得窗口焦点 `onWindowFocusChanged(true)` 时结合时间戳与哈希去重自动发送并支持系统 `ACTION_SEND` 分享），无需额外「立即发送」按钮；底层通过 WireGuard 隧道与 `WhoIs`（`StableID`）确认来源设备属于当前官方网络，本地仅保留设备身份及逐设备方向偏好（`tailnet/clipboard-identity.json`、`tailnet/clipboard-trust.json`、`tailnet/clipboard-config.json`，均受 `backup` 严格白名单隔离，不进入配置导出与备份）。
+- **端到端加密、256 KiB 分片传输与防重放**：应用载荷在 WireGuard 之上再使用临时 X25519 ECDH 与设备 Ed25519 签名密钥经过 HKDF-SHA256 派生的前向安全会话密钥，通过 ChaCha20-Poly1305 AEAD 分帧加密并绑定发送方/接收方 `DeviceID` 与单调递增序号防重放；建连使用短超时（3 秒快速跳过离线/非 Gopurr 节点），超过 256 KiB 的大图或长文本拆分为 ≤ 256 KiB 的加密分片流（`msgClipStart` / `msgClipChunk` / `msgClipEnd`）发送，每片独立认证并刷新 15 秒帧超时。
+- **逐设备方向控制与即时撤销**：所有同网设备在开启开关后默认「双向同步」，也可针对单个设备改为「仅发给它」「仅接收它」或「暂停同步」；用户封禁设备、关闭共享剪贴板或断开组网时，同步撤销所有活跃剪贴板会话连接。
 - **零历史与明文即焚**：支持 UTF-8 纯文本（≤ 1 MiB）及标准化 PNG 图片（≤ 10 MiB、≤ 8192×8192 px；桌面按平台转换 CF_DIB / NSPasteboard 图像，Android 通过临时内存 `ClipboardImageProvider` 授权 `Uri`），不设剪贴板历史列表、不写磁盘快照、不在日志记录剪贴板正文；所有明文与图像字节切片在使用或超时后立即调用 `clear(...)` 清零。
 - **系统敏感内容过滤与 Android 隐私接收**：macOS/Windows 自动识别并跳过密码管理器标记的隐私/排除历史类型（如 `org.nspasteboard.ConcealedType`、`ExcludeClipboardContentFromMonitorProcessing` 等）；Android 后台收到剪贴板后仅暂存于受限单条内存槽位，并以 `VISIBILITY_PRIVATE`（锁屏隐藏正文）通知提供一键「复制」与「忽略」，点击完成或 60 秒超时后自动销毁通知与内存载荷。
 

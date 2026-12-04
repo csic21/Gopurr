@@ -21,11 +21,8 @@ const (
 	MaxImageDim    = 8192
 	MaxImagePixels = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
 
-	PairingCodeTTL     = 5 * time.Minute
-	PairingMaxFailures = 3
-	PairingLockout     = 60 * time.Second
-	PendingTTL         = 60 * time.Second
-	AntiEchoWindow     = 3 * time.Second
+	PendingTTL     = 60 * time.Second
+	AntiEchoWindow = 3 * time.Second
 )
 
 var (
@@ -55,56 +52,33 @@ func (p *Payload) Zero() {
 type TrustedPeer struct {
 	DeviceID     string    `json:"deviceId"`
 	Name         string    `json:"name"`
-	PublicKey    []byte    `json:"publicKey"`
+	PublicKey    []byte    `json:"publicKey,omitempty"`
 	AllowSend    bool      `json:"allowSend"`
 	AllowReceive bool      `json:"allowReceive"`
-	PairedAt     time.Time `json:"pairedAt"`
+	PairedAt     time.Time `json:"pairedAt,omitempty"`
 }
 
 type PeerView struct {
-	DeviceID     string    `json:"deviceId"`
-	Name         string    `json:"name"`
-	Fingerprint  string    `json:"fingerprint"`
-	Online       bool      `json:"online"`
-	Blocked      bool      `json:"blocked"`
-	AllowSend    bool      `json:"allowSend"`
-	AllowReceive bool      `json:"allowReceive"`
-	PairedAt     time.Time `json:"pairedAt"`
-}
-
-type PairingView struct {
-	Role       string    `json:"role"`  // "host" | "joiner"
-	State      string    `json:"state"` // "waiting" | "confirming"
-	Code       string    `json:"code,omitempty"`
-	SAS        string    `json:"sas,omitempty"`
-	PeerID     string    `json:"peerId,omitempty"`
-	PeerName   string    `json:"peerName,omitempty"`
-	ExpiresAt  time.Time `json:"expiresAt"`
-	LockedTill time.Time `json:"lockedTill,omitempty"`
+	DeviceID     string `json:"deviceId"`
+	Name         string `json:"name"`
+	Online       bool   `json:"online"`
+	Blocked      bool   `json:"blocked"`
+	AllowSend    bool   `json:"allowSend"`
+	AllowReceive bool   `json:"allowReceive"`
 }
 
 // Status exposes current clipboard sharing state without any history list or
 // payload preview.
 type Status struct {
-	Enabled         bool             `json:"enabled"`
-	AutoSend        bool             `json:"autoSend"`
-	SupportsWatch   bool             `json:"supportsWatch"`
-	MeshRunning     bool             `json:"meshRunning"`
-	SelfDeviceID    string           `json:"selfDeviceId,omitempty"`
-	SelfFingerprint string           `json:"selfFingerprint,omitempty"`
-	Peers           []PeerView       `json:"peers"`
-	MeshPeers       []MeshPeerOption `json:"meshPeers"`
-	Pairing         *PairingView     `json:"pairing,omitempty"`
-	LastActivity    string           `json:"lastActivity,omitempty"`
-	Error           string           `json:"error,omitempty"`
-}
-
-type MeshPeerOption struct {
-	DeviceID string `json:"deviceId"`
-	Name     string `json:"name"`
-	Online   bool   `json:"online"`
-	Paired   bool   `json:"paired"`
-	Blocked  bool   `json:"blocked"`
+	Enabled         bool       `json:"enabled"`
+	AutoSend        bool       `json:"autoSend"`
+	SupportsWatch   bool       `json:"supportsWatch"`
+	MeshRunning     bool       `json:"meshRunning"`
+	SelfDeviceID    string     `json:"selfDeviceId,omitempty"`
+	SelfFingerprint string     `json:"selfFingerprint,omitempty"`
+	Peers           []PeerView `json:"peers"`
+	LastActivity    string     `json:"lastActivity,omitempty"`
+	Error           string     `json:"error,omitempty"`
 }
 
 // PendingIncoming holds metadata (never content) for a single incoming item

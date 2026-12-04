@@ -98,7 +98,7 @@ func loadTrust(dir string) ([]TrustedPeer, error) {
 	out := make([]TrustedPeer, 0, len(disk.Peers))
 	seen := map[string]bool{}
 	for _, p := range disk.Peers {
-		if p.DeviceID == "" || len(p.DeviceID) > 256 || len(p.PublicKey) != ed25519.PublicKeySize || seen[p.DeviceID] {
+		if p.DeviceID == "" || len(p.DeviceID) > 256 || (len(p.PublicKey) != 0 && len(p.PublicKey) != ed25519.PublicKeySize) || seen[p.DeviceID] {
 			continue
 		}
 		seen[p.DeviceID] = true

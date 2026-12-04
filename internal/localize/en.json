@@ -2086,6 +2086,8 @@
   "剪贴板文本无效或超过 1 MiB 上限": "Clipboard text is invalid or exceeds 1 MiB limit",
   "不支持的剪贴板内容类型": "Unsupported clipboard payload type",
   "没有可接收的在线已配对设备": "No online paired devices allowed to receive",
+  "没有可发送的在线组网设备": "No online mesh devices available to send to",
+  "没有其他已开启共享剪贴板的在线 Gopurr 设备": "No other online Gopurr devices have Clipboard Sharing enabled",
   "已向 %d 台设备发送图片（%s）": "Sent to %d device(s): image (%s)",
   "已向 %d 台设备发送文本（%s）": "Sent to %d device(s): text (%s)",
   "对端剪贴板确认无效": "Invalid clipboard acknowledgement from peer",

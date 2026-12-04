@@ -122,30 +122,9 @@ func TestEngineClipboardLifecyclePollConsumeAndStopIsolation(t *testing.T) {
 		t.Fatalf("clipboard.enable failed: %s", raw)
 	}
 
-	startRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.pair.start"}`))
-	var startResp struct {
-		Result struct {
-			Pairing clipboard.PairingView `json:"pairing"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(startRaw, &startResp); err != nil || startResp.Result.Pairing.Code == "" {
-		t.Fatalf("clipboard.pair.start failed: %s %v", startRaw, err)
-	}
-	if _, err := svcPC.JoinPairing(context.Background(), "dev-phone", startResp.Result.Pairing.Code); err != nil {
-		t.Fatal(err)
-	}
-	_ = e.Dispatch(context.Background(), []byte(`{"method":"clipboard.pair.confirm"}`))
-	if err := svcPC.ConfirmPairing(); err != nil {
-		t.Fatal(err)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		stRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.status"}`))
-		if bytes.Contains(stRaw, []byte(`"dev-pc"`)) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	stRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.status"}`))
+	if !bytes.Contains(stRaw, []byte(`"dev-pc"`)) {
+		t.Fatalf("expected immediate mesh peer in clipboard status: %s", stRaw)
 	}
 
 	// Long-poll must NOT be canceled by engine.stop (VPN disconnect).

@@ -158,4 +158,106 @@ func TestSyncHandshakeAndAEADProtections(t *testing.T) {
 			t.Fatal("accepted handshake outside allowed skew")
 		}
 	})
+
+	t.Run("zero-pinning mesh identity handshake", func(t *testing.T) {
+		cConn, sConn := net.Pipe()
+		defer cConn.Close()
+		defer sConn.Close()
+
+		errCh := make(chan error, 1)
+		var serverAC *AEADConn
+		go func() {
+			raw, err := readFrame(sConn, handshakeMaxFrame)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			var h helloHeader
+			if err := json.Unmarshal(raw, &h); err != nil {
+				errCh <- err
+				return
+			}
+			ac, err := HandshakeSyncServer(sConn, raw, h, idB, "dev-B", "dev-A", nil, now)
+			serverAC = ac
+			errCh <- err
+		}()
+
+		clientAC, err := HandshakeSyncClient(cConn, idA, "dev-A", "dev-B", nil, now)
+		if err != nil {
+			t.Fatalf("client handshake: %v", err)
+		}
+		if err := <-errCh; err != nil {
+			t.Fatalf("server handshake: %v", err)
+		}
+
+		msg, err := encodePush(Payload{Kind: KindText, Data: []byte("mesh e2ee zero-pair")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			_ = clientAC.WritePlain(msg)
+		}()
+		got, err := serverAC.ReadPlain()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mt, push, _, _, _, err := decodeMessage(got)
+		if err != nil || mt != msgClipPush || string(push.Data) != "mesh e2ee zero-pair" {
+			t.Fatalf("decoded mismatch: %v %d %q", err, mt, push.Data)
+		}
+	})
+
+	t.Run("chunked push stream over 256 KiB AEAD frames", func(t *testing.T) {
+		cConn, sConn := net.Pipe()
+		defer cConn.Close()
+		defer sConn.Close()
+
+		errCh := make(chan error, 1)
+		var serverAC *AEADConn
+		go func() {
+			raw, err := readFrame(sConn, handshakeMaxFrame)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			var h helloHeader
+			if err := json.Unmarshal(raw, &h); err != nil {
+				errCh <- err
+				return
+			}
+			ac, err := HandshakeSyncServer(sConn, raw, h, idB, "dev-B", "dev-A", nil, now)
+			serverAC = ac
+			errCh <- err
+		}()
+
+		clientAC, err := HandshakeSyncClient(cConn, idA, "dev-A", "dev-B", nil, now)
+		if err != nil {
+			t.Fatalf("client handshake: %v", err)
+		}
+		if err := <-errCh; err != nil {
+			t.Fatalf("server handshake: %v", err)
+		}
+
+		large := make([]byte, 640*1024+123)
+		for i := range large {
+			large[i] = byte('a' + (i % 26))
+		}
+		wantSum := sha256.Sum256(large)
+		sendErr := make(chan error, 1)
+		go func() {
+			sendErr <- writePushStream(clientAC, Payload{Kind: KindText, Data: large, MIME: MIMEText, SHA256: wantSum})
+		}()
+
+		got, err := readPushStream(serverAC)
+		if err != nil {
+			t.Fatalf("readPushStream: %v", err)
+		}
+		defer got.Zero()
+		if err := <-sendErr; err != nil {
+			t.Fatalf("writePushStream: %v", err)
+		}
+		if got.Kind != KindText || got.SHA256 != wantSum || len(got.Data) != len(large) {
+			t.Fatalf("stream mismatch: kind=%s len=%d wantLen=%d", got.Kind, len(got.Data), len(large))
+		}
+	})
 }

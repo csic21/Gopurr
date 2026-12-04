@@ -174,19 +174,20 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
         {
           deviceId: "peer-1",
           name: "Android Phone",
-          fingerprint: "9F8E-7D6C-5B4A-3210",
           online: true,
           blocked: false,
           allowSend: true,
           allowReceive: true,
-          pairedAt: "2026-12-04T10:00:00Z",
+        },
+        {
+          deviceId: "peer-2",
+          name: "Home Server",
+          online: true,
+          blocked: false,
+          allowSend: true,
+          allowReceive: true,
         },
       ],
-      meshPeers: [
-        { deviceId: "peer-1", name: "Android Phone", online: true, paired: true, blocked: false },
-        { deviceId: "peer-2", name: "Home Server", online: false, paired: false, blocked: false },
-      ],
-      pairing: null,
       lastActivity: "",
       error: "",
     },
@@ -354,42 +355,8 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       state.clipboard.enabled = !!params.enabled;
       if (typeof params.autoSend === "boolean") state.clipboard.autoSend = params.autoSend;
       if (!state.clipboard.enabled) {
-        state.clipboard.pairing = null;
         state.clipboard.lastActivity = "";
       }
-      return state.clipboard;
-    }
-    if (method === "desktop.clipboard.pair.start") {
-      state.clipboard.pairing = { role: "host", state: "waiting", code: "482913", expiresAt: "2026-12-04T11:30:00Z" };
-      return { pairing: state.clipboard.pairing, status: state.clipboard };
-    }
-    if (method === "desktop.clipboard.pair.join") {
-      const target = state.clipboard.meshPeers.find((x: any) => x.deviceId === params.deviceId);
-      state.clipboard.pairing = { role: "joiner", state: "confirming", sas: "739204", peerId: params.deviceId, peerName: target?.name ?? params.deviceId, expiresAt: "2026-12-04T11:30:00Z" };
-      return { pairing: state.clipboard.pairing, status: state.clipboard };
-    }
-    if (method === "desktop.clipboard.pair.confirm") {
-      const pairing = state.clipboard.pairing;
-      if (pairing?.peerId && !state.clipboard.peers.some((x: any) => x.deviceId === pairing.peerId)) {
-        state.clipboard.peers.push({
-          deviceId: pairing.peerId,
-          name: pairing.peerName || pairing.peerId,
-          fingerprint: "1A2B-3C4D-5E6F-0011",
-          online: true,
-          blocked: false,
-          allowSend: true,
-          allowReceive: true,
-          pairedAt: "2026-12-04T11:15:00Z",
-        });
-        const mp = state.clipboard.meshPeers.find((x: any) => x.deviceId === pairing.peerId);
-        if (mp) mp.paired = true;
-      }
-      state.clipboard.pairing = null;
-      state.clipboard.lastActivity = "Paired";
-      return state.clipboard;
-    }
-    if (method === "desktop.clipboard.pair.cancel") {
-      state.clipboard.pairing = null;
       return state.clipboard;
     }
     if (method === "desktop.clipboard.peer.update") {
@@ -398,12 +365,6 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
         if (typeof params.allowSend === "boolean") peer.allowSend = params.allowSend;
         if (typeof params.allowReceive === "boolean") peer.allowReceive = params.allowReceive;
       }
-      return state.clipboard;
-    }
-    if (method === "desktop.clipboard.peer.remove") {
-      state.clipboard.peers = state.clipboard.peers.filter((x: any) => x.deviceId !== params.deviceId);
-      const mp = state.clipboard.meshPeers.find((x: any) => x.deviceId === params.deviceId);
-      if (mp) mp.paired = false;
       return state.clipboard;
     }
     if (method === "desktop.clipboard.send") {
