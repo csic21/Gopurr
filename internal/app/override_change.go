@@ -160,8 +160,8 @@ func (a *App) requestOverrideChange(id string, next patch.Overrides, local patch
 			if err == nil {
 				a.finishOverrideChange(id, next, applied)
 			}
-			done(applied, err)
 			a.endOverrideChange()
+			done(applied, err)
 			a.invalidate()
 		})
 	}()

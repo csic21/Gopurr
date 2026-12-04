@@ -139,9 +139,12 @@ func TestNativeRulesTransactionRollsBackRejectedRuntime(t *testing.T) {
 	a, reloads := newSettingsTestApp(t, func(raw string) bool { return strings.Contains(raw, "rejected.example") })
 	before := a.ov
 	raw := json.RawMessage(`{"extraRules":["DOMAIN,rejected.example,DIRECT"]}`)
-	if _, err := a.NativeCall(context.Background(), "desktop.rules.save", raw); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := a.NativeCall(ctx, "desktop.rules.save", raw); err == nil {
 		t.Fatal("accepted rejected runtime")
 	}
+	waitProxyChange(t, a)
 	if !reflect.DeepEqual(a.ov, before) || busyNetwork(a) {
 		t.Fatal("rejected transaction published or stayed busy")
 	}
