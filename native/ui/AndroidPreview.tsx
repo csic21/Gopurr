@@ -30,6 +30,7 @@ usePreviewAndroidTransport(async (method, params) => {
   if (method === "android.clipboard.permissions") return { batteryIgnored: false, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
   if (method === "android.clipboard.requestBackground") return { batteryIgnored: true, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
   if (method === "android.clipboard.openPermissions") return { batteryIgnored: true, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
+  if (method === "android.clipboard.saveFile") return { started: true };
   if (method === "android.url.open") return { opened: true };
   if (method === "android.update") return update;
   if (method === "android.update.check") return update;

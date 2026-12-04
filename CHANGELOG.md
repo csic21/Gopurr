@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.85
+
+- 共享剪贴板新增最高 500 MiB 的单文件按需传输：桌面复制普通文件时只广播加密元信息，接收方在 macOS/Windows 实际粘贴或点击「保存到下载」时才经 256 KiB 分片流式拉取，全程复用现有端到端加密通道并校验 SHA-256。
+- 桌面端新增待接收文件卡片，可保存到 `Downloads/Gopurr` 或忽略；macOS 使用 `NSPasteboardItemDataProvider`、Windows 使用 `WM_RENDERFORMAT` 延迟提供文件内容，不提前把文件读入剪贴板。
+- Android 支持通过系统「分享」发送任意文件，收到文件后以隐私通知或组网页「保存到下载」写入 `Download/Gopurr`，提供进度通知、取消和 10 分钟 offer 过期清理。
+- SDK 新增 `clipboard.offerFile`、`clipboard.fetchFile`、`clipboard.fileProgress` 与 `clipboard.cancelFile` 接口；同步更新桌面及移动端界面、中英文提示、文档和明暗主题截图。
+
 ## 0.6.84
 
 - 修正配置事务回滚测试的跨平台收尾等待：等待事务完全结束后再检查忙碌与保存状态，避免 Windows 调度下提前断言；本版本包含 0.6.82 未公开发布的 Android 共享剪贴板后台自动发送改进。

@@ -371,6 +371,22 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       state.clipboard.lastActivity = "Sent text (18 B) to 1 device(s)";
       return state.clipboard;
     }
+    if (method === "desktop.clipboard.saveFile") {
+      const name = (state.clipboard as any).pendingFile?.fileName ?? "archive.zip";
+      (state.clipboard as any).pendingFile = null;
+      state.clipboard.lastActivity = `Saved ${name} to Downloads/Gopurr`;
+      return { savedPath: `/Users/demo/Downloads/Gopurr/${name}`, fileName: name, size: 1048576, status: state.clipboard };
+    }
+    if (method === "desktop.clipboard.dismissFile") {
+      (state.clipboard as any).pendingFile = null;
+      return state.clipboard;
+    }
+    if (method === "desktop.clipboard.fileProgress") {
+      return { active: false, done: false, received: 0, total: 0 };
+    }
+    if (method === "desktop.clipboard.cancelFile") {
+      return { ok: true };
+    }
     if (method.startsWith("desktop.file.")) return { path: null };
     return {};
   };

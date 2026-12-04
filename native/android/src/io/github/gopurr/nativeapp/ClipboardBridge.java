@@ -9,39 +9,55 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.widget.Toast;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Bridges Android ClipboardManager, system Share/ProcessText targets, Quick Tile, and privacy notifications. */
+/** Bridges Android ClipboardManager, system Share/ProcessText targets, Quick Tile, and privacy/file notifications. */
 final class ClipboardBridge {
     static final String CHANNEL = "gopurr-clipboard";
     static final String CHANNEL_SILENT = "gopurr-clipboard-synced";
     static final int NOTIFICATION_ID = 42;
+    static final int FILE_NOTIFICATION_ID = 43;
     private static final int MAX_TEXT_BYTES = 1 << 20;
     private static final int MAX_IMAGE_BYTES = 10 << 20;
+    private static final long MAX_FILE_BYTES = 500L << 20;
     private static final long PRIVACY_TTL_MS = 60_000L;
+    private static final long FILE_OFFER_TTL_MS = 10 * 60_000L;
     private static final long CLIP_DEBOUNCE_MS = 150L;
     private static final long SELF_WRITE_SUPPRESS_MS = 800L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService FILE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Object POLLER_LOCK = new Object();
     private static final Object FOCUS_LOCK = new Object();
 
@@ -55,6 +71,7 @@ final class ClipboardBridge {
     private static ClipboardManager.OnPrimaryClipChangedListener clipListener;
     private static Runnable pendingClipSyncTask;
     private static Runnable pendingExpireTask;
+    private static Runnable pendingFileExpireTask;
 
     private ClipboardBridge() { }
 
@@ -441,10 +458,7 @@ final class ClipboardBridge {
         }
     }
 
-    static void showIncomingNotification(Context context, String token, String fromDevice, String kind, int sizeBytes, boolean bgApplied) {
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm == null) return;
-        boolean chinese = isChinese(context);
+    private static void ensureNotificationChannels(Context context, NotificationManager nm, boolean chinese) {
         if (nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL,
                     chinese ? "共享剪贴板" : "Shared Clipboard",
@@ -463,6 +477,13 @@ final class ClipboardBridge {
                     : "Silent notification when clipboard is synced in background (content hidden)");
             nm.createNotificationChannel(silent);
         }
+    }
+
+    static void showIncomingNotification(Context context, String token, String fromDevice, String kind, int sizeBytes, boolean bgApplied) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        boolean chinese = isChinese(context);
+        ensureNotificationChannels(context, nm, chinese);
         String sender = (fromDevice == null || fromDevice.isEmpty()) ? (chinese ? "同组网设备" : "Mesh device") : fromDevice;
         String sizeText = TrafficText.bytes(Math.max(0, sizeBytes));
         String kindLabel = "image".equals(kind) ? (chinese ? "图片" : "Image") : (chinese ? "纯文本" : "Text");
@@ -529,6 +550,273 @@ final class ClipboardBridge {
                 pendingExpireTask = null;
             }
         });
+    }
+
+    static void showIncomingFileNotification(Context context, String token, String fromDevice,
+                                             String fileName, String mime, long sizeBytes) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        boolean chinese = isChinese(context);
+        ensureNotificationChannels(context, nm, chinese);
+
+        String sender = (fromDevice == null || fromDevice.isEmpty()) ? (chinese ? "同组网设备" : "Mesh device") : fromDevice;
+        String safeName = (fileName == null || fileName.isEmpty()) ? "file" : fileName;
+        String safeMime = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime;
+        String sizeText = TrafficText.bytes(Math.max(0L, sizeBytes));
+        String title = chinese ? ("来自 " + sender + " 的文件") : ("File from " + sender);
+        String body = chinese ? (safeName + " · " + sizeText + "（点击保存到下载）")
+                : (safeName + " · " + sizeText + " (tap to save to Downloads)");
+
+        PendingIntent savePi = PendingIntent.getBroadcast(context, 104,
+                new Intent(context, ClipboardActionReceiver.class)
+                        .setAction(ClipboardActionReceiver.ACTION_SAVE_FILE)
+                        .putExtra(ClipboardActionReceiver.EXTRA_TOKEN, token)
+                        .putExtra(ClipboardActionReceiver.EXTRA_FILE_NAME, safeName)
+                        .putExtra(ClipboardActionReceiver.EXTRA_MIME, safeMime)
+                        .putExtra(ClipboardActionReceiver.EXTRA_SIZE, sizeBytes),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent dismissPi = PendingIntent.getBroadcast(context, 105,
+                new Intent(context, ClipboardActionReceiver.class)
+                        .setAction(ClipboardActionReceiver.ACTION_DISMISS_FILE)
+                        .putExtra(ClipboardActionReceiver.EXTRA_TOKEN, token),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.notification_icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(savePi)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(false)
+                .setTimeoutAfter(FILE_OFFER_TTL_MS)
+                .addAction(new Notification.Action.Builder((Icon) null,
+                        chinese ? "保存到下载" : "Save", savePi).build())
+                .addAction(new Notification.Action.Builder((Icon) null,
+                        chinese ? "忽略" : "Dismiss", dismissPi).build());
+        nm.notify(FILE_NOTIFICATION_ID, builder.build());
+
+        MAIN.post(() -> {
+            if (pendingFileExpireTask != null) MAIN.removeCallbacks(pendingFileExpireTask);
+            pendingFileExpireTask = () -> {
+                nm.cancel(FILE_NOTIFICATION_ID);
+                NativeEngine.WORKER.execute(() -> {
+                    try {
+                        String req = new JSONObject().put("method", "clipboard.dismiss")
+                                .put("params", new JSONObject().put("token", token)).toString();
+                        NativeEngine.get(context).dispatch(req);
+                    } catch (Exception ignored) { }
+                });
+            };
+            MAIN.postDelayed(pendingFileExpireTask, FILE_OFFER_TTL_MS);
+        });
+    }
+
+    static void cancelFileNotification(Context context) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(FILE_NOTIFICATION_ID);
+        MAIN.post(() -> {
+            if (pendingFileExpireTask != null) {
+                MAIN.removeCallbacks(pendingFileExpireTask);
+                pendingFileExpireTask = null;
+            }
+        });
+    }
+
+    static void startFileDownload(Context context, String token, String fileName, String mime, long expectedSize) {
+        if (context == null || token == null || token.isEmpty()) return;
+        final Context appCtx = context.getApplicationContext();
+        final boolean chinese = isChinese(appCtx);
+        final String displayName = (fileName == null || fileName.isEmpty()) ? "file" : fileName;
+        final String displayMime = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime;
+        cancelFileNotification(appCtx);
+
+        FILE_EXECUTOR.execute(() -> {
+            final NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
+            if (nm != null) ensureNotificationChannels(appCtx, nm, chinese);
+            final AtomicBoolean downloading = new AtomicBoolean(true);
+            String stagedPath = null;
+
+            PendingIntent cancelPi = PendingIntent.getBroadcast(appCtx, 106,
+                    new Intent(appCtx, ClipboardActionReceiver.class).setAction(ClipboardActionReceiver.ACTION_CANCEL_FILE),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            if (nm != null) {
+                Notification.Builder progressBuilder = new Notification.Builder(appCtx, CHANNEL_SILENT)
+                        .setSmallIcon(R.drawable.notification_icon)
+                        .setContentTitle(chinese ? ("正在接收 " + displayName) : ("Receiving " + displayName))
+                        .setContentText(TrafficText.bytes(Math.max(0L, expectedSize)))
+                        .setProgress(100, 0, expectedSize <= 0)
+                        .setOngoing(true)
+                        .setOnlyAlertOnce(true)
+                        .addAction(new Notification.Action.Builder((Icon) null,
+                                chinese ? "取消" : "Cancel", cancelPi).build());
+                nm.notify(FILE_NOTIFICATION_ID, progressBuilder.build());
+            }
+
+            Thread progressThread = new Thread(() -> {
+                while (downloading.get()) {
+                    try {
+                        Thread.sleep(500);
+                        if (!downloading.get()) break;
+                        String pRaw = NativeEngine.get(appCtx).dispatch("{\"method\":\"clipboard.fileProgress\"}");
+                        JSONObject pObj = new JSONObject(pRaw).optJSONObject("result");
+                        if (pObj != null && pObj.optBoolean("active", false) && nm != null) {
+                            long rec = pObj.optLong("received", 0L);
+                            long tot = pObj.optLong("total", expectedSize);
+                            int pct = tot > 0 ? (int) Math.min(100L, (rec * 100L) / tot) : 0;
+                            Notification.Builder b = new Notification.Builder(appCtx, CHANNEL_SILENT)
+                                    .setSmallIcon(R.drawable.notification_icon)
+                                    .setContentTitle(chinese ? ("正在接收 " + displayName) : ("Receiving " + displayName))
+                                    .setContentText(TrafficText.bytes(rec) + " / " + TrafficText.bytes(Math.max(tot, rec)))
+                                    .setProgress(100, pct, tot <= 0)
+                                    .setOngoing(true)
+                                    .setOnlyAlertOnce(true)
+                                    .addAction(new Notification.Action.Builder((Icon) null,
+                                            chinese ? "取消" : "Cancel", cancelPi).build());
+                            nm.notify(FILE_NOTIFICATION_ID, b.build());
+                        }
+                    } catch (InterruptedException ie) {
+                        break;
+                    } catch (Exception ignored) { }
+                }
+            }, "gopurr-file-progress");
+            progressThread.setDaemon(true);
+            progressThread.start();
+
+            try {
+                String req = new JSONObject().put("method", "clipboard.fetchFile")
+                        .put("params", new JSONObject().put("token", token)).toString();
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                downloading.set(false);
+                progressThread.interrupt();
+
+                if (resp.has("error")) {
+                    String msg = resp.getJSONObject("error").optString("message", chinese ? "文件接收失败" : "File transfer failed");
+                    if (nm != null) nm.cancel(FILE_NOTIFICATION_ID);
+                    MAIN.post(() -> Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                JSONObject res = resp.getJSONObject("result");
+                stagedPath = res.optString("path", "");
+                String finalName = res.optString("fileName", displayName);
+                String finalMime = res.optString("mime", displayMime);
+                if (stagedPath.isEmpty()) throw new IllegalStateException("Staged file path missing");
+
+                Uri savedUri = saveStagedFileToDownloads(appCtx, stagedPath, finalName, finalMime);
+                try {
+                    NativeEngine.get(appCtx).dispatch(new JSONObject().put("method", "clipboard.dismiss")
+                            .put("params", new JSONObject().put("token", token)).toString());
+                } catch (Exception ignored) { }
+
+                if (nm != null) {
+                    Notification.Builder doneBuilder = new Notification.Builder(appCtx, CHANNEL)
+                            .setSmallIcon(R.drawable.notification_icon)
+                            .setContentTitle(chinese ? "已保存文件" : "File saved")
+                            .setContentText(finalName + " · Download/Gopurr")
+                            .setAutoCancel(true);
+                    if (savedUri != null) {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(savedUri, finalMime)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        PendingIntent openPi = PendingIntent.getActivity(appCtx, 107, viewIntent,
+                                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                        doneBuilder.setContentIntent(openPi);
+                    }
+                    nm.notify(FILE_NOTIFICATION_ID, doneBuilder.build());
+                }
+                MAIN.post(() -> Toast.makeText(appCtx,
+                        chinese ? ("已保存到 Download/Gopurr/" + finalName) : ("Saved to Download/Gopurr/" + finalName),
+                        Toast.LENGTH_SHORT).show());
+            } catch (Exception err) {
+                downloading.set(false);
+                progressThread.interrupt();
+                if (nm != null) nm.cancel(FILE_NOTIFICATION_ID);
+                MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+            } finally {
+                if (stagedPath != null && !stagedPath.isEmpty()) {
+                    File f = new File(stagedPath);
+                    File parent = f.getParentFile();
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                    if (parent != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        parent.delete();
+                    }
+                }
+            }
+        });
+    }
+
+    static void cancelFileDownload(Context context) {
+        if (context == null) return;
+        Context appCtx = context.getApplicationContext();
+        cancelFileNotification(appCtx);
+        NativeEngine.WORKER.execute(() -> {
+            try {
+                NativeEngine.get(appCtx).dispatch("{\"method\":\"clipboard.cancelFile\"}");
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private static Uri saveStagedFileToDownloads(Context context, String stagedPath, String fileName, String mime) throws Exception {
+        File src = new File(stagedPath);
+        if (!src.isFile()) throw new IllegalStateException("Staged file missing");
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentResolver cr = context.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+            values.put(MediaStore.Downloads.MIME_TYPE, mime);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Gopurr");
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IllegalStateException("Could not create Downloads entry");
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = cr.openOutputStream(uri)) {
+                if (out == null) throw new IllegalStateException("Could not open Downloads stream");
+                byte[] buf = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            } catch (Exception err) {
+                cr.delete(uri, null, null);
+                throw err;
+            }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.Downloads.IS_PENDING, 0);
+            cr.update(uri, done, null, null);
+            return uri;
+        }
+        File dir = new File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Gopurr");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IllegalStateException("Could not create Downloads directory");
+        }
+        File dst = uniqueDestFile(dir, fileName);
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[256 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+        }
+        return null;
+    }
+
+    private static File uniqueDestFile(File dir, String fileName) {
+        File candidate = new File(dir, fileName);
+        if (!candidate.exists()) return candidate;
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        for (int i = 1; i < 10_000; i++) {
+            File next = new File(dir, stem + " (" + i + ")" + ext);
+            if (!next.exists()) return next;
+        }
+        return new File(dir, System.currentTimeMillis() + "-" + fileName);
     }
 
     private static void setClipListenerEnabled(Context context, boolean enable) {
@@ -716,13 +1004,23 @@ final class ClipboardBridge {
                             lastToken = token;
                             String fromDevice = pending.optString("fromDevice", "");
                             String kind = pending.optString("kind", "text");
-                            int size = pending.optInt("size", 0);
+                            long size = pending.optLong("size", 0L);
+                            if ("file".equals(kind)) {
+                                showIncomingFileNotification(
+                                        context,
+                                        token,
+                                        fromDevice,
+                                        pending.optString("fileName", "file"),
+                                        pending.optString("mime", "application/octet-stream"),
+                                        size);
+                                continue;
+                            }
                             Activity fg = currentFocusedActivity();
                             if (fg != null && tryApplyInForeground(context, fg, token, fromDevice)) {
                                 continue;
                             }
                             boolean bgApplied = tryApplyInBackground(context, token);
-                            showIncomingNotification(context, token, fromDevice, kind, size, bgApplied);
+                            showIncomingNotification(context, token, fromDevice, kind, (int) size, bgApplied);
                         }
                     }
                 } catch (InterruptedException ie) {
@@ -766,55 +1064,150 @@ final class ClipboardBridge {
 
         if (type.startsWith("text/")) {
             CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if (cs == null || cs.length() == 0) return false;
-            final String text = cs.toString();
-            if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
-                Toast.makeText(appCtx, chinese ? "分享文本超过 1 MiB 上限" : "Shared text exceeds 1 MiB limit", Toast.LENGTH_SHORT).show();
+            if (cs != null && cs.length() > 0) {
+                final String text = cs.toString();
+                if (text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+                    Toast.makeText(appCtx, chinese ? "分享文本超过 1 MiB 上限" : "Shared text exceeds 1 MiB limit", Toast.LENGTH_SHORT).show();
+                    if (onReadyToFinish != null) onReadyToFinish.run();
+                    return true;
+                }
                 if (onReadyToFinish != null) onReadyToFinish.run();
+                NativeEngine.WORKER.execute(() -> {
+                    try {
+                        String req = new JSONObject().put("method", "clipboard.send")
+                                .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
+                        JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                        showShareResult(appCtx, chinese, resp);
+                    } catch (Exception err) {
+                        MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+                    }
+                });
                 return true;
             }
-            if (onReadyToFinish != null) onReadyToFinish.run();
-            NativeEngine.WORKER.execute(() -> {
-                try {
-                    String req = new JSONObject().put("method", "clipboard.send")
-                            .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
-                    JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
-                    showShareResult(appCtx, chinese, resp);
-                } catch (Exception err) {
-                    MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
-                }
-            });
-            return true;
         }
+
+        Uri uri = sharedImageUri(intent);
+        if (uri == null) return false;
         if (type.startsWith("image/")) {
-            Uri uri = sharedImageUri(intent);
-            if (uri == null) return false;
-            NativeEngine.WORKER.execute(() -> {
-                byte[] bytes = null;
-                boolean finished = false;
-                try {
-                    bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
-                    String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-                    Arrays.fill(bytes, (byte) 0);
-                    bytes = null;
-                    if (onReadyToFinish != null) {
-                        MAIN.post(onReadyToFinish);
-                        finished = true;
+            long declaredSize = queryUriSize(appCtx.getContentResolver(), uri);
+            if (declaredSize <= 0 || declaredSize <= MAX_IMAGE_BYTES) {
+                NativeEngine.WORKER.execute(() -> {
+                    byte[] bytes = null;
+                    boolean finished = false;
+                    try {
+                        bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
+                        String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                        Arrays.fill(bytes, (byte) 0);
+                        bytes = null;
+                        if (onReadyToFinish != null) {
+                            MAIN.post(onReadyToFinish);
+                            finished = true;
+                        }
+                        String req = new JSONObject().put("method", "clipboard.send")
+                                .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
+                        JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                        showShareResult(appCtx, chinese, resp);
+                    } catch (Exception err) {
+                        if (!finished && onReadyToFinish != null) MAIN.post(onReadyToFinish);
+                        MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+                    } finally {
+                        if (bytes != null) Arrays.fill(bytes, (byte) 0);
                     }
-                    String req = new JSONObject().put("method", "clipboard.send")
-                            .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
-                    JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
-                    showShareResult(appCtx, chinese, resp);
-                } catch (Exception err) {
-                    if (!finished && onReadyToFinish != null) MAIN.post(onReadyToFinish);
-                    MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
-                } finally {
-                    if (bytes != null) Arrays.fill(bytes, (byte) 0);
-                }
-            });
-            return true;
+                });
+                return true;
+            }
         }
-        return false;
+
+        final String resolvedName = queryUriDisplayName(appCtx.getContentResolver(), uri);
+        final String resolvedMime = type;
+        FILE_EXECUTOR.execute(() -> {
+            boolean finished = false;
+            File stageDir = new File(new File(appCtx.getCacheDir(), "clip-offer"), UUID.randomUUID().toString());
+            File stageFile = new File(stageDir, resolvedName);
+            try (InputStream in = appCtx.getContentResolver().openInputStream(uri)) {
+                if (onReadyToFinish != null) {
+                    MAIN.post(onReadyToFinish);
+                    finished = true;
+                }
+                if (in == null) throw new IllegalArgumentException(chinese ? "无法读取所选文件" : "Could not read selected file");
+                if (!stageDir.exists() && !stageDir.mkdirs()) {
+                    throw new IllegalStateException("Could not create staging directory");
+                }
+                long total = 0;
+                try (OutputStream out = new FileOutputStream(stageFile)) {
+                    byte[] buf = new byte[256 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_FILE_BYTES) {
+                            throw new IllegalArgumentException(chinese ? "文件超过 500 MiB 上限" : "File exceeds 500 MiB limit");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                if (total == 0) {
+                    throw new IllegalArgumentException(chinese ? "不支持发送空文件" : "Cannot share an empty file");
+                }
+                String req = new JSONObject().put("method", "clipboard.offerFile")
+                        .put("params", new JSONObject()
+                                .put("path", stageFile.getAbsolutePath())
+                                .put("fileName", resolvedName)
+                                .put("mime", resolvedMime))
+                        .toString();
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                if (resp.has("error")) {
+                    //noinspection ResultOfMethodCallIgnored
+                    stageFile.delete();
+                    //noinspection ResultOfMethodCallIgnored
+                    stageDir.delete();
+                }
+                MAIN.post(() -> {
+                    if (resp.has("error")) {
+                        JSONObject err = resp.optJSONObject("error");
+                        String msg = err != null ? err.optString("message", "Share failed") : "Share failed";
+                        Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(appCtx,
+                                chinese ? ("已共享文件 " + resolvedName + "，等待对方粘贴") : ("Shared " + resolvedName + ", ready to paste"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (Exception err) {
+                if (!finished && onReadyToFinish != null) MAIN.post(onReadyToFinish);
+                //noinspection ResultOfMethodCallIgnored
+                stageFile.delete();
+                //noinspection ResultOfMethodCallIgnored
+                stageDir.delete();
+                MAIN.post(() -> Toast.makeText(appCtx, SessionController.message(err), Toast.LENGTH_SHORT).show());
+            }
+        });
+        return true;
+    }
+
+    private static long queryUriSize(ContentResolver cr, Uri uri) {
+        try (Cursor cursor = cr.query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) return cursor.getLong(idx);
+            }
+        } catch (Exception ignored) { }
+        return -1L;
+    }
+
+    private static String queryUriDisplayName(ContentResolver cr, Uri uri) {
+        String name = "";
+        try (Cursor cursor = cr.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0 && !cursor.isNull(idx)) name = cursor.getString(idx);
+            }
+        } catch (Exception ignored) { }
+        if (name == null || name.isEmpty()) {
+            String last = uri.getLastPathSegment();
+            name = (last == null || last.isEmpty()) ? "file" : last;
+        }
+        return name.replace('/', '_').replace('\\', '_');
     }
 
     @SuppressWarnings("deprecation")

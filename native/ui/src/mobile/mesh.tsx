@@ -120,6 +120,17 @@ export interface ClipboardPeer {
   allowReceive: boolean;
 }
 
+export interface PendingClipboardFile {
+  token: string;
+  fromDeviceId: string;
+  fromDevice: string;
+  kind: string;
+  size: number;
+  fileName?: string;
+  mime?: string;
+  expiresAt: string;
+}
+
 export interface ClipboardStatus {
   enabled: boolean;
   autoSend: boolean;
@@ -130,6 +141,7 @@ export interface ClipboardStatus {
   peers: ClipboardPeer[];
   lastActivity?: string;
   error?: string;
+  pendingFile?: PendingClipboardFile;
 }
 
 export interface ClipboardPermissions {
@@ -190,6 +202,13 @@ function formatTime(iso?: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const min = String(d.getMinutes()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${min}`;
+}
+
+function formatClipBytes(n: number): string {
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(2)} GiB`;
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${Math.max(0, n)} B`;
 }
 
 function appendServicePreset(current: string, preset: string): string {
@@ -606,6 +625,35 @@ export function MeshPage(props: { onBack: () => void }) {
     } catch (err) {
       if (!disposed) showToast(message(err), 3200);
     }
+  }
+
+  async function savePendingClipboardFile(pf: PendingClipboardFile) {
+    if (!androidHost()) {
+      showToast(tr("请在桌面端粘贴或保存文件", "Paste or save this file on desktop"), 3200);
+      return;
+    }
+    try {
+      await androidCall("android.clipboard.saveFile", {
+        token: pf.token,
+        fileName: pf.fileName || "file",
+        mime: pf.mime || "application/octet-stream",
+        size: pf.size,
+      });
+      if (!disposed) {
+        haptic("impact");
+        showToast(tr("正在接收并保存到 Download/Gopurr…", "Receiving to Download/Gopurr…"), 3200);
+      }
+    } catch (err) {
+      if (!disposed) showToast(message(err), 3200);
+    }
+  }
+
+  function dismissPendingClipboardFile(token: string) {
+    return mutate(async () => {
+      await call("clipboard.dismiss", { token });
+      const next = await call<ClipboardStatus>("clipboard.status");
+      if (!disposed) clipSnap.set(next);
+    }, false, msg => clipError.set(msg));
   }
 
   function updateClipboardPeer(deviceId: string, patch: { allowSend?: boolean; allowReceive?: boolean }) {
@@ -1075,13 +1123,47 @@ export function MeshPage(props: { onBack: () => void }) {
           <View style={{ paddingHorizontal: 2 }}>
             <Label
               text={tr(
-                "已启用后台剪贴板收发监听：在允许后台读写剪贴板的系统上可双向自动无感同步；若被系统拦截，电脑侧仍可点静默通知复制，手机侧可通过划词「发送到组网」、系统「分享」、快捷开关或通知按钮发送。",
-                "Background clipboard listener is active for automatic two-way sync on ROMs that permit background clipboard access; if blocked by Android, use the silent notification, \"Send to Mesh\", Share, Quick Settings tile, or notification button."
+                "支持文本、图片与最高 500 MiB 文件（对方复制文件后仅在点击保存/粘贴时按需传输）：文本/图片自动尝试后台同步，收到文件可点通知保存到 Download/Gopurr，也可在系统「分享」中发任意文件。",
+                "Supports text, images, and files up to 500 MiB (transferred on demand when saved or pasted): tap file notifications to save to Download/Gopurr, or Share any file to Gopurr."
               )}
               muted
               size={11.5}
             />
           </View>
+
+          <If when={!!clipSnap()?.pendingFile}>
+            <SectionLabel title={tr("待接收文件", "Incoming file")} />
+            <Group>
+              <GroupRow
+                testID="mesh-clip-pending-file"
+                icon="profiles"
+                iconColor={colors().accent}
+                title={clipSnap()!.pendingFile!.fileName || tr("待保存文件", "Pending file")}
+                subtitle={tr(
+                  `来自 ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)}`,
+                  `From ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)}`,
+                )}
+              >
+                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                  <Action
+                    testID="mesh-clip-save-file"
+                    primary
+                    size="compact"
+                    label={tr("保存到下载", "Save to Downloads")}
+                    disabled={busy()}
+                    onPress={() => { const pf = clipSnap()?.pendingFile; if (pf) void savePendingClipboardFile(pf); }}
+                  />
+                  <Action
+                    testID="mesh-clip-dismiss-file"
+                    size="compact"
+                    label={tr("忽略", "Dismiss")}
+                    disabled={busy()}
+                    onPress={() => { const pf = clipSnap()?.pendingFile; if (pf) void dismissPendingClipboardFile(pf.token); }}
+                  />
+                </View>
+              </GroupRow>
+            </Group>
+          </If>
 
           <If when={androidHost()}>
             <SectionLabel title={tr("后台自动同步与系统权限", "Background sync & permissions")} />

@@ -108,11 +108,14 @@ func (t *fakeMeshTransport) ClipboardPeers() (mesh.Device, []mesh.Device, bool, 
 }
 
 type mockSysClipboard struct {
-	mu        sync.Mutex
-	autoWatch bool
-	readFn    func() (Payload, error)
-	writes    []Payload
-	onChange  func()
+	mu            sync.Mutex
+	autoWatch     bool
+	readFn        func() (Payload, error)
+	writes        []Payload
+	onChange      func()
+	deferredMeta  *PendingIncoming
+	deferredFetch func(context.Context) (string, error)
+	clearedCount  int
 }
 
 func (m *mockSysClipboard) SupportsAutoWatch() bool { return m.autoWatch }
@@ -142,6 +145,23 @@ func (m *mockSysClipboard) Write(p Payload) error {
 	cp := Payload{Kind: p.Kind, MIME: p.MIME, Data: append([]byte(nil), p.Data...), SHA256: p.SHA256}
 	m.writes = append(m.writes, cp)
 	return nil
+}
+
+func (m *mockSysClipboard) WriteDeferredFile(meta PendingIncoming, fetch func(context.Context) (string, error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := meta
+	m.deferredMeta = &cp
+	m.deferredFetch = fetch
+	return nil
+}
+
+func (m *mockSysClipboard) ClearDeferredFile() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deferredMeta = nil
+	m.deferredFetch = nil
+	m.clearedCount++
 }
 
 func TestDefaultsOffCorruptConfigFailsClosedAndBackupExcludesClipboardFiles(t *testing.T) {
@@ -316,5 +336,122 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	}
 	if svcA.Status().LastActivity != "" {
 		t.Fatal("lastActivity not cleared on disable")
+	}
+}
+
+func TestSanitizeFileNameAndValidation(t *testing.T) {
+	if got := sanitizeFileName(`..\..\evil:name?.pdf`); got != "evil_name_.pdf" {
+		t.Fatalf("unexpected sanitized name: %q", got)
+	}
+	if got := sanitizeFileName("   "); got != "file" {
+		t.Fatalf("expected fallback name 'file', got %q", got)
+	}
+	dir := t.TempDir()
+	if _, err := validateLocalFile(dir); err == nil {
+		t.Fatal("expected directory to be rejected")
+	}
+	emptyPath := filepath.Join(dir, "empty.bin")
+	_ = os.WriteFile(emptyPath, nil, 0o600)
+	if _, err := validateLocalFile(emptyPath); err == nil {
+		t.Fatal("expected empty file to be rejected")
+	}
+}
+
+func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+
+	// Prepare a 600 KiB multi-chunk file (> 256 KiB StreamChunkBytes).
+	srcDir := t.TempDir()
+	srcPath := filepath.Join(srcDir, "report.bin")
+	srcData := bytes.Repeat([]byte("GOPURR-LAZY-FILE-0123456789ABCDEF"), (600*1024)/33)
+	if err := os.WriteFile(srcPath, srcData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sysA := &mockSysClipboard{
+		autoWatch: true,
+		readFn: func() (Payload, error) {
+			return Payload{
+				Kind:     KindFile,
+				MIME:     "application/octet-stream",
+				FilePath: srcPath,
+				FileName: "report.bin",
+				FileSize: info.Size(),
+				SHA256:   offerFingerprint(srcPath, info.Size(), info.ModTime()),
+			}, nil
+		},
+	}
+	sysB := &mockSysClipboard{autoWatch: true}
+
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger file copy on A -> sends only metadata offer, NOT file bytes.
+	sysA.trigger()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sysB.mu.Lock()
+		hasOffer := sysB.deferredMeta != nil
+		sysB.mu.Unlock()
+		if hasOffer {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sysB.mu.Lock()
+	meta := sysB.deferredMeta
+	fetchFn := sysB.deferredFetch
+	sysB.mu.Unlock()
+	if meta == nil || fetchFn == nil || meta.Kind != KindFile || meta.FileName != "report.bin" || meta.Size != info.Size() {
+		t.Fatalf("expected deferred file offer on B, got %+v", meta)
+	}
+	if stB := svcB.Status(); stB.PendingFile == nil || stB.PendingFile.Token != meta.Token {
+		t.Fatalf("expected PendingFile in Status, got %+v", stB.PendingFile)
+	}
+
+	// Simulate receiver paste (fetch on demand).
+	stagedPath, err := fetchFn(context.Background())
+	if err != nil {
+		t.Fatalf("on-demand fetch failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(stagedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(gotBytes) != sha256.Sum256(srcData) {
+		t.Fatal("fetched file sha256 mismatch")
+	}
+
+	// Second fetch hits local staged cache even if sender clears localOffer.
+	svcA.mu.Lock()
+	svcA.clearLocalOfferLocked()
+	svcA.mu.Unlock()
+	cachedPath, _, _, _, err := svcB.FetchPendingFile(context.Background(), meta.Token)
+	if err != nil || cachedPath != stagedPath {
+		t.Fatalf("expected cached staged path %s, got %s (%v)", stagedPath, cachedPath, err)
+	}
+
+	// Dismissing cleans up staged file and clears deferred clipboard state.
+	svcB.DismissPending(meta.Token)
+	if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expected staged file to be removed on dismiss")
+	}
+	if svcB.Status().PendingFile != nil {
+		t.Fatal("expected PendingFile cleared after dismiss")
 	}
 }

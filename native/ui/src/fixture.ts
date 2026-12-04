@@ -665,6 +665,10 @@ export function fixtureTransport(empty = false): Transport {
         clip.lastActivity = params.kind === "image" ? "已发送图片（12.0 KiB）" : "已发送文本（14 B）";
         syncClipPeers();
         return JSON.parse(JSON.stringify(clip));
+      case "clipboard.dismiss":
+        (clip as { pendingFile?: unknown }).pendingFile = undefined;
+        syncClipPeers();
+        return { ok: true };
       default: throw new Error(`Unknown fixture method: ${method}`);
     }
   };

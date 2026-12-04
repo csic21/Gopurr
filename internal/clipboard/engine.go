@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
@@ -23,30 +25,58 @@ import (
 type pendingBuffer struct {
 	meta    PendingIncoming
 	payload Payload
+	seq     uint64
+}
+
+type localFileOffer struct {
+	id          string
+	path        string
+	name        string
+	mime        string
+	size        int64
+	fingerprint [32]byte
+	expiresAt   time.Time
+	ownedTemp   bool
+	timer       *time.Timer
+}
+
+type pendingFileOffer struct {
+	meta       PendingIncoming
+	offerID    string
+	stagedPath string
+	timer      *time.Timer
+	seq        uint64
 }
 
 type Service struct {
 	mu           sync.Mutex
 	opMu         sync.Mutex
+	fetchMu      sync.Mutex
 	dir          string
 	transport    Transport
 	sys          SystemClipboard
 	wake         func()
 	now          func() time.Time
 	id           *identity
-	enabled     bool
-	autoSend    bool
-	meshRunning bool
-	peers       []TrustedPeer
+	enabled      bool
+	autoSend     bool
+	meshRunning  bool
+	peers        []TrustedPeer
 
 	lastAppliedHash [32]byte
 	lastAppliedAt   time.Time
 	lastActivity    string
 	initErr         string
 
-	pending      *pendingBuffer
-	pendingTimer *time.Timer
-	pollWake     chan struct{}
+	nextSeq        uint64
+	tokenSeq       map[string]uint64
+	pending        *pendingBuffer
+	pendingTimer   *time.Timer
+	localOffer     *localFileOffer
+	pendingFile    *pendingFileOffer
+	transferCancel context.CancelFunc
+	fileProgress   FileProgress
+	pollWake       chan struct{}
 
 	watchCancel context.CancelFunc
 	closed      bool
@@ -62,6 +92,7 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		sys:       sys,
 		wake:      wake,
 		now:       time.Now,
+		tokenSeq:  make(map[string]uint64),
 		pollWake:  make(chan struct{}),
 	}
 	cfg, cfgErr := loadConfig(dir)
@@ -81,6 +112,10 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		s.peers = peers
 	}
 
+	if dir != "" {
+		_ = os.RemoveAll(filepath.Join(dir, "clip-stage"))
+		_ = os.RemoveAll(filepath.Join(dir, "clip-offer"))
+	}
 	if transport != nil {
 		transport.SetClipboardCallbacks(s.handleInboundConn, s.onPeerRevoked)
 	}
@@ -164,6 +199,11 @@ func (s *Service) Status() Status {
 	if s.id != nil {
 		selfFP = KeyFingerprint(s.id.pub)
 	}
+	var pendingFileCopy *PendingIncoming
+	if s.pendingFile != nil && !s.now().After(s.pendingFile.meta.ExpiresAt) {
+		cp := s.pendingFile.meta
+		pendingFileCopy = &cp
+	}
 	return Status{
 		Enabled:         s.enabled,
 		AutoSend:        s.autoSend,
@@ -174,6 +214,7 @@ func (s *Service) Status() Status {
 		Peers:           peerViews,
 		LastActivity:    s.lastActivity,
 		Error:           s.initErr,
+		PendingFile:     pendingFileCopy,
 	}
 }
 
@@ -238,11 +279,24 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 	s.initErr = ""
 	if !enabled {
 		s.clearPendingLocked()
+		s.clearLocalOfferLocked()
+		s.clearPendingFileLocked()
+		cancelTransfer := s.transferCancel
+		s.transferCancel = nil
+		s.fileProgress = FileProgress{}
 		s.lastActivity = ""
 		clear(s.lastAppliedHash[:])
 		s.lastAppliedAt = time.Time{}
+		s.mu.Unlock()
+		if cancelTransfer != nil {
+			cancelTransfer()
+		}
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
+		}
+	} else {
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	s.syncWatcher()
 	s.notify()
@@ -281,11 +335,27 @@ func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) err
 }
 
 func (s *Service) onPeerRevoked(deviceID string) {
+	var cancelTransfer context.CancelFunc
+	var clearDeferred bool
 	s.mu.Lock()
 	if s.pending != nil && (deviceID == "" || s.pending.meta.FromDeviceID == deviceID) {
 		s.clearPendingLocked()
 	}
+	if s.pendingFile != nil && (deviceID == "" || s.pendingFile.meta.FromDeviceID == deviceID) {
+		cancelTransfer = s.transferCancel
+		s.transferCancel = nil
+		s.clearPendingFileLocked()
+		clearDeferred = true
+	}
 	s.mu.Unlock()
+	if cancelTransfer != nil {
+		cancelTransfer()
+	}
+	if clearDeferred {
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
+		}
+	}
 	s.notify()
 }
 
@@ -344,10 +414,183 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 		return err
 	}
 	defer p.Zero()
+	if p.Kind == KindFile {
+		if fromWatch && s.isEcho(p.SHA256) {
+			return nil
+		}
+		return s.OfferFile(ctx, p.FilePath, p.FileName, p.MIME, false)
+	}
 	if fromWatch && s.isEcho(p.SHA256) {
 		return nil
 	}
 	return s.SendPayload(ctx, p)
+}
+
+func (s *Service) resolveSendTargets() (*identity, string, []string, error) {
+	self, meshPeers, running, blocked := s.transport.ClipboardPeers()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.meshRunning = running
+	if !s.enabled {
+		return nil, "", nil, errors.New(localize.Text("请先开启共享剪贴板"))
+	}
+	if !running || self.ID == "" {
+		return nil, "", nil, errors.New(localize.Text("请先连接内置组网"))
+	}
+	id, err := s.ensureIdentityLocked()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var targets []string
+	for _, mp := range meshPeers {
+		if mp.ID == "" || mp.ID == self.ID || !mp.Online || slices.Contains(blocked, mp.ID) {
+			continue
+		}
+		allowSend, _ := s.peerPermissionsLocked(mp.ID)
+		if allowSend {
+			targets = append(targets, mp.ID)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, "", nil, errors.New(localize.Text("没有可发送的在线组网设备"))
+	}
+	return id, self.ID, targets, nil
+}
+
+// OfferFile registers a local file and broadcasts a lightweight encrypted
+// metadata offer to online peers. Actual file bytes are transferred on demand
+// only when a peer saves or pastes the file.
+func (s *Service) OfferFile(ctx context.Context, path, displayName, mimeType string, ownedTemp bool) error {
+	cleanupOwned := func() {
+		if ownedTemp && path != "" {
+			_ = os.Remove(path)
+		}
+	}
+	info, err := validateLocalFile(path)
+	if err != nil {
+		cleanupOwned()
+		return err
+	}
+	if displayName == "" {
+		displayName = filepath.Base(path)
+	}
+	safeName := sanitizeFileName(displayName)
+	if mimeType == "" {
+		mimeType = detectFileMIME(safeName)
+	}
+	size := info.Size()
+	fp := offerFingerprint(path, size, info.ModTime())
+
+	id, selfID, targets, err := s.resolveSendTargets()
+	if err != nil {
+		cleanupOwned()
+		return err
+	}
+
+	offerID, err := randomToken()
+	if err != nil {
+		cleanupOwned()
+		return err
+	}
+	expiresAt := s.now().Add(FileOfferTTL)
+	offer := &localFileOffer{
+		id:          offerID,
+		path:        path,
+		name:        safeName,
+		mime:        mimeType,
+		size:        size,
+		fingerprint: fp,
+		expiresAt:   expiresAt,
+		ownedTemp:   ownedTemp,
+	}
+
+	s.mu.Lock()
+	if !s.enabled {
+		s.mu.Unlock()
+		cleanupOwned()
+		return errors.New(localize.Text("请先开启共享剪贴板"))
+	}
+	s.clearLocalOfferLocked()
+	s.localOffer = offer
+	offer.timer = time.AfterFunc(FileOfferTTL, func() {
+		s.mu.Lock()
+		if s.localOffer == offer {
+			s.clearLocalOfferLocked()
+		}
+		s.mu.Unlock()
+	})
+	s.mu.Unlock()
+
+	msg := fileOfferMsg{
+		OfferID:   offerID,
+		FileName:  safeName,
+		MIME:      mimeType,
+		Size:      size,
+		ExpiresAt: expiresAt.UnixMilli(),
+	}
+
+	var sent atomic.Int32
+	var wg sync.WaitGroup
+	for _, targetID := range targets {
+		wg.Add(1)
+		go func(idTarget string) {
+			defer wg.Done()
+			if s.pushFileOfferToPeer(ctx, id, selfID, idTarget, msg) == nil {
+				sent.Add(1)
+			}
+		}(targetID)
+	}
+	wg.Wait()
+
+	if sent.Load() == 0 {
+		s.mu.Lock()
+		if s.localOffer == offer {
+			s.clearLocalOfferLocked()
+		}
+		s.mu.Unlock()
+		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
+	}
+
+	s.mu.Lock()
+	s.lastActivity = fmt.Sprintf(localize.Text("已共享文件 %s（%s，等待接收端粘贴）"), safeName, formatBytes64(size))
+	s.mu.Unlock()
+	s.notify()
+	return nil
+}
+
+func (s *Service) pushFileOfferToPeer(ctx context.Context, id *identity, selfID, targetID string, msg fileOfferMsg) error {
+	dialCtx, cancel := context.WithTimeout(ctx, dialHandshakeTimeout)
+	conn, _, err := s.transport.DialClipboard(dialCtx, targetID)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	ac, err := HandshakeSyncClient(conn, id, selfID, targetID, nil, s.now())
+	if err != nil {
+		return err
+	}
+	raw, err := encodeFileOffer(msg)
+	if err != nil {
+		return err
+	}
+	if err := ac.WritePlain(raw); err != nil {
+		return err
+	}
+	ackRaw, err := ac.ReadPlain()
+	if err != nil {
+		return err
+	}
+	defer clear(ackRaw)
+	msgType, _, ackOK, _, ackReason, err := decodeMessage(ackRaw)
+	if err != nil || msgType != msgClipAck {
+		return errors.New(localize.Text("对端剪贴板确认无效"))
+	}
+	if !ackOK {
+		return errors.New(ackReason)
+	}
+	return nil
 }
 
 // SendPayload encrypts and sends an explicit text or image payload to all
@@ -375,36 +618,9 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 		return errors.New(localize.Text("不支持的剪贴板内容类型"))
 	}
 
-	self, meshPeers, running, blocked := s.transport.ClipboardPeers()
-	s.mu.Lock()
-	s.meshRunning = running
-	if !s.enabled {
-		s.mu.Unlock()
-		return errors.New(localize.Text("请先开启共享剪贴板"))
-	}
-	if !running || self.ID == "" {
-		s.mu.Unlock()
-		return errors.New(localize.Text("请先连接内置组网"))
-	}
-	id, err := s.ensureIdentityLocked()
+	id, selfID, targets, err := s.resolveSendTargets()
 	if err != nil {
-		s.mu.Unlock()
 		return err
-	}
-	var targets []string
-	for _, mp := range meshPeers {
-		if mp.ID == "" || mp.ID == self.ID || !mp.Online || slices.Contains(blocked, mp.ID) {
-			continue
-		}
-		allowSend, _ := s.peerPermissionsLocked(mp.ID)
-		if allowSend {
-			targets = append(targets, mp.ID)
-		}
-	}
-	s.mu.Unlock()
-
-	if len(targets) == 0 {
-		return errors.New(localize.Text("没有可发送的在线组网设备"))
 	}
 
 	var sent atomic.Int32
@@ -413,7 +629,7 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 		wg.Add(1)
 		go func(idTarget string) {
 			defer wg.Done()
-			if s.pushToPeer(ctx, id, self.ID, idTarget, p) == nil {
+			if s.pushToPeer(ctx, id, selfID, idTarget, p) == nil {
 				sent.Add(1)
 			}
 		}(targetID)
@@ -501,7 +717,19 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	push, err := readPushStream(ac)
+	firstRaw, err := ac.ReadPlain()
+	if err != nil || len(firstRaw) == 0 {
+		return
+	}
+	switch firstRaw[0] {
+	case msgFileOffer:
+		s.handleInboundFileOffer(peer, ac, firstRaw)
+		return
+	case msgFilePull:
+		s.handleInboundFilePull(peer, conn, ac, firstRaw)
+		return
+	}
+	push, err := readPushStreamWithFirst(ac, firstRaw)
 	if err != nil {
 		return
 	}
@@ -565,7 +793,7 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 			FromDeviceID: peer.ID,
 			FromDevice:   peer.Name,
 			Kind:         push.Kind,
-			Size:         len(copyData),
+			Size:         int64(len(copyData)),
 			ExpiresAt:    s.now().Add(PendingTTL),
 		},
 		payload: Payload{
@@ -583,6 +811,9 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 		return
 	}
 	s.clearPendingLocked()
+	s.nextSeq++
+	buf.seq = s.nextSeq
+	s.recordTokenSeqLocked(tok, buf.seq)
 	s.pending = buf
 	s.pendingTimer = time.AfterFunc(PendingTTL, func() {
 		s.DismissPending(tok)
@@ -596,6 +827,355 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 
 	_ = ac.WritePlain(encodeAck(true, push.SHA256, ""))
 	s.notify()
+}
+
+func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []byte) {
+	offer, err := decodeFileOffer(raw)
+	clear(raw)
+	if err != nil || offer.OfferID == "" || offer.Size <= 0 || offer.Size > MaxFileBytes {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "invalid_offer"))
+		return
+	}
+	safeName := sanitizeFileName(offer.FileName)
+	mimeType := offer.MIME
+	if mimeType == "" {
+		mimeType = detectFileMIME(safeName)
+	}
+	tok, err := randomToken()
+	if err != nil {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "internal"))
+		return
+	}
+	expiresAt := s.now().Add(FileOfferTTL)
+	if offer.ExpiresAt > 0 {
+		remoteExp := time.UnixMilli(offer.ExpiresAt)
+		if remoteExp.Before(expiresAt) && remoteExp.After(s.now()) {
+			expiresAt = remoteExp
+		}
+	}
+
+	meta := PendingIncoming{
+		Token:        tok,
+		FromDeviceID: peer.ID,
+		FromDevice:   peer.Name,
+		Kind:         KindFile,
+		Size:         offer.Size,
+		FileName:     safeName,
+		MIME:         mimeType,
+		ExpiresAt:    expiresAt,
+	}
+	entry := &pendingFileOffer{
+		meta:    meta,
+		offerID: offer.OfferID,
+	}
+
+	s.mu.Lock()
+	_, allowRecv := s.peerPermissionsLocked(peer.ID)
+	if !s.enabled {
+		s.mu.Unlock()
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "disabled"))
+		return
+	}
+	if !allowRecv {
+		s.mu.Unlock()
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "receive_denied"))
+		return
+	}
+	cancelTransfer := s.transferCancel
+	s.transferCancel = nil
+	s.clearPendingFileLocked()
+	s.nextSeq++
+	entry.seq = s.nextSeq
+	s.recordTokenSeqLocked(tok, entry.seq)
+	ttl := expiresAt.Sub(s.now())
+	if ttl <= 0 {
+		ttl = time.Second
+	}
+	entry.timer = time.AfterFunc(ttl, func() {
+		s.DismissPending(tok)
+	})
+	s.pendingFile = entry
+	s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的文件 %s（%s，待保存）"), peer.Name, safeName, formatBytes64(offer.Size))
+	s.mu.Unlock()
+
+	if cancelTransfer != nil {
+		cancelTransfer()
+	}
+	_ = ac.WritePlain(encodeAck(true, [32]byte{}, ""))
+	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+		_ = dfc.WriteDeferredFile(meta, func(fetchCtx context.Context) (string, error) {
+			p, _, _, _, fetchErr := s.FetchPendingFile(fetchCtx, tok)
+			return p, fetchErr
+		})
+	}
+	s.notify()
+}
+
+func (s *Service) handleInboundFilePull(peer mesh.Device, conn net.Conn, ac *AEADConn, raw []byte) {
+	pull, err := decodeFilePull(raw)
+	clear(raw)
+	if err != nil || pull.OfferID == "" {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "invalid_pull"))
+		return
+	}
+
+	s.mu.Lock()
+	enabled := s.enabled
+	allowSend, _ := s.peerPermissionsLocked(peer.ID)
+	offer := s.localOffer
+	var filePath, fileName, mimeType string
+	var expired bool
+	if offer != nil {
+		if s.now().After(offer.expiresAt) {
+			s.clearLocalOfferLocked()
+			offer = nil
+			expired = true
+		} else if offer.id == pull.OfferID {
+			filePath = offer.path
+			fileName = offer.name
+			mimeType = offer.mime
+		}
+	}
+	s.mu.Unlock()
+
+	if !enabled {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "disabled"))
+		return
+	}
+	if !allowSend {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "send_denied"))
+		return
+	}
+	if expired || offer == nil || offer.id != pull.OfferID {
+		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "expired"))
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-doneCh:
+		}
+	}()
+
+	sum, size, err := writeFileStream(ctx, ac, pull.OfferID, filePath, fileName, mimeType, MaxFileBytes)
+	if err != nil {
+		return
+	}
+	ackRaw, err := ac.ReadPlain()
+	if err != nil {
+		return
+	}
+	defer clear(ackRaw)
+	msgType, _, ackOK, ackSum, _, ackErr := decodeMessage(ackRaw)
+	if ackErr != nil || msgType != msgClipAck || !ackOK || ackSum != sum {
+		return
+	}
+	s.mu.Lock()
+	s.lastActivity = fmt.Sprintf(localize.Text("已向 %s 发送文件 %s（%s）"), peer.Name, fileName, formatBytes64(size))
+	s.mu.Unlock()
+	s.notify()
+}
+
+// FetchPendingFile streams an offered file from the sender on demand into a
+// local staging path and caches the staged path until saved, dismissed, or expired.
+func (s *Service) FetchPendingFile(ctx context.Context, token string) (localPath, fileName, mimeType string, size int64, err error) {
+	s.fetchMu.Lock()
+	defer s.fetchMu.Unlock()
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return "", "", "", 0, errors.New("clipboard service closed")
+	}
+	if s.pendingFile != nil && s.now().After(s.pendingFile.meta.ExpiresAt) {
+		s.clearPendingFileLocked()
+	}
+	if s.pendingFile == nil || s.pendingFile.meta.Token != token {
+		s.mu.Unlock()
+		return "", "", "", 0, errors.New(localize.Text("文件分享已过期或已清除"))
+	}
+	pf := s.pendingFile
+	if pf.stagedPath != "" {
+		if st, stErr := os.Stat(pf.stagedPath); stErr == nil && st.Mode().IsRegular() && st.Size() == pf.meta.Size {
+			s.mu.Unlock()
+			return pf.stagedPath, pf.meta.FileName, pf.meta.MIME, pf.meta.Size, nil
+		}
+		pf.stagedPath = ""
+	}
+	fromID := pf.meta.FromDeviceID
+	fromName := pf.meta.FromDevice
+	offerID := pf.offerID
+	safeName := pf.meta.FileName
+	mimeType = pf.meta.MIME
+	expectedSize := pf.meta.Size
+	id, err := s.ensureIdentityLocked()
+	if err != nil {
+		s.mu.Unlock()
+		return "", "", "", 0, err
+	}
+	self, _, running, blocked := s.transport.ClipboardPeers()
+	if !s.enabled || !running || self.ID == "" || slices.Contains(blocked, fromID) {
+		s.mu.Unlock()
+		return "", "", "", 0, errors.New(localize.Text("组网未连接或目标设备已封禁"))
+	}
+	fetchCtx, cancel := context.WithCancel(ctx)
+	s.transferCancel = cancel
+	s.fileProgress = FileProgress{
+		Token:    token,
+		FileName: safeName,
+		Total:    expectedSize,
+		Active:   true,
+	}
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.transferCancel = nil
+		if err != nil {
+			s.fileProgress = FileProgress{
+				Token:    token,
+				FileName: safeName,
+				Total:    expectedSize,
+				Error:    err.Error(),
+			}
+		}
+		s.mu.Unlock()
+	}()
+
+	dialCtx, dialCancel := context.WithTimeout(fetchCtx, dialHandshakeTimeout)
+	conn, _, err := s.transport.DialClipboard(dialCtx, fromID)
+	dialCancel()
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	defer conn.Close()
+
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+	go func() {
+		select {
+		case <-fetchCtx.Done():
+			_ = conn.Close()
+		case <-doneCh:
+		}
+	}()
+
+	ac, err := HandshakeSyncClient(conn, id, self.ID, fromID, nil, s.now())
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	pullRaw, err := encodeFilePull(filePullMsg{OfferID: offerID})
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	if err := ac.WritePlain(pullRaw); err != nil {
+		return "", "", "", 0, err
+	}
+
+	baseStage := filepath.Join(os.TempDir(), "gopurr-clip-stage")
+	if s.dir != "" {
+		baseStage = filepath.Join(s.dir, "clip-stage")
+	}
+	stagePath := filepath.Join(baseStage, token, safeName)
+
+	start, actualSum, err := readFileStream(fetchCtx, ac, stagePath, MaxFileBytes, func(received, total int64) {
+		s.mu.Lock()
+		s.fileProgress = FileProgress{
+			Token:    token,
+			FileName: safeName,
+			Received: received,
+			Total:    total,
+			Active:   true,
+		}
+		s.mu.Unlock()
+	})
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	_ = ac.WritePlain(encodeAck(true, actualSum, ""))
+
+	if st, stErr := os.Lstat(stagePath); stErr == nil {
+		s.recordEcho(offerFingerprint(stagePath, st.Size(), st.ModTime()))
+	}
+
+	s.mu.Lock()
+	if s.pendingFile == nil || s.pendingFile.meta.Token != token {
+		s.mu.Unlock()
+		_ = os.Remove(stagePath)
+		_ = os.Remove(filepath.Dir(stagePath))
+		return "", "", "", 0, errors.New(localize.Text("文件分享已被取消或过期"))
+	}
+	s.pendingFile.stagedPath = stagePath
+	s.fileProgress = FileProgress{
+		Token:    token,
+		FileName: safeName,
+		Received: start.Size,
+		Total:    start.Size,
+		Done:     true,
+	}
+	s.lastActivity = fmt.Sprintf(localize.Text("已获取来自 %s 的文件 %s（%s）"), fromName, safeName, formatBytes64(start.Size))
+	s.mu.Unlock()
+	s.notify()
+	return stagePath, safeName, mimeType, start.Size, nil
+}
+
+// SavePendingFileToDownloads fetches (if not yet staged) and moves the offered
+// file into ~/Downloads/Gopurr, returning the final saved path.
+func (s *Service) SavePendingFileToDownloads(ctx context.Context, token string) (string, string, int64, error) {
+	stagePath, fileName, _, size, err := s.FetchPendingFile(ctx, token)
+	if err != nil {
+		return "", "", 0, err
+	}
+	dlDir, err := defaultDownloadsDir()
+	if err != nil {
+		return "", "", 0, err
+	}
+	if err := os.MkdirAll(dlDir, 0o755); err != nil {
+		return "", "", 0, err
+	}
+	dest := uniqueDestPath(dlDir, fileName)
+	if err := os.Rename(stagePath, dest); err != nil {
+		if copyErr := copyFileStreaming(stagePath, dest); copyErr != nil {
+			return "", "", 0, copyErr
+		}
+		_ = os.Remove(stagePath)
+	}
+	_ = os.Remove(filepath.Dir(stagePath))
+
+	s.mu.Lock()
+	if s.pendingFile != nil && s.pendingFile.meta.Token == token {
+		s.pendingFile.stagedPath = ""
+		s.clearPendingFileLocked()
+	}
+	s.lastActivity = fmt.Sprintf(localize.Text("已保存文件到下载：%s（%s）"), filepath.Base(dest), formatBytes64(size))
+	s.mu.Unlock()
+	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+		dfc.ClearDeferredFile()
+	}
+	s.notify()
+	return dest, filepath.Base(dest), size, nil
+}
+
+func (s *Service) FileTransferProgress() FileProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fileProgress
+}
+
+func (s *Service) CancelFileTransfer() {
+	s.mu.Lock()
+	cancel := s.transferCancel
+	s.transferCancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (s *Service) PollIncoming(ctx context.Context, afterToken string, wait time.Duration) (PendingIncoming, bool, bool, error) {
@@ -614,10 +1194,23 @@ func (s *Service) PollIncoming(ctx context.Context, afterToken string, wait time
 		if s.pending != nil && s.now().After(s.pending.meta.ExpiresAt) {
 			s.clearPendingLocked()
 		}
-		if s.pending != nil && s.pending.meta.Token != afterToken {
-			meta := s.pending.meta
+		if s.pendingFile != nil && s.now().After(s.pendingFile.meta.ExpiresAt) {
+			s.clearPendingFileLocked()
+		}
+		minSeq := s.tokenSeq[afterToken]
+		var best PendingIncoming
+		var bestSeq uint64
+		if s.pending != nil && s.pending.meta.Token != afterToken && s.pending.seq > minSeq {
+			best = s.pending.meta
+			bestSeq = s.pending.seq
+		}
+		if s.pendingFile != nil && s.pendingFile.meta.Token != afterToken && s.pendingFile.seq > minSeq && s.pendingFile.seq >= bestSeq {
+			best = s.pendingFile.meta
+			bestSeq = s.pendingFile.seq
+		}
+		if bestSeq > 0 {
 			s.mu.Unlock()
-			return meta, true, true, nil
+			return best, true, true, nil
 		}
 		ch := s.pollWake
 		s.mu.Unlock()
@@ -670,12 +1263,44 @@ func (s *Service) readPending(token string, consume bool) (Payload, bool) {
 }
 
 func (s *Service) DismissPending(token string) {
+	var cancelTransfer context.CancelFunc
+	var clearDeferred bool
 	s.mu.Lock()
 	if s.pending != nil && (token == "" || s.pending.meta.Token == token) {
 		s.clearPendingLocked()
 	}
+	if s.pendingFile != nil && (token == "" || s.pendingFile.meta.Token == token) {
+		cancelTransfer = s.transferCancel
+		s.transferCancel = nil
+		s.fileProgress = FileProgress{}
+		s.clearPendingFileLocked()
+		clearDeferred = true
+	}
 	s.mu.Unlock()
+	if cancelTransfer != nil {
+		cancelTransfer()
+	}
+	if clearDeferred {
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
+		}
+	}
 	s.notify()
+}
+
+func (s *Service) recordTokenSeqLocked(token string, seq uint64) {
+	if s.tokenSeq == nil {
+		s.tokenSeq = make(map[string]uint64)
+	}
+	s.tokenSeq[token] = seq
+	if len(s.tokenSeq) > 16 && seq > 16 {
+		cutoff := seq - 16
+		for k, v := range s.tokenSeq {
+			if v < cutoff {
+				delete(s.tokenSeq, k)
+			}
+		}
+	}
 }
 
 func (s *Service) clearPendingLocked() {
@@ -686,6 +1311,34 @@ func (s *Service) clearPendingLocked() {
 	if s.pending != nil {
 		s.pending.payload.Zero()
 		s.pending = nil
+	}
+}
+
+func (s *Service) clearLocalOfferLocked() {
+	if s.localOffer != nil {
+		if s.localOffer.timer != nil {
+			s.localOffer.timer.Stop()
+			s.localOffer.timer = nil
+		}
+		if s.localOffer.ownedTemp && s.localOffer.path != "" {
+			_ = os.Remove(s.localOffer.path)
+			_ = os.Remove(filepath.Dir(s.localOffer.path))
+		}
+		s.localOffer = nil
+	}
+}
+
+func (s *Service) clearPendingFileLocked() {
+	if s.pendingFile != nil {
+		if s.pendingFile.timer != nil {
+			s.pendingFile.timer.Stop()
+			s.pendingFile.timer = nil
+		}
+		if s.pendingFile.stagedPath != "" {
+			_ = os.Remove(s.pendingFile.stagedPath)
+			_ = os.Remove(filepath.Dir(s.pendingFile.stagedPath))
+		}
+		s.pendingFile = nil
 	}
 }
 
@@ -717,7 +1370,12 @@ func (s *Service) Close() {
 	s.closed = true
 	cancel := s.watchCancel
 	s.watchCancel = nil
+	cancelTransfer := s.transferCancel
+	s.transferCancel = nil
 	s.clearPendingLocked()
+	s.clearLocalOfferLocked()
+	s.clearPendingFileLocked()
+	s.fileProgress = FileProgress{}
 	s.lastActivity = ""
 	clear(s.lastAppliedHash[:])
 	if s.pollWake != nil {
@@ -726,8 +1384,14 @@ func (s *Service) Close() {
 	}
 	s.mu.Unlock()
 
+	if cancelTransfer != nil {
+		cancelTransfer()
+	}
 	if cancel != nil {
 		cancel()
+	}
+	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+		dfc.ClearDeferredFile()
 	}
 	if s.transport != nil {
 		_ = s.transport.SetClipboardAccess(context.Background(), false)

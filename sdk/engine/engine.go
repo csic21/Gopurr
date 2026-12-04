@@ -238,6 +238,9 @@ func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage
 	if method == "clipboard.poll" {
 		return e.clipboardPollCall(ctx, params)
 	}
+	if method == "clipboard.fetchFile" {
+		return e.clipboardFetchFileCall(ctx, params)
+	}
 	if method == "engine.stop" {
 		e.CancelPending()
 	}

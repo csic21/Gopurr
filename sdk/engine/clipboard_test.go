@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -197,5 +198,108 @@ func TestEngineClipboardLifecyclePollConsumeAndStopIsolation(t *testing.T) {
 	peekAfterConsume := e.Dispatch(context.Background(), peekReq)
 	if !bytes.Contains(peekAfterConsume, []byte(`"expired"`)) {
 		t.Fatalf("expected expired on peek after consume: %s", peekAfterConsume)
+	}
+}
+
+func TestEngineClipboardLazyFileOfferPollAndFetch(t *testing.T) {
+	home := t.TempDir()
+	store, err := profile.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{
+		home:    home,
+		store:   store,
+		core:    core.New(filepath.Join(home, "mihomo")),
+		mode:    "rule",
+		vpnFD:   -1,
+		delays:  map[string]uint16{},
+		closeCh: make(chan struct{}),
+	}
+	defer func() {
+		e.mu.Lock()
+		if e.clipboard != nil {
+			e.clipboard.Close()
+		}
+		if e.closeCh != nil {
+			select {
+			case <-e.closeCh:
+			default:
+				close(e.closeCh)
+			}
+		}
+		e.mu.Unlock()
+	}()
+
+	trEngine := &sdkClipTransport{
+		self:    mesh.Device{ID: "dev-phone", Name: "Phone", Online: true},
+		peers:   []mesh.Device{{ID: "dev-pc", Name: "PC", Online: true}},
+		running: true,
+	}
+	trPC := &sdkClipTransport{
+		self:    mesh.Device{ID: "dev-pc", Name: "PC", Online: true},
+		peers:   []mesh.Device{{ID: "dev-phone", Name: "Phone", Online: true}},
+		running: true,
+	}
+	trEngine.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trPC.onConn(trEngine.self, c2)
+		return c1, trPC.self, nil
+	}
+	trPC.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trEngine.onConn(trPC.self, c2)
+		return c1, trEngine.self, nil
+	}
+
+	e.mu.Lock()
+	e.clipboard = clipboard.New(filepath.Join(home, "tailnet"), trEngine, nil, nil)
+	e.mu.Unlock()
+	svcPC := clipboard.New(t.TempDir(), trPC, nil, nil)
+	defer svcPC.Close()
+	if err := svcPC.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.enable","params":{"enabled":true}}`)); bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.enable failed: %s", raw)
+	}
+
+	// PC offers a 320 KiB file -> Android poll receives metadata offer only.
+	srcPath := filepath.Join(t.TempDir(), "bundle.zip")
+	srcData := bytes.Repeat([]byte("ZIPDATA!"), 40*1024)
+	if err := os.WriteFile(srcPath, srcData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcPC.OfferFile(context.Background(), srcPath, "bundle.zip", "application/zip", false); err != nil {
+		t.Fatal(err)
+	}
+
+	pollRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.poll","params":{"waitMs":1000}}`))
+	var pollResp struct {
+		Result struct {
+			Active  bool                       `json:"active"`
+			Pending *clipboard.PendingIncoming `json:"pending"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(pollRaw, &pollResp); err != nil || pollResp.Result.Pending == nil || pollResp.Result.Pending.Kind != clipboard.KindFile || pollResp.Result.Pending.FileName != "bundle.zip" {
+		t.Fatalf("expected file offer in poll, got %s (%v)", pollRaw, err)
+	}
+
+	// Android fetches file on demand -> staged path contains exact bytes.
+	fetchReq, _ := json.Marshal(map[string]any{"method": "clipboard.fetchFile", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
+	fetchRaw := e.Dispatch(context.Background(), fetchReq)
+	var fetchResp struct {
+		Result struct {
+			Path     string `json:"path"`
+			FileName string `json:"fileName"`
+			Size     int64  `json:"size"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(fetchRaw, &fetchResp); err != nil || fetchResp.Result.Path == "" || fetchResp.Result.Size != int64(len(srcData)) {
+		t.Fatalf("clipboard.fetchFile failed: %s (%v)", fetchRaw, err)
+	}
+	got, err := os.ReadFile(fetchResp.Result.Path)
+	if err != nil || !bytes.Equal(got, srcData) {
+		t.Fatalf("fetched file mismatch (%v)", err)
 	}
 }

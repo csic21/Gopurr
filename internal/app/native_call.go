@@ -178,7 +178,7 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 		return a.nativeSaveNetwork(ctx, p)
 	case "desktop.mesh.action", "desktop.mesh.services", "desktop.mesh.block", "desktop.mesh.autoConnect", "desktop.mesh.probe", "desktop.mesh.shortcut", "desktop.mesh.shortcut.save", "desktop.mesh.shortcut.forget":
 		return a.nativeMeshCall(ctx, method, p)
-	case "desktop.clipboard.status", "desktop.clipboard.enable", "desktop.clipboard.peer.update", "desktop.clipboard.send":
+	case "desktop.clipboard.status", "desktop.clipboard.enable", "desktop.clipboard.peer.update", "desktop.clipboard.send", "desktop.clipboard.saveFile", "desktop.clipboard.dismissFile", "desktop.clipboard.fileProgress", "desktop.clipboard.cancelFile":
 		return a.nativeClipboardCall(ctx, method, p)
 	}
 	return nativeMain(ctx, func() (any, error) {

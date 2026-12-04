@@ -78,6 +78,30 @@ func (a *App) nativeClipboardCall(ctx context.Context, method string, p map[stri
 			return nil, err
 		}
 		return svc.Status(), nil
+	case "desktop.clipboard.saveFile":
+		token := nativeString(p, "token")
+		if token == "" {
+			return nil, errors.New("token is required")
+		}
+		savedPath, fileName, size, err := svc.SavePendingFileToDownloads(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"savedPath": savedPath,
+			"fileName":  fileName,
+			"size":      size,
+			"status":    svc.Status(),
+		}, nil
+	case "desktop.clipboard.dismissFile":
+		token := nativeString(p, "token")
+		svc.DismissPending(token)
+		return svc.Status(), nil
+	case "desktop.clipboard.fileProgress":
+		return svc.FileTransferProgress(), nil
+	case "desktop.clipboard.cancelFile":
+		svc.CancelFileTransfer()
+		return map[string]any{"ok": true}, nil
 	default:
 		return nil, fmt.Errorf("unknown clipboard method: %s", method)
 	}

@@ -128,9 +128,83 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		}
 		svc.DismissPending(p.Token)
 		return map[string]any{"ok": true}, nil
+	case "clipboard.offerFile":
+		var p struct {
+			Path     string `json:"path"`
+			FileName string `json:"fileName"`
+			MIME     string `json:"mime"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		if p.Path == "" {
+			return nil, failure("invalid_params", "文件路径无效")
+		}
+		if err := svc.OfferFile(ctx, p.Path, p.FileName, p.MIME, true); err != nil {
+			return nil, err
+		}
+		return svc.Status(), nil
+	case "clipboard.fileProgress":
+		if err := emptyParams(params); err != nil {
+			return nil, err
+		}
+		return svc.FileTransferProgress(), nil
+	case "clipboard.cancelFile":
+		if err := emptyParams(params); err != nil {
+			return nil, err
+		}
+		svc.CancelFileTransfer()
+		return map[string]any{"ok": true}, nil
 	default:
 		return nil, failure("unknown_method", "不支持的请求方法")
 	}
+}
+
+func (e *Engine) clipboardFetchFileCall(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Token string `json:"token"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	if p.Token == "" {
+		return nil, failure("invalid_params", "剪贴板令牌无效")
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil, failure("closed", "内核已关闭")
+	}
+	closeCh := e.closeCh
+	if e.clipboard == nil {
+		e.ensureMeshLocked()
+	}
+	svc := e.clipboard
+	e.mu.Unlock()
+	if svc == nil {
+		return nil, failure("unavailable", "剪贴板共享不可用")
+	}
+
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-closeCh:
+			cancel()
+		case <-fetchCtx.Done():
+		}
+	}()
+
+	localPath, fileName, mimeType, size, err := svc.FetchPendingFile(fetchCtx, p.Token)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"path":     localPath,
+		"fileName": fileName,
+		"mime":     mimeType,
+		"size":     size,
+	}, nil
 }
 
 func (e *Engine) clipboardPollCall(ctx context.Context, params json.RawMessage) (any, error) {

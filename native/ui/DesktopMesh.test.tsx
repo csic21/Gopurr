@@ -79,3 +79,22 @@ test('desktop mesh clipboard auto-broadcasts with opt-in, shows peers immediatel
   await app.press('text:Receive only');
   expect(f.calls.some(c=>c.method==='desktop.clipboard.peer.update'&&c.params?.deviceId==='peer-2'&&c.params?.allowSend===false&&c.params?.allowReceive===true)).toBe(true);
 });
+
+test('desktop mesh clipboard shows incoming pending file card and supports save/dismiss',async()=>{
+  const f=fixture();
+  const baseSnap=await f.host.handlers['desktop.dispatch']({method:'desktop.snapshot',params:{}});
+  (baseSnap as any).result.clipboard.enabled=true;
+  (baseSnap as any).result.clipboard.pendingFile={token:'tok-1',fromDeviceId:'peer-2',fromDevice:'Phone',kind:'file',size:2097152,fileName:'build.apk',mime:'application/vnd.android.package-archive',expiresAt:'2026-12-04T18:00:00Z'};
+  const origDispatch=f.host.handlers['desktop.dispatch'];
+  f.host.handlers['desktop.dispatch']=async(data:unknown)=>{
+    const r=data as {method:string;params?:any};
+    if(r.method==='desktop.snapshot')return baseSnap;
+    return origDispatch(data);
+  };
+  const app=await open('./Desktop.tsx',{host:f.host,width:1060,height:720,locale:'en-US',platform:'macos'});
+  await app.press('id:desktop-tab-clipboard');
+  await app.waitFor('id:mesh-clip-save-file');
+  expect(app.texts()).toContain('build.apk');
+  await app.press('id:mesh-clip-save-file');
+  await app.waitUntil(()=>f.calls.some(c=>c.method==='desktop.clipboard.saveFile'&&c.params?.token==='tok-1'));
+});

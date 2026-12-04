@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             String page = getIntent().getStringExtra("page");
             if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) params.put("page", page);
             app.setParams(params);
-            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.clipboard.permissions\",\"android.clipboard.requestBackground\",\"android.clipboard.openPermissions\",\"android.haptic\"],\"statusBar\":true}")) {
+            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.clipboard.permissions\",\"android.clipboard.requestBackground\",\"android.clipboard.openPermissions\",\"android.clipboard.saveFile\",\"android.haptic\"],\"statusBar\":true}")) {
                 throw new IllegalStateException("The native host permissions could not be configured.");
             }
             app.handle("android.session", (data, reply) -> reply.resolve(controller.snapshot()));
@@ -94,6 +94,20 @@ public final class MainActivity extends Activity {
             app.handle("android.clipboard.openPermissions", (data, reply) -> {
                 try { reply.resolve(actions.openClipboardPermissions()); }
                 catch (Exception error) { reply.reject(SessionController.message(error)); }
+            });
+            app.handle("android.clipboard.saveFile", (data, reply) -> {
+                try {
+                    JSONObject req = object(data);
+                    String token = req.optString("token", "");
+                    if (token.isEmpty()) throw new IllegalArgumentException("Missing file token.");
+                    ClipboardBridge.startFileDownload(
+                            this,
+                            token,
+                            req.optString("fileName", "file"),
+                            req.optString("mime", "application/octet-stream"),
+                            req.optLong("size", 0L));
+                    reply.resolve(new JSONObject().put("started", true));
+                } catch (Exception error) { reply.reject(SessionController.message(error)); }
             });
             app.handle("android.haptic", (data, reply) -> {
                 actions.haptic(data);

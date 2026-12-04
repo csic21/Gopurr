@@ -663,6 +663,66 @@ test("mobile Mesh clipboard requires opt-in, prompts for background permission, 
   }));
 });
 
+test("mobile Mesh clipboard shows incoming pending file card and triggers saveFile or dismiss", async () => {
+  const dispatch = fixtureTransport(true);
+  let hasPendingFile = true;
+  const app = await open("./App.tsx", {
+    locale: "en-US",
+    platform: "android",
+    width: 390,
+    height: 844,
+    host: {
+      params: { android: true },
+      handlers: {
+        "android.session": { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } },
+        "android.notifications": { granted: true, enabled: true, canRequest: false, traffic: true },
+        "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
+        "android.appearance": { ok: true },
+        "android.clipboard.permissions": { batteryIgnored: true, notificationsGranted: true, notificationsCanRequest: false },
+        "android.clipboard.saveFile": { started: true },
+        "android.url.open": { opened: true },
+        "engine.dispatch": async (data: unknown) => {
+          const request = data as { method: string; params: Record<string, unknown> };
+          const result = await dispatch(request.method, request.params) as Record<string, unknown>;
+          if (request.method === "clipboard.status" || request.method === "clipboard.enable") {
+            result.enabled = true;
+            if (hasPendingFile) {
+              result.pendingFile = {
+                token: "file-tok-1",
+                fromDeviceId: "peer-1",
+                fromDevice: "MacBook Pro",
+                kind: "file",
+                size: 4 * 1024 * 1024,
+                fileName: "presentation.pdf",
+                mime: "application/pdf",
+                expiresAt: "2026-12-04T18:00:00Z",
+              };
+            }
+          }
+          if (request.method === "clipboard.dismiss") {
+            hasPendingFile = false;
+          }
+          return { result };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-settings");
+  await app.waitFor("id:open-mesh");
+  await app.press("id:open-mesh");
+  await app.waitFor("id:mesh-tab-clipboard");
+  await app.press("id:mesh-tab-clipboard");
+  await app.waitFor("id:mesh-clip-save-file");
+  expect(app.texts()).toContain("presentation.pdf");
+
+  await app.press("id:mesh-clip-save-file");
+  await app.waitUntil(() => app.host.calls().some(c => c.name === "android.clipboard.saveFile" && (c.data as { token?: string }).token === "file-tok-1"));
+
+  await app.press("id:mesh-clip-dismiss-file");
+  await app.waitUntil(() => !app.shows("id:mesh-clip-save-file"));
+});
+
 test("mobile Mesh login opens Android browser URL and falls back cleanly without Android host", async () => {
   const dispatch = fixtureTransport(true);
   let pendingLogin = false;

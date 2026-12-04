@@ -11,6 +11,7 @@ import checkMark from '../../assets/icons/check.svg';
 
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const deviceIP=(d:any)=>(d?.ips??[]).find((ip:string)=>!ip.includes(':'))??d?.ips?.[0]??'';
+const formatClipBytes=(n:number)=>n>=(1<<30)?`${(n/(1<<30)).toFixed(2)} GiB`:n>=(1<<20)?`${(n/(1<<20)).toFixed(1)} MiB`:n>=1024?`${(n/1024).toFixed(1)} KiB`:`${Math.max(0,n)} B`;
 const peerDirection=(p:{allowSend?:boolean;allowReceive?:boolean})=>p.allowSend&&p.allowReceive?'both':p.allowSend?'send':p.allowReceive?'receive':'paused';
 const directionFlags=(dir:string)=>({allowSend:dir==='both'||dir==='send',allowReceive:dir==='both'||dir==='receive'});
 export function filterDevices(devices:any[],query:string){const q=query.trim().toLowerCase();return devices.filter(d=>!q||[d.name,d.dnsName,d.owner,d.login,...(d.ips??[])].join(' ').toLowerCase().includes(q));}
@@ -166,13 +167,27 @@ export function MeshPage(p:PageProps){
         <Group>
           <InfoRow icon="copy" active={!!clip().enabled} tone="success"
             title={tr('共享剪贴板','Clipboard sharing')}
-            description={tr('开启后，同组网内同样开启此开关的 Gopurr 设备自动广播并互通剪贴板；支持纯文本与图片，不保留历史记录，自动跳过密码管理器','When enabled, your clipboard auto-broadcasts to mesh devices running Gopurr with this switch on; text & images, zero history, skips password managers')}>
+            description={tr('开启后，同组网内同样开启此开关的 Gopurr 设备自动互通；支持纯文本、图片与最高 500 MiB 文件（粘贴/保存时按需加密传输），不保留历史记录','When enabled, syncs automatically with mesh devices that turn this on; supports text, images, and files up to 500 MiB (transferred on demand when pasted or saved), zero history')}>
             <Toggle testID="mesh-clipboard-enable" checked={!!clip().enabled} disabled={busy()||(!s().running&&!clip().enabled)}
               onChange={enabled=>void work(async()=>{await p.call('desktop.clipboard.enable',{enabled});})}/>
           </InfoRow>
         </Group>
         <If when={!!clip().error}><Feedback text={clip().error} danger/></If>
         <If when={!!clip().enabled && !!clip().lastActivity}><Feedback text={clip().lastActivity}/></If>
+        <If when={!!clip().enabled && !!clip().pendingFile}>
+          <Group>
+            <InfoRow icon="profiles" active tone="accent"
+              title={clip().pendingFile.fileName||tr('待接收文件','Incoming file')}
+              description={tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 可直接粘贴，或保存到 Downloads/Gopurr`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Paste directly or save to Downloads/Gopurr`)}>
+              <Row gap={8} style={{flexShrink:0}}>
+                <Action testID="mesh-clip-save-file" primary label={tr('保存到下载','Save to Downloads')} disabled={busy()}
+                  onPress={()=>void work(async()=>{const res=await p.call<any>('desktop.clipboard.saveFile',{token:clip().pendingFile.token});notice.set(tr(`已保存：${res.savedPath||res.fileName}`,`Saved: ${res.savedPath||res.fileName}`));})}/>
+                <Action testID="mesh-clip-dismiss-file" label={tr('忽略','Dismiss')} disabled={busy()}
+                  onPress={()=>void work(async()=>{await p.call('desktop.clipboard.dismissFile',{token:clip().pendingFile.token});})}/>
+              </Row>
+            </InfoRow>
+          </Group>
+        </If>
         <If when={!!clip().enabled}>
           <Row justify="space-between" style={{paddingHorizontal:2}}>
             <Label text={tr('组网设备','Mesh devices')} weight={600} size={12} muted lines={1}/>

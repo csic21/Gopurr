@@ -62,6 +62,10 @@ either `result` or `error: {code, message}`. Fields use lower camel case.
 | `clipboard.peek` | `{token}` | Read a pending clipboard item for background auto-write while keeping the 60s fallback token |
 | `clipboard.consume` | `{token}` | Consume a pending clipboard notification item and wipe RAM buffer |
 | `clipboard.dismiss` | `{token}` | Dismiss a pending clipboard notification item and wipe RAM buffer |
+| `clipboard.offerFile` | `{path, fileName?, mime?}` | Register a local file (≤ 500 MiB) and broadcast a lazy metadata offer |
+| `clipboard.fetchFile` | `{token}` | Stream an offered file on demand from sender over E2EE mesh |
+| `clipboard.fileProgress` | none | Query active on-demand file transfer progress |
+| `clipboard.cancelFile` | none | Cancel an active file transfer |
 
 Imports are bounded to 16 MiB. HTTP downloads and delay tests observe their
 context. Summaries expose source hostnames, never source URLs, subscription
