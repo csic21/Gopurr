@@ -58,7 +58,7 @@ Android 手机端通过 `sdk/engine` 共用 `internal/mesh`，底层经由 `dial
 
 安全与零留存约束：
 
-- **身份、单开关自动广播与双向 Opt-in**：默认关闭，只有收发双方都在同一组网内打开「共享剪贴板」单开关时才会建立互访通道；开启后即自动广播本机非敏感复制（桌面端由系统剪贴板监听触发；Android 端无需打开主界面即可通过划词菜单「发送到组网」`ACTION_PROCESS_TEXT`、透明无界面 `ACTION_SEND` 分享、下拉快捷开关磁贴 `ClipboardTileService` 或常驻通知栏「发剪贴板」按钮一键广播，切回 Gopurr 获得窗口焦点时也会自动同步），无需额外「立即发送」按钮；底层通过 WireGuard 隧道与 `WhoIs`（`StableID`）确认来源设备属于当前官方网络，本地仅保留设备身份及逐设备方向偏好（`tailnet/clipboard-identity.json`、`tailnet/clipboard-trust.json`、`tailnet/clipboard-config.json`，均受 `backup` 严格白名单隔离，不进入配置导出与备份）。
+- **身份、单开关自动广播与双向 Opt-in**：默认关闭，只有收发双方都在同一组网内打开「共享剪贴板」单开关时才会建立互访通道；开启后即自动广播本机非敏感复制（桌面端由系统剪贴板监听触发；Android 端会在共享剪贴板运行期间注册 `OnPrimaryClipChangedListener`，在允许后台读取剪贴板的设备/系统上自动防抖广播新复制，若系统限制后台读取，则仍可通过划词菜单「发送到组网」`ACTION_PROCESS_TEXT`、透明无界面 `ACTION_SEND` 分享、下拉快捷开关磁贴 `ClipboardTileService`、常驻通知栏「发剪贴板」按钮或切回 Gopurr 前台焦点一键/自动同步），无需额外「立即发送」按钮；底层通过 WireGuard 隧道与 `WhoIs`（`StableID`）确认来源设备属于当前官方网络，本地仅保留设备身份及逐设备方向偏好（`tailnet/clipboard-identity.json`、`tailnet/clipboard-trust.json`、`tailnet/clipboard-config.json`，均受 `backup` 严格白名单隔离，不进入配置导出与备份）。
 - **端到端加密、256 KiB 分片传输与防重放**：应用载荷在 WireGuard 之上再使用临时 X25519 ECDH 与设备 Ed25519 签名密钥经过 HKDF-SHA256 派生的前向安全会话密钥，通过 ChaCha20-Poly1305 AEAD 分帧加密并绑定发送方/接收方 `DeviceID` 与单调递增序号防重放；建连使用短超时（3 秒快速跳过离线/非 Gopurr 节点），超过 256 KiB 的大图或长文本拆分为 ≤ 256 KiB 的加密分片流（`msgClipStart` / `msgClipChunk` / `msgClipEnd`）发送，每片独立认证并刷新 15 秒帧超时。
 - **逐设备方向控制与即时撤销**：所有同网设备在开启开关后默认「双向同步」，也可针对单个设备改为「仅发给它」「仅接收它」或「暂停同步」；用户封禁设备、关闭共享剪贴板或断开组网时，同步撤销所有活跃剪贴板会话连接。
 - **零历史与明文即焚**：支持 UTF-8 纯文本（≤ 1 MiB）及标准化 PNG 图片（≤ 10 MiB、≤ 8192×8192 px；桌面按平台转换 CF_DIB / NSPasteboard 图像，Android 通过临时内存 `ClipboardImageProvider` 授权 `Uri`），不设剪贴板历史列表、不写磁盘快照、不在日志记录剪贴板正文；所有明文与图像字节切片在使用或超时后立即调用 `clear(...)` 清零。

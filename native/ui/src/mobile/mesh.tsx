@@ -1075,8 +1075,8 @@ export function MeshPage(props: { onBack: () => void }) {
           <View style={{ paddingHorizontal: 2 }}>
             <Label
               text={tr(
-                "电脑复制后默认尝试后台直写手机剪贴板，若被系统拦截可点静默通知一键复制；手机发往电脑可通过划词「发送到组网」、系统「分享」、下拉快捷开关或通知栏按钮完成。",
-                "PC copies try direct background paste on Android (with a silent fallback notification if blocked). Send from phone via \"Send to Mesh\", Share, Quick Settings tile, or notification button."
+                "已启用后台剪贴板收发监听：在允许后台读写剪贴板的系统上可双向自动无感同步；若被系统拦截，电脑侧仍可点静默通知复制，手机侧可通过划词「发送到组网」、系统「分享」、快捷开关或通知按钮发送。",
+                "Background clipboard listener is active for automatic two-way sync on ROMs that permit background clipboard access; if blocked by Android, use the silent notification, \"Send to Mesh\", Share, Quick Settings tile, or notification button."
               )}
               muted
               size={11.5}
@@ -1084,14 +1084,14 @@ export function MeshPage(props: { onBack: () => void }) {
           </View>
 
           <If when={androidHost()}>
-            <SectionLabel title={tr("后台直写与系统权限", "Background write & permissions")} />
+            <SectionLabel title={tr("后台自动同步与系统权限", "Background sync & permissions")} />
             <Group>
               <GroupRow
                 testID="mesh-clip-bg-perm"
                 icon="power"
                 iconColor={clipPerms()?.batteryIgnored ? colors().success : colors().warn}
                 title={tr("忽略电池优化", "Ignore battery optimization")}
-                subtitle={tr("允许后台持续接收电脑剪贴板并直接写入，不被系统冻结", "Keeps background sync active for direct PC → phone clipboard writes")}
+                subtitle={tr("允许后台持续接收并监听剪贴板变化，不被系统冻结", "Keeps background sync and clipboard listener active without freezing")}
                 value={clipPerms()?.batteryIgnored ? tr("已允许", "Allowed") : tr("去开启", "Allow")}
                 valueTone={clipPerms()?.batteryIgnored ? "success" : "accent"}
                 chevron={!clipPerms()?.batteryIgnored}
@@ -1101,7 +1101,7 @@ export function MeshPage(props: { onBack: () => void }) {
                 testID="mesh-clip-app-perm"
                 icon="shield"
                 title={tr("应用权限（剪贴板与后台）", "App permissions (clipboard & background)")}
-                subtitle={tr("部分国产系统需在此放行剪贴板与后台运行，确保无需点通知直接粘贴", "Some ROMs require allowing clipboard & background access here for silent writes")}
+                subtitle={tr("放行「始终允许读写剪贴板」与后台运行后，收发均可自动无感完成", "Allowing background clipboard read/write and background run here enables silent two-way sync")}
                 value={tr("去设置", "Open")}
                 valueTone="accent"
                 chevron

@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.widget.Toast;
 import org.json.JSONObject;
@@ -38,6 +39,8 @@ final class ClipboardBridge {
     private static final int MAX_TEXT_BYTES = 1 << 20;
     private static final int MAX_IMAGE_BYTES = 10 << 20;
     private static final long PRIVACY_TTL_MS = 60_000L;
+    private static final long CLIP_DEBOUNCE_MS = 150L;
+    private static final long SELF_WRITE_SUPPRESS_MS = 800L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Object POLLER_LOCK = new Object();
     private static final Object FOCUS_LOCK = new Object();
@@ -47,7 +50,10 @@ final class ClipboardBridge {
     private static volatile Thread pollerThread;
     private static volatile long lastSeenTimestamp;
     private static volatile String lastKnownHash = "";
+    private static volatile long suppressListenerUntilMs;
     private static WeakReference<Activity> foregroundActivity;
+    private static ClipboardManager.OnPrimaryClipChangedListener clipListener;
+    private static Runnable pendingClipSyncTask;
     private static Runnable pendingExpireTask;
 
     private ClipboardBridge() { }
@@ -122,23 +128,32 @@ final class ClipboardBridge {
     static boolean applyToSystemClipboard(Context context, String kind, String text, byte[] pngBytes) {
         ClipboardManager cm = context.getSystemService(ClipboardManager.class);
         if (cm == null) return false;
+        String prevHash = lastKnownHash;
+        long prevSuppress = suppressListenerUntilMs;
         try {
+            ClipData clip;
+            String nextHash;
             if ("image".equals(kind) && pngBytes != null && pngBytes.length > 0) {
+                nextHash = sha256Hex(pngBytes);
                 Uri uri = ClipboardImageProvider.put(pngBytes, PRIVACY_TTL_MS);
-                cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Gopurr", uri));
-                lastKnownHash = sha256Hex(pngBytes);
+                clip = ClipData.newUri(context.getContentResolver(), "Gopurr", uri);
             } else if (text != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("Gopurr", text));
-                lastKnownHash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
+                nextHash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
+                clip = ClipData.newPlainText("Gopurr", text);
             } else {
                 return false;
             }
+            lastKnownHash = nextHash;
+            suppressListenerUntilMs = SystemClock.elapsedRealtime() + SELF_WRITE_SUPPRESS_MS;
+            cm.setPrimaryClip(clip);
             ClipDescription desc = cm.getPrimaryClipDescription();
             if (desc != null && Build.VERSION.SDK_INT >= 26) {
                 lastSeenTimestamp = desc.getTimestamp();
             }
             return true;
         } catch (RuntimeException err) {
+            lastKnownHash = prevHash;
+            suppressListenerUntilMs = prevSuppress;
             return false;
         }
     }
@@ -310,43 +325,60 @@ final class ClipboardBridge {
 
     /** Auto-broadcasts local clipboard changes when Gopurr regains window focus. */
     static void syncForegroundIfChanged(Activity activity) {
-        if (!pollerWanted || activity == null || activity.isFinishing() || !activity.hasWindowFocus()) return;
-        ClipboardManager cm = activity.getSystemService(ClipboardManager.class);
-        if (cm == null) return;
-        ClipDescription desc = cm.getPrimaryClipDescription();
-        if (desc == null) return;
+        if (activity == null || activity.isFinishing() || !activity.hasWindowFocus()) return;
+        syncClipboardIfChanged(activity);
+    }
 
-        long ts = Build.VERSION.SDK_INT >= 26 ? desc.getTimestamp() : 0L;
-        if (ts > 0 && ts == lastSeenTimestamp) return;
-        if (Build.VERSION.SDK_INT >= 33) {
-            PersistableBundle extras = desc.getExtras();
-            if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)) {
-                if (ts > 0) lastSeenTimestamp = ts;
-                return;
+    private static void syncClipboardIfChanged(Context context) {
+        if (!pollerWanted || context == null || SystemClock.elapsedRealtime() < suppressListenerUntilMs) return;
+        final Context appCtx = context.getApplicationContext();
+        ClipboardManager cm = appCtx.getSystemService(ClipboardManager.class);
+        if (cm == null) return;
+        ClipDescription desc;
+        ClipData clip;
+        long ts = 0L;
+        try {
+            desc = cm.getPrimaryClipDescription();
+            if (desc == null) return;
+            ts = Build.VERSION.SDK_INT >= 26 ? desc.getTimestamp() : 0L;
+            if (ts > 0 && ts == lastSeenTimestamp) return;
+            if (Build.VERSION.SDK_INT >= 33) {
+                PersistableBundle extras = desc.getExtras();
+                if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)) {
+                    if (ts > 0) lastSeenTimestamp = ts;
+                    return;
+                }
             }
+            clip = cm.getPrimaryClip();
+        } catch (RuntimeException err) {
+            return;
         }
+        if (clip == null || clip.getItemCount() == 0) return;
         if (ts > 0) lastSeenTimestamp = ts;
 
-        ClipData clip = cm.getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) return;
         ClipData.Item item = clip.getItemAt(0);
         Uri uri = item.getUri();
         boolean isImage = uri != null && hasImageMime(desc);
 
-        final Context appCtx = activity.getApplicationContext();
         if (isImage) {
             NativeEngine.WORKER.execute(() -> {
                 byte[] bytes = null;
+                String prevHash = lastKnownHash;
+                String hash = "";
                 try {
                     bytes = readUriBytes(appCtx.getContentResolver(), uri, MAX_IMAGE_BYTES);
-                    String hash = sha256Hex(bytes);
-                    if (hash.isEmpty() || hash.equals(lastKnownHash)) return;
+                    hash = sha256Hex(bytes);
+                    if (hash.isEmpty() || hash.equals(prevHash)) return;
                     lastKnownHash = hash;
                     String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
                     String req = new JSONObject().put("method", "clipboard.send")
                             .put("params", new JSONObject().put("kind", "image").put("dataBase64", b64)).toString();
-                    NativeEngine.get(appCtx).dispatch(req);
+                    JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                    if (resp.has("error") && hash.equals(lastKnownHash)) {
+                        lastKnownHash = prevHash;
+                    }
                 } catch (Exception ignored) {
+                    if (!hash.isEmpty() && hash.equals(lastKnownHash)) lastKnownHash = prevHash;
                 } finally {
                     if (bytes != null) Arrays.fill(bytes, (byte) 0);
                 }
@@ -360,14 +392,21 @@ final class ClipboardBridge {
         final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > MAX_TEXT_BYTES) return;
         NativeEngine.WORKER.execute(() -> {
+            String prevHash = lastKnownHash;
+            String hash = "";
             try {
-                String hash = sha256Hex(utf8);
-                if (hash.isEmpty() || hash.equals(lastKnownHash)) return;
+                hash = sha256Hex(utf8);
+                if (hash.isEmpty() || hash.equals(prevHash)) return;
                 lastKnownHash = hash;
                 String req = new JSONObject().put("method", "clipboard.send")
                         .put("params", new JSONObject().put("kind", "text").put("text", text)).toString();
-                NativeEngine.get(appCtx).dispatch(req);
-            } catch (Exception ignored) { }
+                JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+                if (resp.has("error") && hash.equals(lastKnownHash)) {
+                    lastKnownHash = prevHash;
+                }
+            } catch (Exception ignored) {
+                if (!hash.isEmpty() && hash.equals(lastKnownHash)) lastKnownHash = prevHash;
+            }
         });
     }
 
@@ -492,6 +531,43 @@ final class ClipboardBridge {
         });
     }
 
+    private static void setClipListenerEnabled(Context context, boolean enable) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        MAIN.post(() -> {
+            ClipboardManager cm = appCtx.getSystemService(ClipboardManager.class);
+            if (cm == null) return;
+            if (enable && pollerWanted) {
+                if (clipListener == null) {
+                    clipListener = () -> {
+                        if (!pollerWanted || SystemClock.elapsedRealtime() < suppressListenerUntilMs) return;
+                        if (pendingClipSyncTask != null) MAIN.removeCallbacks(pendingClipSyncTask);
+                        pendingClipSyncTask = () -> {
+                            pendingClipSyncTask = null;
+                            syncClipboardIfChanged(appCtx);
+                        };
+                        MAIN.postDelayed(pendingClipSyncTask, CLIP_DEBOUNCE_MS);
+                    };
+                    try {
+                        cm.addPrimaryClipChangedListener(clipListener);
+                    } catch (RuntimeException err) {
+                        clipListener = null;
+                    }
+                }
+            } else {
+                if (pendingClipSyncTask != null) {
+                    MAIN.removeCallbacks(pendingClipSyncTask);
+                    pendingClipSyncTask = null;
+                }
+                if (clipListener != null) {
+                    try { cm.removePrimaryClipChangedListener(clipListener); }
+                    catch (RuntimeException ignored) { }
+                    clipListener = null;
+                }
+            }
+        });
+    }
+
     static void syncPoller(Context context, boolean active) {
         boolean notifyActive = false;
         boolean notifyInactive = false;
@@ -517,10 +593,13 @@ final class ClipboardBridge {
                 }
             }
         }
-        if (context != null && (notifyActive || notifyInactive)) {
-            Context appCtx = context.getApplicationContext();
-            appCtx.sendBroadcast(new Intent(GopurrVpnService.NOTIFICATION_CHANGED).setPackage(appCtx.getPackageName()));
-            ClipboardTileService.requestRefresh(appCtx);
+        if (context != null) {
+            setClipListenerEnabled(context, active);
+            if (notifyActive || notifyInactive) {
+                Context appCtx = context.getApplicationContext();
+                appCtx.sendBroadcast(new Intent(GopurrVpnService.NOTIFICATION_CHANGED).setPackage(appCtx.getPackageName()));
+                ClipboardTileService.requestRefresh(appCtx);
+            }
         }
     }
 
@@ -654,14 +733,21 @@ final class ClipboardBridge {
             }
         } finally {
             boolean becameInactive = false;
+            boolean unregisterListener = false;
             synchronized (POLLER_LOCK) {
                 if (pollerThread == Thread.currentThread()) {
                     pollerThread = null;
+                }
+                if (!pollerWanted) {
+                    unregisterListener = true;
                 }
                 if (!pollerWanted && clipboardActive) {
                     clipboardActive = false;
                     becameInactive = true;
                 }
+            }
+            if (unregisterListener && context != null) {
+                setClipListenerEnabled(context, false);
             }
             if (becameInactive && context != null) {
                 Context appCtx = context.getApplicationContext();
