@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             String page = getIntent().getStringExtra("page");
             if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) params.put("page", page);
             app.setParams(params);
-            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.haptic\"],\"statusBar\":true}")) {
+            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.haptic\"],\"statusBar\":true}")) {
                 throw new IllegalStateException("The native host permissions could not be configured.");
             }
             app.handle("android.session", (data, reply) -> reply.resolve(controller.snapshot()));
@@ -83,6 +83,10 @@ public final class MainActivity extends Activity {
             });
             app.handle("android.clipboard.write", (data, reply) -> {
                 try { reply.resolve(actions.writeClipboard(object(data))); }
+                catch (Exception error) { reply.reject(SessionController.message(error)); }
+            });
+            app.handle("android.clipboard.read", (data, reply) -> {
+                try { reply.resolve(ClipboardBridge.readSystemClipboard(this)); }
                 catch (Exception error) { reply.reject(SessionController.message(error)); }
             });
             app.handle("android.haptic", (data, reply) -> {
@@ -122,6 +126,13 @@ public final class MainActivity extends Activity {
             updateListener = snapshot -> { if (app != null) app.send("android.update", snapshot); };
             updates.setListener(updateListener);
             updates.autoCheck();
+            ClipboardBridge.handleShareIntent(this, getIntent());
+            NativeEngine.QUERIES.execute(() -> {
+                try {
+                    String clipRaw = NativeEngine.get(this).dispatch("{\"method\":\"clipboard.status\"}");
+                    controller.onEngineDispatch("clipboard.status", clipRaw);
+                } catch (Exception ignored) { }
+            });
         } catch (Exception error) { showFailure(SessionController.message(error)); }
     }
 
@@ -194,7 +205,8 @@ public final class MainActivity extends Activity {
     }
 
     private static boolean readMethod(String method) {
-        return method.equals("engine.status") || method.equals("engine.traffic") || method.equals("mesh.status") || method.endsWith(".list") || method.endsWith(".get") || method.equals("proxies.groups");
+        return method.equals("engine.status") || method.equals("engine.traffic") || method.equals("mesh.status")
+                || method.equals("clipboard.status") || method.endsWith(".list") || method.endsWith(".get") || method.equals("proxies.groups");
     }
 
     private static JSONObject object(Object data) throws Exception {
@@ -235,6 +247,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        ClipboardBridge.handleShareIntent(this, intent);
         String page = intent.getStringExtra("page");
         if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) {
             pendingPage = page;

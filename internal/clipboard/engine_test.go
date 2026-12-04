@@ -1,0 +1,243 @@
+package clipboard
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"gopurr/internal/backup"
+)
+
+type mockSysClipboard struct {
+	mu        sync.Mutex
+	autoWatch bool
+	readFn    func() (Payload, error)
+	writes    []Payload
+	onChange  func()
+}
+
+func (m *mockSysClipboard) SupportsAutoWatch() bool { return m.autoWatch }
+func (m *mockSysClipboard) Watch(ctx context.Context, onChange func()) {
+	m.mu.Lock()
+	m.onChange = onChange
+	m.mu.Unlock()
+	<-ctx.Done()
+}
+func (m *mockSysClipboard) trigger() {
+	m.mu.Lock()
+	fn := m.onChange
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+func (m *mockSysClipboard) Read() (Payload, error) {
+	if m.readFn != nil {
+		return m.readFn()
+	}
+	return Payload{}, ErrEmpty
+}
+func (m *mockSysClipboard) Write(p Payload) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := Payload{Kind: p.Kind, MIME: p.MIME, Data: append([]byte(nil), p.Data...), SHA256: p.SHA256}
+	m.writes = append(m.writes, cp)
+	return nil
+}
+
+func pairTwoServices(t *testing.T, svcA, svcB *Service) {
+	t.Helper()
+	idA := svcA.Status().SelfDeviceID
+	idB := svcB.Status().SelfDeviceID
+	pv, err := svcA.StartPairing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcB.JoinPairing(context.Background(), idA, pv.Code); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.ConfirmPairing(); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.ConfirmPairing(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hasB := slices.ContainsFunc(svcA.Status().Peers, func(p PeerView) bool { return p.DeviceID == idB })
+		hasA := slices.ContainsFunc(svcB.Status().Peers, func(p PeerView) bool { return p.DeviceID == idA })
+		if hasB && hasA {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("pairTwoServices timed out")
+}
+
+func TestDefaultsOffCorruptConfigFailsClosedAndBackupExcludesClipboardFiles(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(dir, newFakeMeshHub().add("dev-A", "Mac"), noopSystem{}, nil)
+	defer svc.Close()
+	if svc.Status().Enabled {
+		t.Fatal("fresh install should default clipboard sharing to disabled")
+	}
+
+	// Corrupt config must fail closed to disabled
+	if err := os.WriteFile(filepath.Join(dir, configFile), []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc2 := New(dir, newFakeMeshHub().add("dev-A", "Mac"), noopSystem{}, nil)
+	defer svc2.Close()
+	if svc2.Status().Enabled || svc2.Status().Error == "" {
+		t.Fatalf("corrupt config did not fail closed: %+v", svc2.Status())
+	}
+
+	// Verify backup validation rejects clipboard identity/trust/config paths
+	for _, forbidden := range []string{
+		"tailnet/" + identityFile,
+		"tailnet/" + trustFile,
+		"tailnet/" + configFile,
+		identityFile,
+		trustFile,
+		configFile,
+	} {
+		snap := &backup.Snapshot{
+			Version: 1,
+			Created: time.Now(),
+			Files: map[string][]byte{
+				"prefs.json":     []byte(`{}`),
+				"overrides.json": []byte(`{}`),
+				"profiles.json":  []byte(`{"profiles":[]}`),
+				"local.yaml":     []byte("rules: [MATCH,DIRECT]\n"),
+				forbidden:        []byte("secret"),
+			},
+		}
+		if err := snap.Validate(); err == nil {
+			t.Fatalf("backup allowed forbidden clipboard path %q", forbidden)
+		}
+	}
+}
+
+func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "MacBook")
+	trB := hub.add("dev-B", "Windows")
+	trC := hub.add("dev-C", "Android")
+
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	svcC := New(t.TempDir(), trC, noopSystem{}, nil)
+	defer svcC.Close()
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcC.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	pairTwoServices(t, svcA, svcB)
+	pairTwoServices(t, svcA, svcC)
+
+	// 1. Both text and image sync A -> B (desktop) & A -> C (mobile pending pull)
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("sync-text-v1")}); err != nil {
+		t.Fatalf("SendPayload text: %v", err)
+	}
+	if len(sysB.writes) != 1 || string(sysB.writes[0].Data) != "sync-text-v1" {
+		t.Fatalf("desktop B did not receive text: %+v", sysB.writes)
+	}
+
+	// Android C must have a single pending item and wipe it upon ConsumePending
+	meta, active, has, err := svcC.PollIncoming(context.Background(), "", 0)
+	if err != nil || !active || !has || meta.Kind != KindText || meta.FromDeviceID != "dev-A" {
+		t.Fatalf("mobile C poll unexpected: meta=%+v active=%v has=%v err=%v", meta, active, has, err)
+	}
+	consumed, ok := svcC.ConsumePending(meta.Token)
+	if !ok || string(consumed.Data) != "sync-text-v1" {
+		t.Fatalf("mobile C consume unexpected: ok=%v data=%q", ok, consumed.Data)
+	}
+	if _, ok := svcC.ConsumePending(meta.Token); ok {
+		t.Fatal("pending item retained after consume")
+	}
+
+	// Image sync A -> B
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, sampleImage(8, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindImage, Data: pngBuf.Bytes()}); err != nil {
+		t.Fatalf("SendPayload image: %v", err)
+	}
+	if len(sysB.writes) != 2 || sysB.writes[1].Kind != KindImage {
+		t.Fatalf("desktop B did not receive image: %+v", sysB.writes)
+	}
+
+	// 2. Anti-echo: triggering watch on B with same SHA-256 as last applied must NOT echo back to A
+	sysB.readFn = func() (Payload, error) {
+		return Payload{Kind: KindImage, MIME: MIMEImage, Data: append([]byte(nil), pngBuf.Bytes()...), SHA256: sha256.Sum256(pngBuf.Bytes())}, nil
+	}
+	sysB.trigger()
+	time.Sleep(50 * time.Millisecond)
+	if len(sysA.writes) != 0 {
+		t.Fatalf("anti-echo failed, wrote back to A: %+v", sysA.writes)
+	}
+
+	// 3. Sensitive content must be skipped without sending
+	sysA.readFn = func() (Payload, error) { return Payload{}, ErrSensitive }
+	if err := svcA.SendFromSystem(context.Background(), false); err == nil {
+		t.Fatal("expected error on manual send of sensitive clipboard")
+	}
+	if len(sysB.writes) != 2 {
+		t.Fatal("sensitive content leaked to B")
+	}
+
+	// 4. Receiver disabled -> sending must NOT succeed to disabled receiver
+	if err := svcB.SetEnabled(context.Background(), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Remove C temporarily so only B is targeted
+	_ = svcA.RemovePeer("dev-C")
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("blocked-by-off")}); err == nil {
+		t.Fatal("succeeded sending to disabled peer B")
+	}
+	if len(sysB.writes) != 2 {
+		t.Fatal("disabled peer B wrote clipboard")
+	}
+
+	// 5. Re-enable B but turn AllowReceive=false -> rejected
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := false
+	if err := svcB.UpdatePeer("dev-A", nil, &f); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("receive-denied")}); err == nil {
+		t.Fatal("succeeded when receiver disallowed receiving from sender")
+	}
+
+	// 6. Verify ZERO history retained on disk or in status
+	if svcA.Status().LastActivity == "" {
+		t.Fatal("expected ephemeral lastActivity")
+	}
+	if err := svcA.SetEnabled(context.Background(), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if svcA.Status().LastActivity != "" {
+		t.Fatal("lastActivity not cleared on disable")
+	}
+}

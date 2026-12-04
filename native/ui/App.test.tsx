@@ -513,6 +513,7 @@ test("mobile Mesh page connects, authorizes ports, probes/blocks peers, and enab
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
         "android.clipboard.write": { written: true },
+        "android.clipboard.read": { kind: "text", text: "mobile-secret-1" },
         "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
@@ -591,6 +592,72 @@ test("mobile Mesh page connects, authorizes ports, probes/blocks peers, and enab
 
   await app.press("id:toggle-engine");
   await app.waitFor("text:Device VPN connected");
+});
+
+test("mobile Mesh clipboard requires opt-in, pairs via SAS, sends system clipboard and retains no history", async () => {
+  const dispatch = fixtureTransport(true);
+  const app = await open("./App.tsx", {
+    locale: "en-US",
+    platform: "android",
+    width: 390,
+    height: 844,
+    host: {
+      params: { android: true },
+      handlers: {
+        "android.session": { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } },
+        "android.connect": { phase: "connected", generation: 1, busy: false, connected: true, scope: { mode: "all", packages: [], excludeSelf: true } },
+        "android.disconnect": { phase: "idle", generation: 2, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } },
+        "android.notifications": { granted: true, enabled: true, canRequest: false, traffic: true },
+        "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
+        "android.appearance": { ok: true },
+        "android.clipboard.write": { written: true },
+        "android.clipboard.read": { kind: "text", text: "mobile-clipboard-text" },
+        "android.url.open": { opened: true },
+        "engine.dispatch": async (data: unknown) => {
+          const request = data as { method: string; params: Record<string, unknown> };
+          return { result: await dispatch(request.method, request.params) };
+        },
+      },
+    },
+  });
+
+  await app.press("id:nav-settings");
+  await app.waitFor("id:open-mesh");
+  await app.press("id:open-mesh");
+  await app.waitFor("id:mesh-connect");
+  await app.press("id:mesh-connect");
+  await app.waitFor("text:Connected to Tailscale");
+
+  await app.press("id:mesh-tab-clipboard");
+  await app.waitFor("id:mesh-clipboard-enable");
+  expect(app.shows("id:mesh-clipboard-send")).toBe(false);
+
+  await app.press("id:mesh-clipboard-enable");
+  await app.waitFor("id:mesh-clipboard-send");
+  expect(app.texts()).not.toContain("Clipboard history");
+
+  await app.press("id:mesh-clipboard-pair");
+  await app.waitFor("id:mesh-clip-mode-join");
+  await app.press("id:mesh-clip-mode-join");
+  await app.waitFor("id:mesh-clip-code-input");
+  await app.type("id:mesh-clip-code-input", "123456");
+  await app.press("id:mesh-clip-pair-join");
+  await app.waitFor("id:mesh-clip-sas");
+  expect(app.texts()).toContain("739204");
+  await app.press("id:mesh-clip-pair-confirm");
+  await app.waitFor("id:mesh-clip-sas", { state: "gone" });
+
+  await app.waitUntil(() => app.enabled("id:mesh-clipboard-send"));
+  await app.press("id:clip-dir-peer-1-receive");
+  await app.waitUntil(() => app.host.calls().some(c => {
+    const d = c.data as { method?: string; params?: { deviceId?: string; allowSend?: boolean; allowReceive?: boolean } };
+    return d?.method === "clipboard.peer.update" && d.params?.deviceId === "peer-1" && d.params?.allowSend === false && d.params?.allowReceive === true;
+  }));
+  await app.waitUntil(() => !app.enabled("id:mesh-clipboard-send"));
+  await app.press("id:clip-dir-peer-1-both");
+  await app.waitUntil(() => app.enabled("id:mesh-clipboard-send"));
+  await app.press("id:mesh-clipboard-send");
+  await app.waitUntil(() => app.host.calls().some(c => (c.data as { method?: string })?.method === "clipboard.send"));
 });
 
 test("mobile Mesh login opens Android browser URL and falls back cleanly without Android host", async () => {

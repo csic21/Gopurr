@@ -363,3 +363,115 @@ func TestUDPForwardingPreservesPacketsAndStopsOnRevocation(t *testing.T) {
 		t.Fatal("UDP access audit incorrect")
 	}
 }
+
+func TestClipboardTransportReservedPortIsolationAndRevocation(t *testing.T) {
+	b := NewEmbedded(t.TempDir(), nil)
+	n, unknown := testNode(t, b)
+	if err := b.SetServices(context.Background(), "41690/tcp"); err == nil {
+		t.Fatal("reserved clipboard port allowed in user services")
+	}
+	if b.permittedLocked(n, "tcp", netip.MustParseAddrPort("100.70.0.2:51234"), netip.AddrPortFrom(netip.MustParseAddr("100.70.0.1"), ClipboardPort), "peer-A") {
+		t.Fatal("clipboard port permitted as forwarded service")
+	}
+
+	if err := b.SetClipboardAccess(context.Background(), true); err != nil {
+		t.Fatalf("SetClipboardAccess(true): %v", err)
+	}
+	if b.allow {
+		t.Fatal("clipboard access enabled local service forwarding")
+	}
+	if b.permittedLocked(n, "tcp", netip.MustParseAddrPort("100.70.0.2:51234"), netip.AddrPortFrom(netip.MustParseAddr("100.70.0.1"), 22), "peer-A") {
+		t.Fatal("local service port permitted by clipboard access")
+	}
+
+	// Disabling SetIncoming(false) must keep clipboard access active.
+	if err := b.SetIncoming(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !b.clipAllow {
+		t.Fatal("SetIncoming(false) unexpectedly closed clipboard access")
+	}
+
+	gotPeer := make(chan Device, 1)
+	gotConn := make(chan net.Conn, 1)
+	revoked := make(chan string, 1)
+	b.SetClipboardCallbacks(func(peer Device, conn net.Conn) {
+		gotPeer <- peer
+		gotConn <- conn
+		_, _ = io.ReadAll(conn)
+	}, func(id string) {
+		revoked <- id
+	})
+
+	// Unknown peer must be rejected.
+	unknown.Store(true)
+	r1, c1 := net.Pipe()
+	go b.handleClipboardInbound(n, netip.MustParseAddrPort("100.70.0.2:51234"), netip.AddrPortFrom(netip.MustParseAddr("100.70.0.1"), ClipboardPort), r1)
+	_ = c1.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := c1.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("unknown peer not rejected: %v", err)
+	}
+	_ = c1.Close()
+
+	// Known peer succeeds and is closed synchronously on BlockDeviceNow.
+	unknown.Store(false)
+	r2, c2 := net.Pipe()
+	defer c2.Close()
+	done := make(chan struct{})
+	go func() {
+		b.handleClipboardInbound(n, netip.MustParseAddrPort("100.70.0.2:51234"), netip.AddrPortFrom(netip.MustParseAddr("100.70.0.1"), ClipboardPort), r2)
+		close(done)
+	}()
+	select {
+	case p := <-gotPeer:
+		if p.ID != "peer-A" || p.Name != "workstation.example.ts.net" {
+			t.Fatalf("unexpected peer: %+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("clipboard handler not invoked")
+	}
+	<-gotConn
+
+	epochBefore := b.clipEpoch
+	b.BlockDeviceNow("peer-A")
+	if b.clipEpoch == epochBefore {
+		t.Fatal("clipEpoch did not bump on BlockDeviceNow")
+	}
+	select {
+	case id := <-revoked:
+		if id != "peer-A" {
+			t.Fatalf("unexpected revoked id: %q", id)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("revoke callback not called")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("inbound clipboard conn survived BlockDeviceNow")
+	}
+
+	// Verify SetClipboardAccess(false) and Disconnect close active connections and bump clipEpoch.
+	_ = b.SetDeviceBlocked(context.Background(), "peer-A", false)
+	if err := b.SetClipboardAccess(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	r3, c3 := net.Pipe()
+	defer c3.Close()
+	done3 := make(chan struct{})
+	go func() {
+		b.handleClipboardInbound(n, netip.MustParseAddrPort("100.70.0.2:51234"), netip.AddrPortFrom(netip.MustParseAddr("100.70.0.1"), ClipboardPort), r3)
+		close(done3)
+	}()
+	<-gotPeer
+	<-gotConn
+	if err := b.SetClipboardAccess(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done3:
+	case <-time.After(time.Second):
+		t.Fatal("inbound clipboard conn survived SetClipboardAccess(false)")
+	}
+}
+

@@ -1,0 +1,199 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"gopurr/internal/clipboard"
+	"gopurr/internal/core"
+	"gopurr/internal/mesh"
+	"gopurr/internal/profile"
+)
+
+type sdkClipTransport struct {
+	mu      sync.Mutex
+	self    mesh.Device
+	peers   []mesh.Device
+	running bool
+	allow   bool
+	onConn  func(mesh.Device, net.Conn)
+	dialFn  func(string) (net.Conn, mesh.Device, error)
+}
+
+func (t *sdkClipTransport) SetClipboardCallbacks(onConn func(mesh.Device, net.Conn), _ func(string)) {
+	t.mu.Lock()
+	t.onConn = onConn
+	t.mu.Unlock()
+}
+func (t *sdkClipTransport) SetClipboardAccess(_ context.Context, allow bool) error {
+	t.mu.Lock()
+	t.allow = allow
+	t.mu.Unlock()
+	return nil
+}
+func (t *sdkClipTransport) DialClipboard(_ context.Context, deviceID string) (net.Conn, mesh.Device, error) {
+	t.mu.Lock()
+	fn := t.dialFn
+	t.mu.Unlock()
+	if fn != nil {
+		return fn(deviceID)
+	}
+	return nil, mesh.Device{}, context.Canceled
+}
+func (t *sdkClipTransport) ClipboardPeers() (mesh.Device, []mesh.Device, bool, []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.self, t.peers, t.running, nil
+}
+
+func TestEngineClipboardLifecyclePollConsumeAndStopIsolation(t *testing.T) {
+	home := t.TempDir()
+	store, err := profile.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{
+		home:    home,
+		store:   store,
+		core:    core.New(filepath.Join(home, "mihomo")),
+		mode:    "rule",
+		vpnFD:   -1,
+		delays:  map[string]uint16{},
+		closeCh: make(chan struct{}),
+	}
+	defer func() {
+		e.mu.Lock()
+		if e.clipboard != nil {
+			e.clipboard.Close()
+		}
+		if e.closeCh != nil {
+			select {
+			case <-e.closeCh:
+			default:
+				close(e.closeCh)
+			}
+		}
+		e.mu.Unlock()
+	}()
+
+	trEngine := &sdkClipTransport{
+		self:    mesh.Device{ID: "dev-phone", Name: "Phone", Online: true},
+		peers:   []mesh.Device{{ID: "dev-pc", Name: "PC", Online: true}},
+		running: true,
+	}
+	trPC := &sdkClipTransport{
+		self:    mesh.Device{ID: "dev-pc", Name: "PC", Online: true},
+		peers:   []mesh.Device{{ID: "dev-phone", Name: "Phone", Online: true}},
+		running: true,
+	}
+	trEngine.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trPC.onConn(trEngine.self, c2)
+		return c1, trPC.self, nil
+	}
+	trPC.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trEngine.onConn(trPC.self, c2)
+		return c1, trEngine.self, nil
+	}
+
+	e.mu.Lock()
+	e.clipboard = clipboard.New(filepath.Join(home, "tailnet"), trEngine, nil, nil)
+	e.mu.Unlock()
+
+	svcPC := clipboard.New(t.TempDir(), trPC, nil, nil)
+	defer svcPC.Close()
+	if err := svcPC.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.enable","params":{"enabled":true}}`))
+	if bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.enable failed: %s", raw)
+	}
+
+	startRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.pair.start"}`))
+	var startResp struct {
+		Result struct {
+			Pairing clipboard.PairingView `json:"pairing"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(startRaw, &startResp); err != nil || startResp.Result.Pairing.Code == "" {
+		t.Fatalf("clipboard.pair.start failed: %s %v", startRaw, err)
+	}
+	if _, err := svcPC.JoinPairing(context.Background(), "dev-phone", startResp.Result.Pairing.Code); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.Dispatch(context.Background(), []byte(`{"method":"clipboard.pair.confirm"}`))
+	if err := svcPC.ConfirmPairing(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		stRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.status"}`))
+		if bytes.Contains(stRaw, []byte(`"dev-pc"`)) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Long-poll must NOT be canceled by engine.stop (VPN disconnect).
+	pollResCh := make(chan []byte, 1)
+	go func() {
+		pollResCh <- e.Dispatch(context.Background(), []byte(`{"method":"clipboard.poll","params":{"waitMs":3000}}`))
+	}()
+	time.Sleep(30 * time.Millisecond)
+	_ = e.Dispatch(context.Background(), []byte(`{"method":"engine.stop"}`))
+
+	// Send image from PC -> Engine while polling
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 12, G: 34, B: 56, A: 255})
+	var pngBuf bytes.Buffer
+	_ = png.Encode(&pngBuf, img)
+	if err := svcPC.SendPayload(context.Background(), clipboard.Payload{Kind: clipboard.KindImage, Data: pngBuf.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+
+	pollRaw := <-pollResCh
+	var pollResp struct {
+		Result struct {
+			Active  bool                       `json:"active"`
+			Pending *clipboard.PendingIncoming `json:"pending"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(pollRaw, &pollResp); err != nil || !pollResp.Result.Active || pollResp.Result.Pending == nil || pollResp.Result.Pending.Kind != clipboard.KindImage {
+		t.Fatalf("clipboard.poll unexpected: %s %v", pollRaw, err)
+	}
+
+	// Consume wipes buffer after first read
+	consReq, _ := json.Marshal(map[string]any{"method": "clipboard.consume", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
+	consRaw := e.Dispatch(context.Background(), consReq)
+	var consResp struct {
+		Result struct {
+			Kind       string `json:"kind"`
+			DataBase64 string `json:"dataBase64"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(consRaw, &consResp); err != nil || consResp.Result.Kind != clipboard.KindImage {
+		t.Fatalf("clipboard.consume failed: %s %v", consRaw, err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(consResp.Result.DataBase64)
+	if err != nil || len(decoded) == 0 {
+		t.Fatalf("invalid consumed image base64: %v", err)
+	}
+	consAgain := e.Dispatch(context.Background(), consReq)
+	if !bytes.Contains(consAgain, []byte(`"expired"`)) {
+		t.Fatalf("expected expired on second consume: %s", consAgain)
+	}
+}

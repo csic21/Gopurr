@@ -22,6 +22,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
         <service android:name=".GopurrVpnService" android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"
@@ -29,6 +39,11 @@
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
         </service>
+        <provider android:name=".ClipboardImageProvider"
+            android:authorities="io.github.gopurr.nativeapp.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <receiver android:name=".ClipboardActionReceiver" android:exported="false" />
         <receiver android:name=".UpdateInstallReceiver" android:exported="false" />
     </application>
 </manifest>

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ui "gopurr/internal/appui"
+	"gopurr/internal/clipboard"
 	"gopurr/internal/mesh"
 )
 
@@ -29,6 +30,7 @@ type meshClient interface {
 
 type meshState struct {
 	meshClient                                                    meshClient
+	clipboard                                                     *clipboard.Service
 	meshTab                                                       int
 	meshQuery                                                     string
 	meshList                                                      ui.ListState

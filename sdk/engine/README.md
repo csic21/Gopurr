@@ -54,6 +54,18 @@ either `result` or `error: {code, message}`. Fields use lower camel case.
 | `mesh.autoConnect` | `{enabled}` | Persist auto-connect preference for mesh |
 | `mesh.probe` | `{id, port, protocol?}` | Probe connectivity to a mesh peer port |
 | `mesh.networkChanged` | `{...}` | Notify embedded `tsnet` of OS network or Doze/wake changes |
+| `clipboard.status` | none | Clipboard sharing state, self fingerprint, paired peers and ephemeral activity |
+| `clipboard.enable` | `{enabled}` | Enable or disable clipboard sharing |
+| `clipboard.pair.start` | none | Start a one-time 6-digit clipboard pairing host session |
+| `clipboard.pair.join` | `{deviceId, code}` | Join a peer's pairing session with its 6-digit code |
+| `clipboard.pair.confirm` | none | Confirm matching 6-digit SAS verification code and persist peer trust |
+| `clipboard.pair.cancel` | none | Cancel the active pairing session |
+| `clipboard.peer.update` | `{deviceId, allowSend?, allowReceive?}` | Update per-peer send/receive clipboard permissions |
+| `clipboard.peer.remove` | `{deviceId}` | Unpair a clipboard peer and tear down active sessions immediately |
+| `clipboard.send` | `{kind, text?, dataBase64?}` | Explicitly send text or PNG image clipboard item |
+| `clipboard.poll` | `{afterToken?, waitMs?}` | Wait for pending Android receive notification item |
+| `clipboard.consume` | `{token}` | Consume a pending clipboard notification item and wipe RAM buffer |
+| `clipboard.dismiss` | `{token}` | Dismiss a pending clipboard notification item and wipe RAM buffer |
 
 Imports are bounded to 16 MiB. HTTP downloads and delay tests observe their
 context. Summaries expose source hostnames, never source URLs, subscription

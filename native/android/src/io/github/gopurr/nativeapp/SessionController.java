@@ -162,6 +162,21 @@ public final class SessionController {
 
     public void onEngineDispatch(String method, String responseJson) {
         if (method == null || responseJson == null || responseJson.isEmpty()) return;
+        if (method.startsWith("clipboard.")) {
+            try {
+                JSONObject envelope = new JSONObject(responseJson);
+                if (envelope.has("error")) return;
+                JSONObject result = envelope.optJSONObject("result");
+                if (result == null) return;
+                JSONObject status = result.optJSONObject("status");
+                JSONObject target = status != null ? status : result;
+                if (target.has("enabled")) {
+                    boolean active = target.optBoolean("enabled", false) && target.optBoolean("meshRunning", false);
+                    ClipboardBridge.syncPoller(context, active);
+                }
+            } catch (Exception ignored) { }
+            return;
+        }
         boolean isEngineStatus = "engine.status".equals(method);
         boolean isMeshMethod = "mesh.status".equals(method) || "mesh.action".equals(method)
                 || "mesh.services".equals(method) || "mesh.block".equals(method) || "mesh.autoConnect".equals(method);
@@ -194,6 +209,7 @@ public final class SessionController {
         boolean startCommand = false;
         boolean needPermissionPublish = false;
         boolean shouldStopMesh = false;
+        boolean checkClipboard = false;
         GopurrVpnService stopOwner = null;
         synchronized (this) {
             if (!running) {
@@ -209,6 +225,7 @@ public final class SessionController {
                 }
             } else {
                 boolean becameRunning = !meshWanted;
+                checkClipboard = becameRunning;
                 meshWanted = true;
                 if (becameRunning || explicitAction || accessReady) {
                     meshTunnelAttempted = false;
@@ -229,6 +246,16 @@ public final class SessionController {
                     }
                 }
             }
+        }
+        if (!running) {
+            ClipboardBridge.syncPoller(context, false);
+        } else if (checkClipboard) {
+            NativeEngine.QUERIES.execute(() -> {
+                try {
+                    String clipRaw = NativeEngine.get(context).dispatch("{\"method\":\"clipboard.status\"}");
+                    onEngineDispatch("clipboard.status", clipRaw);
+                } catch (Exception ignored) { }
+            });
         }
         if (shouldStopMesh) {
             GopurrVpnService target = stopOwner;

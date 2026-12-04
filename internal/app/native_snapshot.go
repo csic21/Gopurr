@@ -282,6 +282,9 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 			a.loadMeshShortcuts()
 			out["meshShortcuts"] = nativeJSON(a.meshShortcuts)
 			out["meshAccess"] = map[string]any{"ready": a.meshAccessReady(), "error": a.meshRouteError, "preparing": a.meshPreparePending, "prepareError": a.meshPrepareError}
+			if a.clipboard != nil {
+				out["clipboard"] = a.clipboard.Status()
+			}
 		}
 		if page == "settings" || page == "" {
 			steps, running := a.diagnosticSnapshot()

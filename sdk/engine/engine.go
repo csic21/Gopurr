@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"gopurr/internal/clipboard"
 	"gopurr/internal/configyaml"
 	"gopurr/internal/controllerconfig"
 	"gopurr/internal/core"
@@ -66,12 +67,14 @@ type Engine struct {
 	store             *profile.Store
 	mesh              *mesh.Controller
 	meshBackend       mesh.Backend
+	clipboard         *clipboard.Service
 	meshRouteKey      string
 	meshRouteError    string
 	baseRules         []C.Rule
 	baseSubRules      map[string][]C.Rule
 	meshWakeMu        sync.Mutex
 	meshWakeCh        chan struct{}
+	closeCh           chan struct{}
 	home              string
 	port              int
 	mode              string
@@ -127,7 +130,7 @@ func Open(options Options) (*Engine, error) {
 	if err := geodata.Ensure(kernelHome); err != nil {
 		return nil, err
 	}
-	e := &Engine{core: core.New(kernelHome), store: s, home: home, port: port, mode: "rule", vpnFD: -1, delays: map[string]uint16{}, logsDone: make(chan struct{})}
+	e := &Engine{core: core.New(kernelHome), store: s, home: home, port: port, mode: "rule", vpnFD: -1, delays: map[string]uint16{}, logsDone: make(chan struct{}), closeCh: make(chan struct{})}
 	s.SetProxyURL(func() *url.URL {
 		e.mu.Lock()
 		running := e.proxyRunningLocked()
@@ -172,7 +175,11 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
+	if e.closeCh != nil {
+		close(e.closeCh)
+	}
 	meshCtrl := e.mesh
+	clipSvc := e.clipboard
 	e.mu.Unlock()
 	e.CancelPending()
 	// A profile commit can be inside Store's atomic cache/index section after
@@ -181,6 +188,9 @@ func (e *Engine) Close() error {
 	// publishes its result and clears operation under that mutex.
 	e.profileMu.Lock()
 	e.profileMu.Unlock()
+	if clipSvc != nil {
+		clipSvc.Close()
+	}
 	if meshCtrl != nil {
 		_ = meshCtrl.Shutdown()
 	}
@@ -225,6 +235,9 @@ func (e *Engine) Dispatch(ctx context.Context, request []byte) (response []byte)
 // Call's method names and lower-camel-case result fields form API version 1.
 // Changes are serialized; downloads and delay tests run outside the state lock.
 func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	if method == "clipboard.poll" {
+		return e.clipboardPollCall(ctx, params)
+	}
 	if method == "engine.stop" {
 		e.CancelPending()
 	}
@@ -232,6 +245,9 @@ func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage
 	defer unregister()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(method, "clipboard.") {
+		return e.clipboardCall(ctx, method, params)
 	}
 	if method == "profiles.import" || method == "profiles.refresh" {
 		return e.profileNetworkCall(ctx, method, params)

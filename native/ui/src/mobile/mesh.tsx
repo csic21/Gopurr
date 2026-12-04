@@ -111,7 +111,51 @@ export interface MeshProbeResult {
   checked: string;
 }
 
-type MeshTab = "devices" | "sharing" | "settings";
+export interface ClipboardPeer {
+  deviceId: string;
+  name: string;
+  fingerprint: string;
+  online: boolean;
+  blocked: boolean;
+  allowSend: boolean;
+  allowReceive: boolean;
+  pairedAt: string;
+}
+
+export interface ClipboardMeshPeer {
+  deviceId: string;
+  name: string;
+  online: boolean;
+  paired: boolean;
+  blocked: boolean;
+}
+
+export interface ClipboardPairing {
+  role: string;
+  state: string;
+  code?: string;
+  sas?: string;
+  peerId?: string;
+  peerName?: string;
+  expiresAt: string;
+  lockedTill?: string;
+}
+
+export interface ClipboardStatus {
+  enabled: boolean;
+  autoSend: boolean;
+  supportsWatch: boolean;
+  meshRunning: boolean;
+  selfDeviceId?: string;
+  selfFingerprint?: string;
+  peers: ClipboardPeer[];
+  meshPeers: ClipboardMeshPeer[];
+  pairing?: ClipboardPairing | null;
+  lastActivity?: string;
+  error?: string;
+}
+
+type MeshTab = "devices" | "clipboard" | "sharing" | "settings";
 
 const PROBE_PRESETS = [
   { port: "22", label: "SSH · 22" },
@@ -279,6 +323,13 @@ export function MeshPage(props: { onBack: () => void }) {
   const portsSheetOpen = signal(false);
   const portsSheetError = signal("");
   const fallbackAuthNotice = signal("");
+  const clipSnap = signal<ClipboardStatus | null>(null);
+  const clipError = signal("");
+  const pairSheetOpen = signal(false);
+  const pairMode = signal<"host" | "join">("host");
+  const pairPeerId = signal("");
+  const pairCodeInput = signal("");
+  const pairSheetError = signal("");
 
   let disposed = false;
   let requestSeq = 0;
@@ -288,6 +339,17 @@ export function MeshPage(props: { onBack: () => void }) {
   cleanup(() => {
     disposed = true;
   });
+
+  function directionFlags(dir: string): { allowSend: boolean; allowReceive: boolean } {
+    return { allowSend: dir === "both" || dir === "send", allowReceive: dir === "both" || dir === "receive" };
+  }
+
+  function peerDirection(peer: ClipboardPeer): string {
+    if (peer.allowSend && peer.allowReceive) return "both";
+    if (peer.allowSend) return "send";
+    if (peer.allowReceive) return "receive";
+    return "paused";
+  }
 
   function applySnapshot(next: MeshSnapshot): boolean {
     snap.set(next);
@@ -314,13 +376,20 @@ export function MeshPage(props: { onBack: () => void }) {
 
   async function loadStatus() {
     const seq = ++requestSeq;
-    const next = await call<MeshSnapshot>("mesh.status");
+    const [next, clip] = await Promise.all([
+      call<MeshSnapshot>("mesh.status"),
+      call<ClipboardStatus>("clipboard.status").catch(() => null),
+    ]);
     if (disposed || seq !== requestSeq) return;
+    if (clip) clipSnap.set(clip);
     if (applySnapshot(next)) void openLogin();
   }
 
   effect(() => {
-    if (lifecycle() !== "active") return;
+    if (lifecycle() !== "active") {
+      if (!loaded() && !working()) void loadStatus().catch(() => {});
+      return;
+    }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
@@ -497,6 +566,106 @@ export function MeshPage(props: { onBack: () => void }) {
         showToast(nextEnabled ? tr("已开启启动时自动连接", "Auto-connect enabled") : tr("已关闭启动时自动连接", "Auto-connect disabled"));
       }
     });
+  }
+
+  function toggleClipboardEnabled(nextEnabled: boolean) {
+    return mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.enable", { enabled: nextEnabled });
+      if (!disposed) {
+        clipSnap.set(next);
+        haptic(nextEnabled ? "toggleOn" : "toggleOff");
+        showToast(nextEnabled ? tr("已开启共享剪贴板", "Clipboard sharing enabled") : tr("已关闭共享剪贴板", "Clipboard sharing disabled"));
+      }
+    }, false, msg => clipError.set(msg));
+  }
+
+  function sendMobileClipboard() {
+    return mutate(async () => {
+      const payload = await androidCall<{ kind: string; text?: string; dataBase64?: string }>("android.clipboard.read");
+      const next = await call<ClipboardStatus>("clipboard.send", payload);
+      if (!disposed) {
+        clipSnap.set(next);
+        haptic("confirm");
+        showToast(tr("已发送当前剪贴板", "Clipboard sent"));
+      }
+    }, false, msg => clipError.set(msg));
+  }
+
+  function openPairSheet() {
+    pairSheetError.set("");
+    pairCodeInput.set("");
+    pairMode.set("host");
+    const opts = (clipSnap()?.meshPeers ?? []).filter(x => !x.paired && !x.blocked);
+    pairPeerId.set(opts.find(x => x.online)?.deviceId ?? opts[0]?.deviceId ?? "");
+    pairSheetOpen.set(true);
+  }
+
+  function startClipboardPair() {
+    return mutate(async () => {
+      const res = await call<{ status?: ClipboardStatus }>("clipboard.pair.start");
+      if (!disposed && res?.status) clipSnap.set(res.status);
+    }, false, msg => pairSheetError.set(msg));
+  }
+
+  function joinClipboardPair() {
+    const deviceId = pairPeerId().trim();
+    const code = pairCodeInput().trim();
+    if (!deviceId || code.length !== 6) return;
+    return mutate(async () => {
+      const res = await call<{ status?: ClipboardStatus }>("clipboard.pair.join", { deviceId, code });
+      if (!disposed && res?.status) clipSnap.set(res.status);
+    }, false, msg => pairSheetError.set(msg));
+  }
+
+  function confirmClipboardPair() {
+    return mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.pair.confirm");
+      if (!disposed) {
+        clipSnap.set(next);
+        pairSheetOpen.set(false);
+        haptic("confirm");
+        showToast(tr("已完成剪贴板配对", "Clipboard device paired"));
+      }
+    }, false, msg => pairSheetError.set(msg));
+  }
+
+  function cancelClipboardPair() {
+    return mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.pair.cancel");
+      if (!disposed) {
+        clipSnap.set(next);
+        pairSheetOpen.set(false);
+      }
+    }, false, msg => pairSheetError.set(msg));
+  }
+
+  function updateClipboardPeer(deviceId: string, patch: { allowSend?: boolean; allowReceive?: boolean }) {
+    return mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.peer.update", { deviceId, ...patch });
+      if (!disposed) {
+        clipSnap.set(next);
+        haptic("selection");
+      }
+    }, false, msg => clipError.set(msg));
+  }
+
+  async function confirmRemoveClipboardPeer(peer: ClipboardPeer) {
+    const ok = await confirmDialog({
+      title: tr("解除剪贴板信任？", "Unpair clipboard device?"),
+      description: tr(`解除与「${peer.name}」的配对后将立即断开剪贴板同步，需重新配对才能再次互通。`, `Clipboard sync with "${peer.name}" stops immediately. Re-pairing is required to resume.`),
+      confirmLabel: tr("解除信任", "Unpair"),
+      cancelLabel: tr("取消", "Cancel"),
+      destructive: true,
+    });
+    if (!ok || disposed) return;
+    await mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.peer.remove", { deviceId: peer.deviceId });
+      if (!disposed) {
+        clipSnap.set(next);
+        haptic("confirm");
+        showToast(tr("已解除剪贴板配对", "Clipboard device unpaired"));
+      }
+    }, false, msg => clipError.set(msg));
   }
 
   function toggleBlock(id: string, nextBlocked: boolean, fromSheet = false) {
@@ -694,6 +863,11 @@ export function MeshPage(props: { onBack: () => void }) {
       testID: "mesh-tab-devices",
     },
     {
+      id: "clipboard",
+      label: clipSnap()?.enabled ? tr("剪贴板 · 开", "Clip · On") : tr("剪贴板", "Clipboard"),
+      testID: "mesh-tab-clipboard",
+    },
+    {
       id: "sharing",
       label: allowed()
         ? tr("本机共享 · 开", "Sharing · On")
@@ -750,7 +924,7 @@ export function MeshPage(props: { onBack: () => void }) {
           subtitle={tr("首次连接自动关闭入站端口，仍可主动访问其他设备；需要共享本机服务时前往「本机共享」授权端口。", "Inbound ports stay closed on first connect while outbound access works. Authorize explicit ports in Sharing when needed.")}
         />
       </Group>
-    </View>;
+  </View>;
   }
 
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: colors().bg }}>
@@ -914,10 +1088,112 @@ export function MeshPage(props: { onBack: () => void }) {
                   <Icon name="chevronRight" size={16} color={colors().faint} />
                 </View>
               </View>
-            </View>;
+  </View>;
           }}
         </List>
       </View>
+    </If>
+
+    <If when={tab() === "clipboard"}>
+      <Scroll testID="mesh-clipboard-scroll" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }} keyboardShouldPersistTaps="handled">
+        <Group>
+          <GroupRow
+            icon="copy"
+            iconColor={clipSnap()?.enabled ? colors().success : colors().muted}
+            title={tr("共享剪贴板", "Clipboard sharing")}
+            subtitle={tr("收发双方须开启并配对；支持纯文本与图片，不保留历史", "Both sides must enable and pair; text & images, zero history")}
+            trailing={() => <ToggleSwitch
+              testID="mesh-clipboard-enable"
+              checked={!!clipSnap()?.enabled}
+              disabled={busy() || (!status()?.running && !clipSnap()?.enabled)}
+              label={tr("共享剪贴板", "Clipboard sharing")}
+              onChange={next => void toggleClipboardEnabled(next)}
+            />}
+          />
+        </Group>
+
+        <If when={!!clipError() || !!clipSnap()?.error}>
+          <Notice
+            testID="mesh-clipboard-error"
+            tone="danger"
+            text={clipError() || clipSnap()?.error || ""}
+            action={clipError() ? () => <Action quiet size="compact" label={tr("关闭", "Dismiss")} disabled={false} onPress={() => clipError.set("")} /> : undefined}
+          />
+        </If>
+
+        <If when={!!clipSnap()?.enabled}>
+          <View style={{ gap: 8 }}>
+            <Action
+              testID="mesh-clipboard-send"
+              primary
+              full
+              label={tr("发送当前剪贴板", "Send current clipboard")}
+              disabled={busy() || !status()?.running || !(clipSnap()?.peers ?? []).some(x => x.allowSend && x.online && !x.blocked)}
+              onPress={() => void sendMobileClipboard()}
+            />
+            <Action
+              testID="mesh-clipboard-pair"
+              full
+              label={tr("配对新设备…", "Pair device…")}
+              disabled={busy() || !status()?.running}
+              onPress={openPairSheet}
+            />
+            <Label
+              text={tr("也可在其他应用选中文本或图片，通过系统「分享 → Gopurr」直接发送。", "You can also Share text or images to Gopurr from any app.")}
+              muted
+              size={11.5}
+            />
+          </View>
+
+          <If when={!!clipSnap()?.lastActivity}>
+            <Notice testID="mesh-clipboard-activity" tone="info" text={clipSnap()!.lastActivity!} />
+          </If>
+
+          <SectionLabel title={tr("已配对设备", "Paired devices")} trailing={String((clipSnap()?.peers ?? []).length)} />
+          <If when={(clipSnap()?.peers ?? []).length === 0}>
+            <Panel>
+              <Empty
+                icon="copy"
+                title={tr("尚未配对剪贴板设备", "No paired clipboard devices")}
+                description={tr("同网其他设备默认无剪贴板权限。点击上方「配对新设备…」生成 6 位配对码并核对安全校验码。", "Other tailnet devices have no clipboard access by default. Tap Pair device… above to verify a 6-digit code.")}
+              />
+            </Panel>
+          </If>
+          <If when={(clipSnap()?.peers ?? []).length > 0}>
+            <Each of={clipSnap()?.peers ?? []} key={p => p.deviceId}>
+              {peer => <Group>
+                <GroupRow
+                  title={peer().name}
+                  subtitle={[peer().blocked ? tr("组网已封禁", "Blocked") : peer().online ? tr("在线", "Online") : tr("离线", "Offline"), peer().fingerprint].filter(Boolean).join(" · ")}
+                  trailing={() => <Action
+                    testID={`clip-unpair-${peer().deviceId}`}
+                    quiet
+                    size="compact"
+                    danger
+                    label={tr("解除", "Unpair")}
+                    disabled={busy()}
+                    onPress={() => void confirmRemoveClipboardPeer(peer())}
+                  />}
+                />
+                <View style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
+                  <Segmented
+                    testIDPrefix={`clip-dir-${peer().deviceId}`}
+                    value={peerDirection(peer())}
+                    disabled={busy()}
+                    onChange={v => void updateClipboardPeer(peer().deviceId, directionFlags(v))}
+                    items={[
+                      { id: "both", label: tr("双向", "Two-way") },
+                      { id: "send", label: tr("仅发给它", "Send") },
+                      { id: "receive", label: tr("仅接收它", "Receive") },
+                      { id: "paused", label: tr("暂停", "Paused") },
+                    ]}
+                  />
+                </View>
+              </Group>}
+            </Each>
+          </If>
+        </If>
+      </Scroll>
     </If>
 
     <If when={tab() === "sharing"}>
@@ -1255,6 +1531,112 @@ export function MeshPage(props: { onBack: () => void }) {
           disabled={busy()}
         />
       </View>
+    </BottomSheet>
+    <BottomSheet
+      testID="mesh-clip-pair-sheet"
+      closeTestID="mesh-clip-pair-close"
+      open={pairSheetOpen()}
+      onClose={() => {
+        pairSheetOpen.set(false);
+        pairSheetError.set("");
+        if (clipSnap()?.pairing) void cancelClipboardPair();
+      }}
+      scrollable
+      title={tr("配对剪贴板设备", "Pair clipboard device")}
+      subtitle={tr("仅在两端核对一致的安全校验码后才会互相授权", "Trust is granted only after both sides verify the same security code")}
+      error={pairSheetError()}
+      footer={() => {
+        const pairing = clipSnap()?.pairing;
+        if (pairing?.state === "confirming") {
+          return <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <Action label={tr("取消", "Cancel")} disabled={busy()} onPress={() => void cancelClipboardPair()} />
+            <Action testID="mesh-clip-pair-confirm" primary label={tr("确认信任", "Confirm trust")} disabled={busy()} onPress={() => void confirmClipboardPair()} />
+          </View>;
+        }
+        if (pairMode() === "join") {
+          return <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <Action label={tr("取消", "Cancel")} disabled={busy()} onPress={() => pairSheetOpen.set(false)} />
+            <Action testID="mesh-clip-pair-join" primary label={tr("发起配对", "Join pairing")} disabled={busy() || !pairPeerId() || pairCodeInput().trim().length !== 6} onPress={() => void joinClipboardPair()} />
+          </View>;
+        }
+        return <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <If when={!!pairing?.code}>
+            <Action label={tr("取消配对", "Cancel pairing")} disabled={busy()} onPress={() => void cancelClipboardPair()} />
+          </If>
+          <Action label={tr("关闭", "Close")} disabled={busy()} onPress={() => pairSheetOpen.set(false)} />
+          <If when={!pairing?.code}>
+            <Action testID="mesh-clip-pair-start" primary label={tr("生成配对码", "Generate code")} disabled={busy()} onPress={() => void startClipboardPair()} />
+          </If>
+        </View>;
+      }}>
+      <If when={clipSnap()?.pairing?.state === "confirming"}>
+        <View style={{ gap: 12 }}>
+          <Label text={tr("即将信任设备：", "Confirming trust with: ") + (clipSnap()?.pairing?.peerName || clipSnap()?.pairing?.peerId || "")} bold size={13} />
+          <Panel padding={16} gap={6} style={{ alignItems: "center" }}>
+            <Label text={tr("安全校验码（SAS）", "Security verification code (SAS)")} muted size={12} />
+            <Text testID="mesh-clip-sas" style={{ fontSize: 28, fontWeight: "700", letterSpacing: 6, color: colors().accent, fontVariant: "tabular-nums" }}>{clipSnap()?.pairing?.sas ?? ""}</Text>
+          </Panel>
+          <Label text={tr("请核对两台设备显示的 6 位安全校验码完全一致，再点击「确认信任」。", "Verify both devices show the exact same 6-digit code before confirming trust.")} muted size={12} />
+        </View>
+      </If>
+      <If when={clipSnap()?.pairing?.state !== "confirming"}>
+        <View style={{ gap: 12 }}>
+          <Segmented
+            value={pairMode()}
+            onChange={v => { pairMode.set(v as "host" | "join"); pairSheetError.set(""); }}
+            items={[
+              { id: "host", label: tr("生成配对码", "Generate code"), testID: "mesh-clip-mode-host" },
+              { id: "join", label: tr("输入配对码", "Enter code"), testID: "mesh-clip-mode-join" },
+            ]}
+          />
+          <If when={pairMode() === "host"}>
+            <If when={!!clipSnap()?.pairing?.code}>
+              <Panel padding={16} gap={6} style={{ alignItems: "center" }}>
+                <Label text={tr("一次性配对码（5 分钟有效）", "One-time pairing code (5 min TTL)")} muted size={12} />
+                <Text testID="mesh-clip-code" style={{ fontSize: 28, fontWeight: "700", letterSpacing: 6, color: colors().text, fontVariant: "tabular-nums" }}>{clipSnap()?.pairing?.code ?? ""}</Text>
+              </Panel>
+            </If>
+            <Label
+              text={clipSnap()?.pairing?.code
+                ? tr("在另一台 Gopurr 设备进入「组网 → 剪贴板 → 配对新设备…」输入以上 6 位数字。", "Enter this 6-digit code in Clipboard → Pair device… on your other Gopurr device.")
+                : tr("生成一次性 6 位配对码，仅允许同一组网内的另一台 Gopurr 设备连接配对。", "Generate a one-time 6-digit pairing code for another Gopurr device on your tailnet.")}
+              muted
+              size={12}
+            />
+          </If>
+          <If when={pairMode() === "join"}>
+            <View style={{ gap: 8 }}>
+              <Label text={tr("选择目标设备", "Select target device")} bold size={12} muted />
+              <If when={(clipSnap()?.meshPeers ?? []).filter(x => !x.paired && !x.blocked).length === 0}>
+                <Notice tone="info" text={tr("当前没有可配对的其他组网设备", "No unpaired mesh devices available")} />
+              </If>
+              <If when={(clipSnap()?.meshPeers ?? []).filter(x => !x.paired && !x.blocked).length > 0}>
+                <Group>
+                  <Each of={(clipSnap()?.meshPeers ?? []).filter(x => !x.paired && !x.blocked)} key={d => d.deviceId}>
+                    {d => <GroupRow
+                      testID={`mesh-clip-pick-${d().deviceId}`}
+                      title={d().name}
+                      subtitle={d().online ? tr("在线", "Online") : tr("离线", "Offline")}
+                      value={pairPeerId() === d().deviceId ? tr("已选", "Selected") : undefined}
+                      valueTone="accent"
+                      onPress={() => pairPeerId.set(d().deviceId)}
+                    />}
+                  </Each>
+                </Group>
+              </If>
+            </View>
+            <Field
+              label={tr("6 位配对码", "6-digit pairing code")}
+              testID="mesh-clip-code-input"
+              value={pairCodeInput()}
+              onChange={v => pairCodeInput.set(v.replace(/\D/g, "").slice(0, 6))}
+              placeholder="123456"
+              keyboardType="number-pad"
+              disabled={busy()}
+            />
+          </If>
+        </View>
+      </If>
     </BottomSheet>
   </View>;
 }

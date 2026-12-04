@@ -107,10 +107,14 @@ func (a *App) shutdownWork() func() shutdownResult {
 	}
 	kernel, updates, stopUpdates := a.k, a.softwareUpdates, a.stopSoftwareUpdates
 	meshClient := a.meshClient
+	clip := a.clipboard
 	return func() (result shutdownResult) {
 		// Leave the web listener up until the process exits. If cleanup fails
 		// and the app stays open, remote access must keep working.
 		if keepService && applied {
+			if clip != nil {
+				clip.Close()
+			}
 			if meshClient != nil {
 				if err := meshClient.Shutdown(); err != nil {
 					result.err = fmt.Errorf(tr("无法关闭组网入站访问，应用保持运行: %w"), err)
@@ -152,6 +156,9 @@ func (a *App) shutdownWork() func() shutdownResult {
 			if result.err = proxy.Close(); result.err != nil {
 				return
 			}
+		}
+		if clip != nil {
+			clip.Close()
 		}
 		if meshClient != nil {
 			if err := meshClient.Shutdown(); err != nil {

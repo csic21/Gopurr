@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"gopurr/internal/clipboard"
 	"gopurr/internal/mesh"
 	"gopurr/internal/patch"
 	"gopurr/internal/profile"
@@ -123,6 +124,15 @@ func (e *Engine) ensureMeshLocked() *mesh.Controller {
 		journal = filepath.Join(e.home, "mesh.json")
 	}
 	e.mesh = mesh.New(backend, journal, e.onMeshUpdate)
+	if e.clipboard == nil {
+		if tr, ok := backend.(clipboard.Transport); ok {
+			dir := ""
+			if e.home != "" {
+				dir = filepath.Join(e.home, "tailnet")
+			}
+			e.clipboard = clipboard.New(dir, tr, nil, nil)
+		}
+	}
 	return e.mesh
 }
 
@@ -138,11 +148,19 @@ func (e *Engine) onMeshUpdate() {
 	e.meshWakeMu.Unlock()
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed {
+		e.mu.Unlock()
 		return
 	}
 	e.syncLiveMeshRoutesLocked()
+	clip := e.clipboard
+	meshCtrl := e.mesh
+	e.mu.Unlock()
+
+	if clip != nil && meshCtrl != nil {
+		running := meshCtrl.Snapshot().Status.Running
+		go clip.OnMeshStateChanged(running)
+	}
 }
 
 func (e *Engine) meshNotifyChan() chan struct{} {

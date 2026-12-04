@@ -1,15 +1,15 @@
-Gopurr 0.6.77 升级原生界面运行时至 NSH 0.8.0，优化桌面更新重启时的网络连续性，并修复手机端内置组网掉线自愈问题。
+Gopurr 0.6.78 新增基于内置 Tailscale 组网的 macOS / Windows / Android 跨平台端到端加密「共享剪贴板」，支持纯文本与图片、零历史留存与按设备独立同步方向控制，并同步完善项目与协议文档。
 
-- 原生运行时升级至 NSH 0.8.0（`9a8afff`）：精简 Windows Rust 依赖并带来托盘 GPU 缓存释放、局部脏矩形重绘、Android 离屏 FBO 裁剪及跨平台列表与样式性能提升，修复新版本弹窗自动聚焦环并同步更新桌面与移动 UI 测试。
-- 桌面更新重启不断连：已安装系统服务（macOS / Windows）在点击更新重启期间继续运行，系统代理通过单所有者 30 秒限时租约安全移交给新启动进程，避免新旧守护进程互抢或残留。
-- 手机（Android）组网自愈：修复 Wi-Fi 与移动网络切换时旧网络 `onLost` 竞态误清绑定，在切网、VPN 状态变化与休眠唤醒后防抖重绑内置 `tsnet` 并同步刷新路由，同时支持仅组网（`meshOnly`）隧道被系统回收后自动重连。
+- 跨平台端到端加密「共享剪贴板」：仅经由内置组网保留端口 `41690/tcp` 在已配对的 Gopurr 设备间直连（不暴露至本机回环或局域网），默认关闭、收发双方均须开启并完成 6 位一次性配对码与 6 位 SAS 安全校验码核对。
+- 纯文本 + 图片与按设备方向控制：支持 UTF-8 文本（≤ 1 MiB）与标准化 PNG 图片（≤ 10 MiB），每台已配对设备可直接切换「双向同步 / 仅发给它 / 仅接收它 / 暂停」并随时解除信任；自动跳过密码管理器敏感条目，不保留剪贴板历史且使用后立即清零内存明文。
+- Android 隐私接收与分享发送：支持应用内发送当前剪贴板或从系统「分享 → Gopurr」发送文本/图片；后台推送通过隐藏正文的 `VISIBILITY_PRIVATE` 隐私通知提供一键复制与 60 秒自动销毁。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.77-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.77-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.77-android-arm64-v8a.apk`。
-- Android x86_64：`gopurr-0.6.77-android-x86_64.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.78-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.78-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.78-android-arm64-v8a.apk`。
+- Android x86_64：`gopurr-0.6.78-android-x86_64.apk`。
 
 也可在应用内检查更新。
 

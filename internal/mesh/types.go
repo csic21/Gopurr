@@ -13,6 +13,11 @@ const (
 	DevicesURL  = "https://login.tailscale.com/admin/machines"
 	PolicyURL   = "https://login.tailscale.com/admin/acls"
 	ApprovalURL = "https://login.tailscale.com/admin/settings/device-management"
+
+	// ClipboardPort is the internal userspace tsnet port reserved for Gopurr's
+	// E2EE clipboard sharing. It is never forwarded to loopback or exposed by
+	// user-configured local services.
+	ClipboardPort uint16 = 41690
 )
 
 type Device struct {

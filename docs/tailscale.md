@@ -52,6 +52,18 @@ Android 手机端通过 `sdk/engine` 共用 `internal/mesh`，底层经由 `dial
 
 支持按虚拟 IP 访问 TCP / UDP；内嵌节点不把其虚拟 IP 分配到宿主系统网卡。不提供局域网广播/多播发现、系统 ICMP 转发、子网中继或出口节点。Tailscale 节点自身可能回应网络诊断，但不能据此判断本机服务已经开放。MagicDNS 不接管系统解析，当前入口使用设备 IP。
 
+## 共享剪贴板
+
+跨平台共享剪贴板（macOS / Windows / Android）完全复用内置 `tsnet` 节点并在组网内部保留端口 `ClipboardPort`（`41690/tcp`）通信；该端口在 `internal/mesh` 端口校验中始终保留，不经由本机 `127.0.0.1` 或 LAN 网卡监听，仅接受官方组网内已鉴权设备（`WhoIs` 校验 `DeviceID`）连入，不与本机共享服务开关混淆。
+
+安全与零留存约束：
+
+- **身份与配对绑定**：首次启用生成设备级 Ed25519 长期身份密钥（`tailnet/clipboard-identity.json`）与可信设备列表（`tailnet/clipboard-trust.json`，连同 `tailnet/clipboard-config.json` 均受 `backup` 严格白名单隔离，不进入配置导出与备份）。其他同网设备默认没有任何发送/接收权限；配对需要 6 位一次性配对码（5 分钟有效、连续 3 次验证失败立即锁定作废），双方完成 X25519 密钥协商后还须核对一致的 6 位安全校验码（SAS）才会互相写入信任列表。
+- **端到端加密与防重放**：应用载荷使用双方 Ed25519 公钥与临时 X25519 ECDH 经过 HKDF-SHA256 派生的会话密钥，通过 ChaCha20-Poly1305 AEAD 分帧加密并绑定发送方/接收方 `DeviceID` 与单调递增序号防重放。
+- **收发双向开关与即时撤销**：默认关闭，收发双方必须同时开启「共享剪贴板」且在各自信任列表启用对方发送/接收权限；用户封禁设备、解除信任、关闭共享剪贴板或断开组网时，同步撤销所有活跃剪贴板会话连接。
+- **零历史与明文即焚**：支持 UTF-8 纯文本（≤ 1 MiB）及标准化 PNG 图片（≤ 10 MiB、≤ 8192×8192 px；桌面按平台转换 CF_DIB / NSPasteboard 图像，Android 通过临时内存 `ClipboardImageProvider` 授权 `Uri`），不设剪贴板历史列表、不写磁盘快照、不在日志记录剪贴板正文；所有明文与图像字节切片在使用或超时后立即调用 `clear(...)` 清零。
+- **系统敏感内容过滤与 Android 隐私接收**：macOS/Windows 自动识别并跳过密码管理器标记的隐私/排除历史类型（如 `org.nspasteboard.ConcealedType`、`ExcludeClipboardContentFromMonitorProcessing` 等）；Android 后台收到剪贴板后仅暂存于受限单条内存槽位，并以 `VISIBILITY_PRIVATE`（锁屏隐藏正文）通知提供一键「复制」与「忽略」，点击完成或 60 秒超时后自动销毁通知与内存载荷。
+
 ## 验证范围
 
 本地测试覆盖真实 mihomo 出站与内置桥互通、错误密钥和未知设备拒绝、真实 loopback TCP / UDP 服务转发、端口和协议约束、未知身份拒绝、设备封禁、已有流立即撤销、短连接记录、重启默认关闭、私有密钥存储与坏文件拒绝，以及路由、引导、取消恢复、网络准备回滚、快捷交接文件、地址更新、自动连接偏好和 UI 交互。测试的身份 API 使用本地夹具；不登录真实 Tailscale 账号、不改变系统代理或真实 TUN。

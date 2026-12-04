@@ -2,7 +2,7 @@ import type {
   Group, ParsedProxyNode, ParseFailure, ParseResult, Profile,
   ProxyEditorGroup, ProxyEditorNode, ProxyEditorPayload, ProxyEdits, Status, Transport,
 } from "./client";
-import type { MeshDevice, MeshService, MeshSnapshot } from "./mobile/mesh";
+import type { ClipboardStatus, MeshDevice, MeshService, MeshSnapshot } from "./mobile/mesh";
 
 function emptyMeshDevice(): MeshDevice {
   return { id: "", name: "", dnsName: "", os: "", owner: "", login: "", ips: [], tags: [], online: false, active: false, lastSeen: "", path: "" };
@@ -172,6 +172,34 @@ export function fixtureTransport(empty = false): Transport {
     managed: false, started: false, busy: false, action: "", autoConnect: false, accessReady: false, error: "", monitorError: "", updated: "2026-11-07T08:35:00Z",
     status: { installed: true, official: true, running: false, shieldsKnown: true, shieldsUp: true, state: "Stopped", version: "1.0.0", authURL: "", tailnet: "", self: emptyMeshDevice(), peers: [], services: [], blocked: [], health: [] },
     visits: [],
+  };
+  const clip: ClipboardStatus = {
+    enabled: false,
+    autoSend: false,
+    supportsWatch: false,
+    meshRunning: false,
+    selfDeviceId: "self-android",
+    selfFingerprint: "9F8E-7D6C-5B4A-3210",
+    peers: [],
+    meshPeers: [],
+    pairing: null,
+    lastActivity: "",
+    error: "",
+  };
+  const syncClipPeers = () => {
+    clip.meshRunning = mesh.status.running;
+    clip.meshPeers = mesh.status.peers.map(p => ({
+      deviceId: p.id,
+      name: p.name,
+      online: p.online,
+      paired: clip.peers.some(tp => tp.deviceId === p.id),
+      blocked: mesh.status.blocked.includes(p.id),
+    }));
+    for (const tp of clip.peers) {
+      const mp = mesh.status.peers.find(p => p.id === tp.deviceId);
+      tp.online = mesh.status.running && !!mp?.online;
+      tp.blocked = mesh.status.blocked.includes(tp.deviceId);
+    }
   };
 
   const syncMeshSummary = () => {
@@ -615,6 +643,66 @@ export function fixtureTransport(empty = false): Transport {
         }
         return { deviceId: id, state: "connected", message: "TCP 端口已连接；尚未验证服务类型、授权或登录", port, checked };
       }
+      case "clipboard.status":
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      case "clipboard.enable":
+        clip.enabled = !!params.enabled;
+        if (!clip.enabled) {
+          clip.pairing = null;
+          clip.lastActivity = "";
+        }
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      case "clipboard.pair.start":
+        clip.pairing = { role: "host", state: "waiting", code: "482913", expiresAt: "2026-12-04T11:30:00Z" };
+        syncClipPeers();
+        return { pairing: clip.pairing, status: JSON.parse(JSON.stringify(clip)) };
+      case "clipboard.pair.join": {
+        const target = mesh.status.peers.find(p => p.id === params.deviceId);
+        clip.pairing = { role: "joiner", state: "confirming", sas: "739204", peerId: String(params.deviceId), peerName: target?.name ?? String(params.deviceId), expiresAt: "2026-12-04T11:30:00Z" };
+        syncClipPeers();
+        return { pairing: clip.pairing, status: JSON.parse(JSON.stringify(clip)) };
+      }
+      case "clipboard.pair.confirm": {
+        if (clip.pairing?.peerId && !clip.peers.some(x => x.deviceId === clip.pairing!.peerId)) {
+          clip.peers.push({
+            deviceId: clip.pairing.peerId,
+            name: clip.pairing.peerName || clip.pairing.peerId,
+            fingerprint: "A1B2-C3D4-E5F6-7890",
+            online: true,
+            blocked: false,
+            allowSend: true,
+            allowReceive: true,
+            pairedAt: "2026-12-04T11:15:00Z",
+          });
+        }
+        clip.pairing = null;
+        clip.lastActivity = "已与 MacBook Pro 建立加密信任（无历史留存）";
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      }
+      case "clipboard.pair.cancel":
+        clip.pairing = null;
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      case "clipboard.peer.update": {
+        const peer = clip.peers.find(x => x.deviceId === params.deviceId);
+        if (peer) {
+          if (typeof params.allowSend === "boolean") peer.allowSend = params.allowSend;
+          if (typeof params.allowReceive === "boolean") peer.allowReceive = params.allowReceive;
+        }
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      }
+      case "clipboard.peer.remove":
+        clip.peers = clip.peers.filter(x => x.deviceId !== params.deviceId);
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
+      case "clipboard.send":
+        clip.lastActivity = params.kind === "image" ? "已发送图片（12.0 KiB）" : "已发送文本（14 B）";
+        syncClipPeers();
+        return JSON.parse(JSON.stringify(clip));
       default: throw new Error(`Unknown fixture method: ${method}`);
     }
   };

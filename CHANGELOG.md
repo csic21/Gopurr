@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.78
+
+- 新增跨平台端到端加密「共享剪贴板」（macOS / Windows / Android）：完全复用内置 Tailscale 组网保留端口 `41690/tcp` 在已配对的 Gopurr 设备之间直连（不暴露至 `127.0.0.1` 或 LAN 网卡，且与「本机共享」端口策略解耦）。默认全关闭，收发双方均须手动开启，并通过一次性 6 位配对码（3 次失败锁定）与 6 位安全校验码（SAS）双向确认后才会授予信任。
+- 安全、隐私与双向方向控制：每台已配对设备支持直觉化的发送/接收方向切换（双向同步 / 仅发给它 / 仅接收它 / 暂停）及随时解除信任（封禁、取消信任或断开组网时同步断开会话）；载荷经 Ed25519 + 临时 X25519 + HKDF-SHA256 + ChaCha20-Poly1305 AEAD 分帧加密并带单调递增序号防重放；支持 UTF-8 纯文本（≤ 1 MiB）与标准化 PNG 图片（≤ 10 MiB），自动跳过系统密码管理器敏感条目（`org.nspasteboard.ConcealedType`、`ExcludeClipboardContentFromMonitorProcessing` 等），不保留剪贴板历史、不写入备份包且使用后立即清零内存明文。
+- Android 适配：支持前台点击发送系统剪贴板、从任意应用通过系统「分享 → Gopurr」直接发送文本或图片，以及后台通过 `VISIBILITY_PRIVATE` 隐私通知（隐藏正文预览，支持一键「复制」/「忽略」与 60 秒自动失效销毁）和纯内存 `ClipboardImageProvider` 接收文本与图片。
+- 同步修订文档：补全移动端内置组网、`meshOnly` 自愈隧道、节点/策略组编辑器、NSH 0.8.0 与共享剪贴板协议说明。
+
 ## 0.6.77
 
 - 升级原生界面运行时至 NSH 0.8.0（`9a8afff`）：同步升级 macOS Catalyst、Windows Win32 与 Android SDK/工具链；精简 Windows 宿主 `nsh-platform-windows` 默认特性为 `["js", "svg"]`（锁定依赖由 480 个降至 318 个），自动引入 Win32 托盘隐藏释放 GPU 缓存、局部脏矩形重绘、Android 单图元跳过离屏 FBO 与跨平台核心性能改进；将非输入框控件切换至 `focusVisibleStyle` 修复弹窗默认蓝框，修正 `DesktopMesh`/`App` 交互测试并拆分桌面截图步骤脚本。

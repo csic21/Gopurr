@@ -45,6 +45,11 @@ type Embedded struct {
 	policy      accessPolicy
 	allow       bool   // never persisted; false before any network activity
 	accessEpoch uint64 // invalidates pending grants whenever access is revoked
+	clipAllow   bool
+	clipEpoch   uint64
+	clipHandler func(peer Device, conn net.Conn)
+	clipRevoke  func(deviceID string)
+	clipConns   map[net.Conn]string
 	node        *nodeSession
 	visits      []Visit
 	flows       map[*accessFlow]bool
@@ -65,6 +70,8 @@ type nodeSession struct {
 	peers    map[netip.Addr]bool
 	routeIPs map[netip.Addr]bool // session-only guards, including temporarily unavailable peers
 	devices  map[string]Device
+	selfDev  Device
+	running  bool
 	self     map[netip.Addr]bool
 	sockets  map[*trackedConn]bool
 	packet   net.PacketConn
@@ -81,7 +88,7 @@ type accessFlow struct {
 }
 
 func NewEmbedded(dir string, reserved func(uint16) bool) *Embedded {
-	b := &Embedded{dir: dir, flows: map[*accessFlow]bool{}, pending: make(chan struct{}, 128), reserved: reserved}
+	b := &Embedded{dir: dir, flows: map[*accessFlow]bool{}, clipConns: map[net.Conn]string{}, pending: make(chan struct{}, 128), reserved: reserved}
 	b.initErr = securefs.PrivateDir(dir)
 	if b.initErr != nil {
 		return b
@@ -181,7 +188,7 @@ func (b *Embedded) Read(ctx context.Context) (Status, error) {
 			// new dials until the current network map is available again.
 			peers = map[netip.Addr]bool{}
 		}
-		n.peers, n.self, n.devices = peers, self, devices
+		n.peers, n.self, n.devices, n.selfDev, n.running = peers, self, devices, s.Self, s.Running
 		s.ShieldsUp = !b.allow
 		b.sessionRoutesLocked(n, &s)
 	}
@@ -247,6 +254,9 @@ func (b *Embedded) Connect(ctx context.Context) (auth string, retErr error) {
 		},
 		Logf: func(string, ...any) {}, UserLogf: func(string, ...any) {}}
 	n.server.RegisterFallbackTCPHandler(func(src, dst netip.AddrPort) (func(net.Conn), bool) {
+		if dst.Port() == ClipboardPort {
+			return func(c net.Conn) { b.handleClipboardInbound(n, src, dst, c) }, true
+		}
 		return func(c net.Conn) { b.forward(n, "tcp", src, dst, c) }, true
 	})
 	n.server.RegisterFallbackUDPHandler(func(src, dst netip.AddrPort) (func(nettype.ConnPacketConn), bool) {
@@ -325,8 +335,7 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 	}
 	if !allow {
 		b.blockLocked("")
-	}
-	if allow {
+	} else {
 		b.blockLocked("")
 		if n == nil || len(b.policy.Services) == 0 || b.initErr != nil {
 			b.mu.Unlock()
@@ -334,6 +343,7 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 		}
 	}
 	epoch := b.accessEpoch
+	shields := !(allow || b.clipAllow)
 	b.mu.Unlock()
 	if n == nil {
 		return nil
@@ -344,23 +354,30 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 			return errors.New(localize.Text("组网尚未连接，访问保持关闭"))
 		}
 	}
-	prefs, err := n.lc.EditPrefs(ctx, safePrefs(true, !allow))
-	if err != nil || prefs.ShieldsUp != !allow {
+	prefs, err := n.lc.EditPrefs(ctx, safePrefs(true, shields))
+	if err != nil || prefs.ShieldsUp != shields {
 		return errors.New(localize.Text("内置组网设置未确认，访问保持关闭"))
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.node != n {
+		b.mu.Unlock()
 		return errors.New(localize.Text("组网已断开"))
 	}
 	if allow {
 		if err := ctx.Err(); err != nil {
+			b.mu.Unlock()
 			return err
 		}
 		if b.accessEpoch != epoch {
+			b.mu.Unlock()
 			return errors.New(localize.Text("组网访问授权已撤销，请重新确认"))
 		}
 		b.allow = true
+	}
+	wantShields := !(b.allow || b.clipAllow)
+	b.mu.Unlock()
+	if wantShields != shields {
+		_, _ = n.lc.EditPrefs(ctx, safePrefs(true, wantShields))
 	}
 	return nil
 }
@@ -369,11 +386,34 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 func (b *Embedded) BlockNow() { b.mu.Lock(); b.blockLocked(""); b.mu.Unlock() }
 func (b *Embedded) BlockDeviceNow(id string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !slices.Contains(b.policy.Blocked, id) {
 		b.policy.Blocked = append(b.policy.Blocked, id)
 	}
 	b.blockLocked(id)
+	toClose := b.closeClipboardLocked(id)
+	revoke := b.clipRevoke
+	b.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+	if revoke != nil {
+		revoke(id)
+	}
+}
+
+func (b *Embedded) closeClipboardLocked(deviceID string) []net.Conn {
+	b.clipEpoch++
+	if deviceID == "" {
+		b.clipAllow = false
+	}
+	var toClose []net.Conn
+	for c, id := range b.clipConns {
+		if deviceID == "" || id == deviceID {
+			delete(b.clipConns, c)
+			toClose = append(toClose, c)
+		}
+	}
+	return toClose
 }
 
 func (b *Embedded) blockLocked(deviceID string) {
@@ -398,6 +438,7 @@ func (b *Embedded) Disconnect(context.Context) error {
 	b.mu.Lock()
 	n := b.node
 	b.blockLocked("")
+	toClose := b.closeClipboardLocked("")
 	b.node = nil
 	if n != nil {
 		n.cancel()
@@ -412,6 +453,9 @@ func (b *Embedded) Disconnect(context.Context) error {
 		}
 	}
 	b.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
 	if n != nil && n.server != nil {
 		return n.server.Close()
 	}
@@ -443,24 +487,32 @@ func (b *Embedded) SetDeviceBlocked(_ context.Context, id string, blocked bool) 
 		return errors.New(localize.Text("无效的设备标识"))
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	next := b.policy
 	next.Blocked = slices.Clone(next.Blocked)
+	var revoke func(string)
+	var toClose []net.Conn
 	if blocked {
 		b.blockLocked(id)
+		toClose = b.closeClipboardLocked(id)
+		revoke = b.clipRevoke
 		if !slices.Contains(next.Blocked, id) {
 			next.Blocked = append(next.Blocked, id)
 		}
 	} else {
 		next.Blocked = slices.DeleteFunc(next.Blocked, func(s string) bool { return s == id })
 	}
-	if err := b.savePolicyLocked(next); err != nil {
-		if blocked {
-			b.policy.Blocked = next.Blocked
-		} // fail closed even if storage is unavailable
-		return err
+	err := b.savePolicyLocked(next)
+	if err != nil && blocked {
+		b.policy.Blocked = next.Blocked // fail closed even if storage is unavailable
 	}
-	return nil
+	b.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.Close()
+	}
+	if blocked && revoke != nil {
+		revoke(id)
+	}
+	return err
 }
 
 func (b *Embedded) savePolicyLocked(next accessPolicy) error {
@@ -513,6 +565,9 @@ func (b *Embedded) permittedLocked(n *nodeSession, protocol string, src, dst net
 }
 
 func (b *Embedded) reservedLocked(port uint16) bool {
+	if port == ClipboardPort {
+		return true
+	}
 	if b.reserved != nil && b.reserved(port) {
 		return true
 	}
