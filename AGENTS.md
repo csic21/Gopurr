@@ -22,7 +22,7 @@ criterion for this project.
   `logo.svg` as its flat companion and `tray.svg` as the menu-bar source.
   Regenerate runtime PNGs and the icon preview when those sources change.
 - Render and inspect the affected pages at 1060×720 and 840×560. For shared theme
-  or navigation changes, review all seven pages, editors and dialogs.
+  or navigation changes, review all eight pages, editors and dialogs.
 - Check key controls, long text, hover, selected and disabled states. Keep system
   proxy and TUN controls visible in the minimum overview window.
 - Verify actual screenshots before declaring UI work complete; passing tests and

@@ -4,7 +4,7 @@
 
 ## 正式入口
 
-`make bundle` 和 `scripts/release -platform darwin/arm64` 使用 NSH / Mac Catalyst 八页窗口，后台沿用现有菜单栏、快捷键、独立内核、特权服务和恢复事务。Windows 发布入口保持原桌面。
+`make bundle` 和 `scripts/release -platform darwin/arm64` 使用 NSH / Mac Catalyst 八页窗口，后台沿用现有菜单栏、快捷键、独立内核、特权服务和恢复事务。（注：Windows 正式发布现已同步切换至 NSH，见 [Windows 验收记录](WINDOWS_MIGRATION.md)。）
 
 正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 12 部署下限。独立预览 `make native-bundle` 仍生成 `bin/native/Gopurr Native.app`，使用独立身份与数据目录。
 

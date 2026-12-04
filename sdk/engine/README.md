@@ -32,18 +32,28 @@ either `result` or `error: {code, message}`. Fields use lower camel case.
 | `engine.start` | none | Start selected profile; idempotent if already running |
 | `engine.stop` | none | Disconnect and release owned listeners |
 | `engine.mode` | `{mode: "rule" \| "global" \| "direct"}` | Status |
-| `engine.tunnelPlan` | `{appScope?: {mode, packages}}` | Versioned TUN plan and opaque token |
+| `engine.tunnelPlan` | `{appScope?: {mode, packages}, backgroundMesh?}` | Versioned TUN plan and opaque token |
 | `profiles.list` | none | `{active, profiles}` |
 | `profiles.import` | `{name?, url}` or `{name?, yaml}` | Profile summary |
+| `profiles.createLocal` | `{name?}` | Create a local-only profile when no subscriptions exist |
 | `profiles.activate` | `{id}` | Load selected profile and start local core |
 | `profiles.editor` | `{id}` | `{id, name, url, kind}` for an explicit source editor |
 | `profiles.update` | `{id, name?, url?}` | Saved source metadata; does not download |
 | `profiles.refresh` | `{id}` | Download and validate, then atomically save |
 | `profiles.delete` | `{id}` | Delete a stopped or inactive profile |
 | `proxies.groups` | none | `{groups, preview?, incomplete?}` in configuration order; stopped engines return saved-node previews |
+| `proxies.parse` | `{text}` | Parse multi-protocol VPS share links, Base64, or Clash YAML for preview |
+| `proxies.editor` / `proxies.save` | `{id?}` / `{id?, ...}` | Read and save structured node and policy-group edits |
 | `proxies.select` | `{group, member}` | `{ok: true}` |
 | `proxies.delay` | `{name, url?}` | `{name, delay}` in milliseconds |
 | `logs.list` | none | `{logs}`; latest 300 entries |
+| `mesh.status` | none | Built-in Tailscale mesh status, peers, services and visits |
+| `mesh.action` | `{action}` | Connect, login, disconnect or refresh built-in mesh |
+| `mesh.services` | `{services, enabled}` | Authorize or disable inbound mesh forwarded ports |
+| `mesh.block` | `{id, blocked}` | Block or unblock a mesh peer locally |
+| `mesh.autoConnect` | `{enabled}` | Persist auto-connect preference for mesh |
+| `mesh.probe` | `{id, port, protocol?}` | Probe connectivity to a mesh peer port |
+| `mesh.networkChanged` | `{...}` | Notify embedded `tsnet` of OS network or Doze/wake changes |
 
 Imports are bounded to 16 MiB. HTTP downloads and delay tests observe their
 context. Summaries expose source hostnames, never source URLs, subscription
@@ -118,15 +128,18 @@ silently resetting routing. This file stores no source URLs or node credentials.
 
 ## Android tunnel plan
 
-`engine.tunnelPlan` returns `version: 1`, `token`, `mtu`, CIDR `addresses`, CIDR
-`routes`, `dnsServers`, `ipv6`, `appScope` and `excludeSelf`. Android builds its
-system VPN from that object, then attaches the fd with
-`GopurrStartVPNWithPlan(handle, fd, protector, token)`. Go constructs its TUN
-from the exact saved plan. The token binds the active profile, source/override
-revision and routing mode; stale plans fail before fd duplication or teardown.
-Stop and committed source changes invalidate a pending plan. A repeated start
-of the already attached plan is idempotent. Legacy `StartVPN` remains available
-with the default all-app scope.
+`engine.tunnelPlan` accepts optional `backgroundMesh: true` when the proxy VPN
+is off so Android can build a standalone split-tunnel (`meshOnly: true` in the
+returned plan) that routes only the active tailnet peer virtual IPs without a
+subscription. It returns `version: 1`, `token`, `mtu`, CIDR `addresses`, CIDR
+`routes`, `dnsServers`, `ipv6`, `appScope`, `excludeSelf`, and optional
+`meshOnly`. Android builds its system VPN from that object, then attaches the fd
+with `GopurrStartVPNWithPlan(handle, fd, protector, token)`. Go constructs its
+TUN from the exact saved plan. The token binds the active profile,
+source/override revision and routing mode; stale plans fail before fd
+duplication or teardown. Stop and committed source changes invalidate a pending
+plan. A repeated start of the already attached plan is idempotent. Legacy
+`StartVPN` remains available with the default all-app scope.
 
 Scopes are `all`, `include` or `exclude`, with at most 256 normalized package
 names. Include requires at least one package. Android resolves installed-app

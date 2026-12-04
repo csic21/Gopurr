@@ -57,7 +57,8 @@ Android 集成测试要求已经启动的**专用临时模拟器**，默认 `emu
 
 ## 当前功能与边界
 
-- 手机四入口为连接、节点、订阅、设置：URL 与粘贴 YAML 导入、配置启用、来源/名称编辑、更新及删除确认，规则/全局/直连、策略组与节点选择、单节点/本组测速、流量状态、诊断日志、外观与中英文。运行中的订阅更新只保存新内容并提示重新连接，保留当前 VPN 数据面。
+- 手机四入口为连接、节点、订阅、设置，并在设置页提供「组网」次级入口及连接页快捷卡：URL 与粘贴 YAML/VPS 分享链接/Base64 容错导入（支持 0 订阅自动创建纯本地档案）、配置启用、来源/名称编辑、更新（含叠加自建节点刷新保护）及删除确认，规则/全局/直连、策略组与节点选择、可视化节点与策略组编辑、单节点/本组测速、流量状态、诊断日志、外观与中英文。运行中的订阅更新只保存新内容并提示重新连接，保留当前 VPN 数据面。
+- 手机端内置同一 Tailscale `tsnet` 组网底座：支持连接与官方浏览器授权、本机入站服务端口授权、设备搜索、IP 复制、端口探测、设备封禁与无订阅纯组网直连；代理 VPN 未开启时可启用仅接管组网虚拟 IP 的后台分流隧道（`meshOnly`），并在切网、VPN 变更与休眠唤醒后防抖自愈。
 - 未连接也能查看与搜索当前配置的节点、策略组和下次连接选择；只读已保存 YAML、内联提供器及可用本地提供器缓存，不启动内核、下载提供器或显示旧延迟。缺失缓存或需要动态名称表达式的提供器明确提示连接后加载完整列表；切换节点与测速仍要求运行中的内核。
 - Android 在系统 VPN 授权后，由前台 `VpnService` 创建 IPv4/IPv6 TUN；核心使用其复制的文件描述符。路由与 DNS 由原生宿主管理，核心出站使用 `VpnService.protect()`；本应用被排除出 VPN，避免 UI 下载和核心连接进入自身隧道。
 - 断开、系统撤销与服务销毁先停止核心，再释放系统 TUN。关闭 Activity 不会主动结束正在运行的 VPN。暂未启用开机连接或 Always-on VPN。
@@ -65,10 +66,10 @@ Android 集成测试要求已经启动的**专用临时模拟器**，默认 `emu
 - 手选节点按订阅分别持久化，路由模式也会在进程重启后恢复；重开应用仍须明确连接。断开/重连及 VPN 启动恢复该订阅的选择，新配置移除成员时回默认并清理旧选择，删除订阅会清理记忆。保存失败时保留原模式或恢复原节点。
 - Android 提供系统文件选择导入、可选通知权限，以及所有应用/仅选中/排除选中的 VPN 应用范围。仅选中列表为空时拒绝保存/接入，Gopurr 自身始终排除；这不是为各应用分配代理组的功能。
 - Android 使用自适应启动器图标，猫形前景按安全区域放大；VPN 常驻通知可选择实时上下行流量或仅连接状态，两行速率分别附带累计流量，断开按钮放在右侧同行，正文点击返回连接页。设置页提供通知授权和系统通知设置入口。亮屏每 2 秒更新，省电模式 10 秒；熄屏暂停速率更新，亮屏立即恢复。
-- Android 正式签名版本在设置页提供应用内更新：从固定的 GitHub Releases 地址读取 `update-android.json`，按当前 ABI 下载 APK，校验 SHA-256、应用 ID、版本号及当前签名证书后，通过系统 `PackageInstaller` 打开安装确认。调试包不执行更新；通知权限与“安装未知应用”授权分别引导。
+- Android 正式签名版本在设置页提供应用内更新：从固定的 GitHub Releases 地址读取 `update-android.json`，优先通过正在运行的本地代理检查清单并下载对应 ABI 的 APK（不可用时自动回退直连），校验 SHA-256、应用 ID、版本号及当前签名证书后，通过系统 `PackageInstaller` 打开安装确认。调试包不执行更新；通知权限与“安装未知应用”授权分别引导，并支持克制的原生触觉反馈（`android.haptic`）。
 - Mac Catalyst 使用完整八页桌面：概览、订阅、代理、连接、组网、规则、日志、设置；支持原业务的聚合、节点/策略组编辑、应用分流、YAML、覆写库、DNS/嗅探、备份、诊断、远程 Web 与快捷键。系统代理和 TUN 继续调用原桌面恢复/授权协议。
-- 桌面侧栏切换一次提交布局，标题栏按钮使用 180ms 原生 transform，不再对整页做逐帧几何插值，避免卡片和窗口边缘露出空白；流量历史使用 400ms 真实采样插值与光轨，遵循系统减少动态效果；侧栏切换和切页保留筛选/草稿。
-- iOS Simulator 保留手机入口，尚未接入 iOS Packet Tunnel Extension。Android 的四页入口暂不包含新增桌面编辑器。
+- 桌面侧栏切换一次提交布局，导航叠层与内容区使用 280ms 原生减速动画，不再对整页做逐帧几何插值，避免卡片和窗口边缘露出空白；流量历史使用 400ms 真实采样插值与光轨，遵循系统减少动态效果；侧栏切换和切页保留筛选/草稿。
+- iOS Simulator 保留手机入口，尚未接入 iOS Packet Tunnel Extension。Android 已包含移动端节点/策略组编辑器与组网管理；聚合订阅、应用分流规则、YAML 模板库与远程 Web 控制台仍为桌面端专属能力。
 - 独立预览的整包更新保持禁用。正式包保留原应用身份及更新公钥，旧版与 NSH 清单指向同一整包；Swift 窗口退出后后台再结束，由安装器完成替换并启动新宿主。发布流程会验证生产签名包，并用临时密钥和实际 NSH 宿主验收连续两次更新。管理员授权与真实外部登录仍由用户主动执行。
 
 Android 已完成一次 OPPO 真机拔线熄屏 VPN 待机 30 分钟观测，数据和限制见 [性能记录](PERFORMANCE.md)。过夜运行、重复耗电对照、Wi-Fi/蜂窝切换与厂商后台限制仍需真机验收；模拟器与本地流量测试不能替代这些验证。
@@ -111,20 +112,25 @@ void GopurrFree(char *response_json);
 | `engine.status` / `engine.start` / `engine.stop` | 无 |
 | `engine.traffic` | 无；仅上下行速率、累计字节和时间，不采样内存/连接列表 |
 | `engine.mode` | `{mode:"rule"\|"global"\|"direct"}` |
+| `engine.tunnelPlan` | `{appScope?: {mode, packages}, backgroundMesh?}` |
 | `profiles.list` | 无 |
 | `profiles.import` | `{name,url}` 或 `{name,yaml}` |
+| `profiles.createLocal` | `{name?}`，0 订阅时自动创建纯本地档案 |
 | `profiles.activate` | `{id}` |
 | `profiles.editor` | `{id}`，仅显式编辑请求返回完整来源 URL |
 | `profiles.update` | `{id,name?,url?}`，修改来源后需明确更新才下载 |
 | `profiles.refresh` / `profiles.delete` | `{id}` |
 | `proxies.groups` | 无 |
+| `proxies.parse` | `{text}`，多协议 VPS 链接 / Base64 / Clash YAML 解析预览 |
+| `proxies.editor` / `proxies.save` | 节点与策略组编辑器读取与保存 |
 | `proxies.select` | `{group,member}` |
 | `proxies.delay` | `{name,url?}` |
 | `logs.list` | 无 |
+| `mesh.status` / `mesh.action` / `mesh.services` / `mesh.block` / `mesh.autoConnect` / `mesh.probe` / `mesh.networkChanged` | 内置组网状态、操作、入站服务、封禁、自动连接、端口探测与切网自愈 |
 
 Android 宿主拦截 `engine.start` / `engine.stop` 来执行系统授权与 VPN 生命周期；其他请求使用同一 JSON 协议。VPN 接通期间禁止激活其他配置，先断开后切换。
 
-Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度。`android.apps`、`android.scope.get/set`、`android.file.pick` 和 `android.notifications` / `android.notifications.request` 和 `android.appearance` 处理平台能力；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
+Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.notifications` / `android.notifications.request`、`android.appearance` 与 `android.haptic` 处理平台能力；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
 
 Android 应用更新使用独立宿主方法 `android.update`、`android.update.check`、`android.update.download`、`android.update.cancel` 和 `android.update.install`。更新清单只接受 HTTPS GitHub Releases 地址，APK 必须与当前安装包同包名、同版本号且同一签名证书；下载文件放在应用私有缓存，安装由系统确认，不能静默覆盖。
 
