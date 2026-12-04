@@ -192,3 +192,85 @@ func TestPairingFlowSASAndWrongCodeLockout(t *testing.T) {
 	}
 	t.Fatal("pairing did not persist trusted peers on both sides")
 }
+
+func waitPairedPeers(t *testing.T, svcA, svcB *Service) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		aPeers := svcA.Status().Peers
+		bPeers := svcB.Status().Peers
+		if len(aPeers) == 1 && len(bPeers) == 1 && aPeers[0].DeviceID == "dev-B" && bPeers[0].DeviceID == "dev-A" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("pairing did not persist on both sides: A=%+v B=%+v", svcA.Status().Peers, svcB.Status().Peers)
+}
+
+func TestPairingConfirmOrderingAndConcurrency(t *testing.T) {
+	// 1. Joiner confirms first, pauses 20ms so host's watchPairingConfirm returns, then Host confirms.
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "MacBook")
+	trB := hub.add("dev-B", "Phone")
+	svcA := New(t.TempDir(), trA, noopSystem{}, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, noopSystem{}, nil)
+	defer svcB.Close()
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	pv, err := svcA.StartPairing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcB.JoinPairing(context.Background(), "dev-A", pv.Code); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.ConfirmPairing(); err != nil {
+		t.Fatalf("joiner confirm failed: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err := svcA.ConfirmPairing(); err != nil {
+		t.Fatalf("host confirm after delay failed: %v", err)
+	}
+	waitPairedPeers(t, svcA, svcB)
+
+	// 2. Host and Joiner confirm concurrently in parallel goroutines across 10 runs.
+	for i := 0; i < 10; i++ {
+		if err := svcA.RemovePeer("dev-B"); err != nil {
+			t.Fatal(err)
+		}
+		if err := svcB.RemovePeer("dev-A"); err != nil {
+			t.Fatal(err)
+		}
+		pv, err := svcA.StartPairing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svcB.JoinPairing(context.Background(), "dev-A", pv.Code); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			errs <- svcA.ConfirmPairing()
+		}()
+		go func() {
+			defer wg.Done()
+			errs <- svcB.ConfirmPairing()
+		}()
+		wg.Wait()
+		close(errs)
+		for cerr := range errs {
+			if cerr != nil {
+				t.Fatalf("iter %d concurrent confirm failed: %v", i, cerr)
+			}
+		}
+		waitPairedPeers(t, svcA, svcB)
+	}
+}

@@ -21,29 +21,36 @@ import (
 	"gopurr/internal/mesh"
 )
 
+type pairReadyMsg struct {
+	Ready bool `json:"ready"`
+}
+
 type pairConfirmMsg struct {
 	Confirm bool   `json:"confirm"`
 	Sig     []byte `json:"sig,omitempty"`
 }
 
 type activePairing struct {
-	mu            sync.Mutex
-	role          string // "host" | "joiner"
-	state         string // "waiting" | "confirming"
-	code          string
-	sas           string
-	peerID        string
-	peerName      string
-	peerEdPub     ed25519.PublicKey
-	transcript    [32]byte
-	ourSig        []byte
-	conn          net.Conn
-	expiresAt     time.Time
-	localConfirm  bool
-	peerConfirm   bool
-	closed        bool
-	cancelTimer   *time.Timer
-	onDone        func()
+	mu           sync.Mutex
+	writeMu      sync.Mutex
+	role         string // "host" | "joiner"
+	state        string // "waiting" | "confirming"
+	code         string
+	sas          string
+	peerID       string
+	peerName     string
+	peerEdPub    ed25519.PublicKey
+	transcript   [32]byte
+	ourSig       []byte
+	conn         net.Conn
+	expiresAt    time.Time
+	localConfirm bool
+	localSent    bool
+	peerConfirm  bool
+	finalized    bool
+	closed       bool
+	cancelTimer  *time.Timer
+	onDone       func()
 }
 
 func generatePairCode() (string, error) {
@@ -297,6 +304,14 @@ func (s *Service) JoinPairing(ctx context.Context, deviceID, code string) (Pairi
 	if err := writeFrame(conn, handshakeMaxFrame, finRaw); err != nil {
 		return PairingView{}, err
 	}
+	readyRaw, err := readFrame(conn, handshakeMaxFrame)
+	if err != nil {
+		return PairingView{}, errors.New(localize.Text("配对已过期或已取消"))
+	}
+	var ready pairReadyMsg
+	if json.Unmarshal(readyRaw, &ready) != nil || !ready.Ready {
+		return PairingView{}, errors.New(localize.Text("对端设备配对信息无效"))
+	}
 	sas, err := pairingSAS(ss, transcript)
 	if err != nil {
 		return PairingView{}, err
@@ -462,9 +477,11 @@ func (s *Service) handlePairInbound(conn net.Conn, peer mesh.Device, h helloHead
 		peerName = peer.ID
 	}
 
+	p.writeMu.Lock()
 	s.mu.Lock()
 	if !s.enabled || s.pairing != p {
 		s.mu.Unlock()
+		p.writeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
@@ -472,6 +489,7 @@ func (s *Service) handlePairInbound(conn net.Conn, peer mesh.Device, h helloHead
 	if p.closed || p.state != "waiting" || s.now().After(p.expiresAt) {
 		p.mu.Unlock()
 		s.mu.Unlock()
+		p.writeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
@@ -487,6 +505,19 @@ func (s *Service) handlePairInbound(conn net.Conn, peer mesh.Device, h helloHead
 	p.mu.Unlock()
 	s.pairFailures = 0
 	s.mu.Unlock()
+
+	readyRaw, err := json.Marshal(pairReadyMsg{Ready: true})
+	if err != nil {
+		p.writeMu.Unlock()
+		s.failPairing(p)
+		return
+	}
+	if err := writeFrame(conn, handshakeMaxFrame, readyRaw); err != nil {
+		p.writeMu.Unlock()
+		s.failPairing(p)
+		return
+	}
+	p.writeMu.Unlock()
 
 	s.notify()
 	s.watchPairingConfirm(p)
@@ -563,9 +594,12 @@ func (s *Service) watchPairingConfirm(p *activePairing) {
 
 	p.mu.Lock()
 	p.peerConfirm = true
-	both := p.localConfirm && p.peerConfirm
+	shouldFinalize := p.localSent && !p.finalized
+	if shouldFinalize {
+		p.finalized = true
+	}
 	p.mu.Unlock()
-	if both {
+	if shouldFinalize {
 		s.finalizePairing(p)
 	} else {
 		s.notify()
@@ -602,23 +636,22 @@ func (s *Service) ConfirmPairing() error {
 		return errors.New(localize.Text("当前没有待确认的配对"))
 	}
 	p.mu.Lock()
+	if p.finalized {
+		p.mu.Unlock()
+		return nil
+	}
 	if p.closed || p.state != "confirming" || p.conn == nil || s.now().After(p.expiresAt) {
 		p.mu.Unlock()
 		s.failPairing(p)
 		return errors.New(localize.Text("配对已过期或已取消"))
 	}
 	if p.localConfirm {
-		both := p.peerConfirm
 		p.mu.Unlock()
-		if both {
-			return s.finalizePairing(p)
-		}
 		return nil
 	}
 	p.localConfirm = true
 	conn := p.conn
 	sig := p.ourSig
-	both := p.peerConfirm
 	p.mu.Unlock()
 
 	raw, err := json.Marshal(pairConfirmMsg{Confirm: true, Sig: sig})
@@ -626,11 +659,22 @@ func (s *Service) ConfirmPairing() error {
 		s.failPairing(p)
 		return err
 	}
-	if err := writeFrame(conn, handshakeMaxFrame, raw); err != nil {
+	p.writeMu.Lock()
+	err = writeFrame(conn, handshakeMaxFrame, raw)
+	p.writeMu.Unlock()
+	if err != nil {
 		s.failPairing(p)
 		return errors.New(localize.Text("发送配对确认失败，连接已断开"))
 	}
-	if both {
+
+	p.mu.Lock()
+	p.localSent = true
+	shouldFinalize := p.peerConfirm && !p.finalized
+	if shouldFinalize {
+		p.finalized = true
+	}
+	p.mu.Unlock()
+	if shouldFinalize {
 		return s.finalizePairing(p)
 	}
 	s.notify()
@@ -650,7 +694,9 @@ func (s *Service) CancelPairing() {
 	p.mu.Unlock()
 	if conn != nil {
 		raw, _ := json.Marshal(pairConfirmMsg{Confirm: false})
+		p.writeMu.Lock()
 		_ = writeFrame(conn, handshakeMaxFrame, raw)
+		p.writeMu.Unlock()
 	}
 	p.close()
 	s.notify()

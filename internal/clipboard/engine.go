@@ -518,7 +518,12 @@ func (s *Service) pushToPeer(ctx context.Context, id *identity, selfID string, t
 }
 
 func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
-	defer conn.Close()
+	closeOnExit := true
+	defer func() {
+		if closeOnExit {
+			_ = conn.Close()
+		}
+	}()
 	helloRaw, err := readFrame(conn, handshakeMaxFrame)
 	if err != nil {
 		return
@@ -528,6 +533,7 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 		return
 	}
 	if h.Mode == "pair" {
+		closeOnExit = false
 		s.handlePairInbound(conn, peer, h)
 		return
 	}
