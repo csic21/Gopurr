@@ -26,6 +26,21 @@ func waitProxyChange(t *testing.T, a *App) {
 	t.Fatal("proxy change did not complete")
 }
 
+func waitOverrideChange(t *testing.T, a *App) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.bmu.Lock()
+		busy := a.subBusy
+		a.bmu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("override change did not complete")
+}
+
 func TestNetworkSettingsSaveDoesNotBlockOnCoreReload(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	defer close(release)

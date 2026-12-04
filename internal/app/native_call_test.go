@@ -144,7 +144,7 @@ func TestNativeRulesTransactionRollsBackRejectedRuntime(t *testing.T) {
 	if _, err := a.NativeCall(ctx, "desktop.rules.save", raw); err == nil {
 		t.Fatal("accepted rejected runtime")
 	}
-	waitProxyChange(t, a)
+	waitOverrideChange(t, a)
 	if !reflect.DeepEqual(a.ov, before) || busyNetwork(a) {
 		t.Fatal("rejected transaction published or stayed busy")
 	}

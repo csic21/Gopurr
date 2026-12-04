@@ -1,16 +1,16 @@
-Gopurr 0.6.83 完善 Android 端「共享剪贴板」的后台双向同步：在允许后台读取剪贴板的系统上，手机新复制的文本或图片会自动发送到组网设备，无需切回 Gopurr。
+Gopurr 0.6.84 完善 Android 端「共享剪贴板」的后台双向同步：在允许后台读取剪贴板的系统上，手机新复制的文本或图片会自动发送到组网设备，无需切回 Gopurr。
 
 - 后台自动发送：共享剪贴板运行期间注册系统剪贴板变化监听，150ms 防抖后自动广播非敏感内容；应用自己写入的剪贴板内容会短暂抑制监听并按内容哈希去重，避免回环。
 - 兼容受限系统：若 Android 或厂商 ROM 禁止后台读取剪贴板，可继续通过划词「发送到组网」、系统「分享」、快捷设置磁贴、通知栏按钮或切回 Gopurr 前台完成发送。
 - 安全与隐私：继续过滤系统标记的敏感内容，不保留剪贴板历史；发送失败时恢复去重状态以允许后续重试。
-- 稳定性：配置事务在失败返回前先释放忙碌状态，确保界面和自动化检查看到一致的操作状态。
+- 稳定性：修正配置事务回滚测试的跨平台收尾等待，确保 Windows 发布门禁与 macOS 行为一致。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.83-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.83-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.83-android-arm64-v8a.apk`。
-- Android x86_64：`gopurr-0.6.83-android-x86_64.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.84-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.84-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.84-android-arm64-v8a.apk`。
+- Android x86_64：`gopurr-0.6.84-android-x86_64.apk`。
 
 也可在应用内检查更新。
 
