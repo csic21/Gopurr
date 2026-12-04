@@ -26,10 +26,14 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bridges Android ClipboardManager, system Share/ProcessText targets, Quick Tile, and privacy notifications. */
 final class ClipboardBridge {
     static final String CHANNEL = "gopurr-clipboard";
+    static final String CHANNEL_SILENT = "gopurr-clipboard-synced";
     static final int NOTIFICATION_ID = 42;
     private static final int MAX_TEXT_BYTES = 1 << 20;
     private static final int MAX_IMAGE_BYTES = 10 << 20;
@@ -398,7 +402,7 @@ final class ClipboardBridge {
         }
     }
 
-    static void showIncomingNotification(Context context, String token, String fromDevice, String kind, int sizeBytes) {
+    static void showIncomingNotification(Context context, String token, String fromDevice, String kind, int sizeBytes, boolean bgApplied) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
         boolean chinese = isChinese(context);
@@ -411,12 +415,26 @@ final class ClipboardBridge {
                     : "E2EE clipboard pushes from mesh devices (content hidden)");
             nm.createNotificationChannel(ch);
         }
+        if (nm.getNotificationChannel(CHANNEL_SILENT) == null) {
+            NotificationChannel silent = new NotificationChannel(CHANNEL_SILENT,
+                    chinese ? "共享剪贴板（后台同步）" : "Shared Clipboard (Synced)",
+                    NotificationManager.IMPORTANCE_LOW);
+            silent.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            silent.setDescription(chinese ? "已在后台同步剪贴板时的静默通知（隐藏正文）"
+                    : "Silent notification when clipboard is synced in background (content hidden)");
+            nm.createNotificationChannel(silent);
+        }
         String sender = (fromDevice == null || fromDevice.isEmpty()) ? (chinese ? "同组网设备" : "Mesh device") : fromDevice;
         String sizeText = TrafficText.bytes(Math.max(0, sizeBytes));
         String kindLabel = "image".equals(kind) ? (chinese ? "图片" : "Image") : (chinese ? "纯文本" : "Text");
-        String title = chinese ? ("来自 " + sender + " 的剪贴板") : ("Clipboard from " + sender);
-        String body = chinese ? (kindLabel + " · " + sizeText + "（点击复制到剪贴板，60 秒后自动清除）")
-                : (kindLabel + " · " + sizeText + " (tap to copy, clears in 60s)");
+        String title = bgApplied
+                ? (chinese ? ("已同步来自 " + sender + " 的剪贴板") : ("Synced clipboard from " + sender))
+                : (chinese ? ("来自 " + sender + " 的剪贴板") : ("Clipboard from " + sender));
+        String body = bgApplied
+                ? (chinese ? (kindLabel + " · " + sizeText + "（可直接粘贴；若系统拦截点此复制）")
+                        : (kindLabel + " · " + sizeText + " (ready to paste; tap if blocked)"))
+                : (chinese ? (kindLabel + " · " + sizeText + "（点击复制到剪贴板，60 秒后自动清除）")
+                        : (kindLabel + " · " + sizeText + " (tap to copy, clears in 60s)"));
 
         Intent copyIntent = new Intent(context, ClipboardBridgeActivity.class)
                 .setAction(ClipboardBridgeActivity.ACTION_APPLY_INCOMING)
@@ -432,14 +450,14 @@ final class ClipboardBridge {
                         .putExtra(ClipboardActionReceiver.EXTRA_TOKEN, token),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification.Builder builder = new Notification.Builder(context, CHANNEL)
+        Notification.Builder builder = new Notification.Builder(context, bgApplied ? CHANNEL_SILENT : CHANNEL)
                 .setSmallIcon(R.drawable.notification_icon)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(copyPi)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(false)
-                .setOnlyAlertOnce(false)
+                .setOnlyAlertOnce(bgApplied)
                 .setTimeoutAfter(PRIVACY_TTL_MS)
                 .addAction(new Notification.Action.Builder((Icon) null,
                         chinese ? "复制到剪贴板" : "Copy", copyPi).build())
@@ -548,6 +566,47 @@ final class ClipboardBridge {
         }
     }
 
+    private static boolean tryApplyInBackground(Context appCtx, String token) {
+        byte[] imageBytes = null;
+        try {
+            String req = new JSONObject().put("method", "clipboard.peek")
+                    .put("params", new JSONObject().put("token", token)).toString();
+            JSONObject resp = new JSONObject(NativeEngine.get(appCtx).dispatch(req));
+            if (resp.has("error")) return false;
+            JSONObject res = resp.optJSONObject("result");
+            if (res == null) return false;
+            String kind = res.optString("kind", "text");
+            String text = res.optString("text", "");
+            if ("image".equals(kind)) {
+                String b64 = res.optString("dataBase64", "");
+                imageBytes = Base64.decode(b64, Base64.DEFAULT);
+            }
+            final byte[] finalImg = imageBytes;
+            imageBytes = null;
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicBoolean applied = new AtomicBoolean(false);
+            MAIN.post(() -> {
+                try {
+                    applied.set(applyToSystemClipboard(appCtx, kind, text, finalImg));
+                } finally {
+                    if (finalImg != null) Arrays.fill(finalImg, (byte) 0);
+                    latch.countDown();
+                }
+            });
+            if (!latch.await(1500, TimeUnit.MILLISECONDS)) {
+                return false;
+            }
+            return applied.get();
+        } catch (InterruptedException ie) {
+            if (imageBytes != null) Arrays.fill(imageBytes, (byte) 0);
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception ignored) {
+            if (imageBytes != null) Arrays.fill(imageBytes, (byte) 0);
+            return false;
+        }
+    }
+
     private static void runPoller(Context context) {
         String lastToken = "";
         try {
@@ -580,9 +639,11 @@ final class ClipboardBridge {
                             String kind = pending.optString("kind", "text");
                             int size = pending.optInt("size", 0);
                             Activity fg = currentFocusedActivity();
-                            if (fg == null || !tryApplyInForeground(context, fg, token, fromDevice)) {
-                                showIncomingNotification(context, token, fromDevice, kind, size);
+                            if (fg != null && tryApplyInForeground(context, fg, token, fromDevice)) {
+                                continue;
                             }
+                            boolean bgApplied = tryApplyInBackground(context, token);
+                            showIncomingNotification(context, token, fromDevice, kind, size, bgApplied);
                         }
                     }
                 } catch (InterruptedException ie) {

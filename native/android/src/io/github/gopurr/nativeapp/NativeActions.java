@@ -14,6 +14,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
@@ -33,10 +34,12 @@ import java.util.Map;
 final class NativeActions {
     static final int PICK_FILE = 20_000;
     static final int NOTIFICATIONS = 20_001;
+    static final int REQUEST_BATTERY = 20_002;
     private static final int MAX_PROFILE_BYTES = 8 * 1024 * 1024;
     private final Activity activity;
     private NshHostReply fileReply;
     private NshHostReply notificationReply;
+    private NshHostReply batteryReply;
     private String appearance;
 
     NativeActions(Activity activity) { this.activity = activity; }
@@ -79,6 +82,12 @@ final class NativeActions {
     }
 
     boolean activityResult(int request, int result, Intent data) {
+        if (request == REQUEST_BATTERY) {
+            NshHostReply reply = batteryReply;
+            batteryReply = null;
+            if (reply != null) reply.resolve(clipboardPermissions());
+            return true;
+        }
         if (request != PICK_FILE) return false;
         NshHostReply reply = fileReply; fileReply = null;
         if (reply == null) return true;
@@ -192,6 +201,70 @@ final class NativeActions {
         return new JSONObject().put("written", true);
     }
 
+    JSONObject clipboardPermissions() {
+        PowerManager pm = activity.getSystemService(PowerManager.class);
+        boolean batteryIgnored = pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
+        JSONObject notif = notifications();
+        JSONObject state = new JSONObject();
+        try {
+            state.put("batteryIgnored", batteryIgnored)
+                    .put("notificationsGranted", notif.optBoolean("granted", false))
+                    .put("notificationsCanRequest", notif.optBoolean("canRequest", false));
+        } catch (Exception ignored) { }
+        return state;
+    }
+
+    void requestBackgroundPermission(NshHostReply reply) {
+        JSONObject current = clipboardPermissions();
+        if (current.optBoolean("batteryIgnored")) {
+            reply.resolve(current);
+            return;
+        }
+        if (batteryReply != null) {
+            reply.reject("A background permission request is already open.");
+            return;
+        }
+        touchClipboardMetadata();
+        batteryReply = reply;
+        Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + activity.getPackageName()));
+        try {
+            activity.startActivityForResult(intent, REQUEST_BATTERY);
+        } catch (RuntimeException error) {
+            batteryReply = null;
+            openClipboardPermissions();
+            reply.resolve(clipboardPermissions());
+        }
+    }
+
+    JSONObject openClipboardPermissions() {
+        touchClipboardMetadata();
+        String mfr = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        if (mfr.contains("xiaomi") || mfr.contains("redmi") || mfr.contains("poco")) {
+            try {
+                Intent miui = new Intent("miui.intent.action.APP_PERM_EDITOR")
+                        .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.AppPermissionsEditorActivity")
+                        .putExtra("extra_pkgname", activity.getPackageName());
+                activity.startActivity(miui);
+                return clipboardPermissions();
+            } catch (RuntimeException ignored) { }
+        }
+        Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", activity.getPackageName(), null));
+        try {
+            activity.startActivity(details);
+        } catch (RuntimeException ignored) { }
+        return clipboardPermissions();
+    }
+
+    private void touchClipboardMetadata() {
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        if (clipboard != null) {
+            try { clipboard.hasPrimaryClip(); }
+            catch (RuntimeException ignored) { }
+        }
+    }
+
     void haptic(Object data) {
         String kind = "";
         if (data instanceof JSONObject) {
@@ -236,5 +309,6 @@ final class NativeActions {
     void close() {
         if (fileReply != null) { fileReply.reject("The file chooser was closed."); fileReply = null; }
         if (notificationReply != null) { notificationReply.reject("The notification prompt was closed."); notificationReply = null; }
+        if (batteryReply != null) { batteryReply.reject("The background permission request was closed."); batteryReply = null; }
     }
 }

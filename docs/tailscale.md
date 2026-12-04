@@ -62,7 +62,7 @@ Android 手机端通过 `sdk/engine` 共用 `internal/mesh`，底层经由 `dial
 - **端到端加密、256 KiB 分片传输与防重放**：应用载荷在 WireGuard 之上再使用临时 X25519 ECDH 与设备 Ed25519 签名密钥经过 HKDF-SHA256 派生的前向安全会话密钥，通过 ChaCha20-Poly1305 AEAD 分帧加密并绑定发送方/接收方 `DeviceID` 与单调递增序号防重放；建连使用短超时（3 秒快速跳过离线/非 Gopurr 节点），超过 256 KiB 的大图或长文本拆分为 ≤ 256 KiB 的加密分片流（`msgClipStart` / `msgClipChunk` / `msgClipEnd`）发送，每片独立认证并刷新 15 秒帧超时。
 - **逐设备方向控制与即时撤销**：所有同网设备在开启开关后默认「双向同步」，也可针对单个设备改为「仅发给它」「仅接收它」或「暂停同步」；用户封禁设备、关闭共享剪贴板或断开组网时，同步撤销所有活跃剪贴板会话连接。
 - **零历史与明文即焚**：支持 UTF-8 纯文本（≤ 1 MiB）及标准化 PNG 图片（≤ 10 MiB、≤ 8192×8192 px；桌面按平台转换 CF_DIB / NSPasteboard 图像，Android 通过临时内存 `ClipboardImageProvider` 授权 `Uri`），不设剪贴板历史列表、不写磁盘快照、不在日志记录剪贴板正文；所有明文与图像字节切片在使用或超时后立即调用 `clear(...)` 清零。
-- **系统敏感内容过滤与 Android 隐私接收**：macOS/Windows 自动识别并跳过密码管理器标记的隐私/排除历史类型（如 `org.nspasteboard.ConcealedType`、`ExcludeClipboardContentFromMonitorProcessing` 等）；Android 后台收到剪贴板后仅暂存于受限单条内存槽位，并以 `VISIBILITY_PRIVATE`（锁屏隐藏正文）通知提供一键「复制到剪贴板」与「忽略」（点击通知本体或「复制到剪贴板」按钮经透明无动画跳板 `ClipboardBridgeActivity` 获取瞬时窗口焦点写入系统剪贴板后立即关闭、不切入主界面；若 Gopurr 已在前台则直接自动写入），点击完成或 60 秒超时后自动销毁通知与内存载荷。
+- **系统敏感内容过滤与 Android 隐私接收**：macOS/Windows 自动识别并跳过密码管理器标记的隐私/排除历史类型（如 `org.nspasteboard.ConcealedType`、`ExcludeClipboardContentFromMonitorProcessing` 等）；Android 端开启开关时主动引导授予忽略电池优化与通知权限（并提供直达系统应用权限页入口），收到推送后先通过非破坏性 `clipboard.peek` 尝试后台直接写入系统剪贴板并保留 60 秒内存槽位，同时以 `VISIBILITY_PRIVATE`（锁屏隐藏正文）通知提供一键「复制到剪贴板」（经透明无动画跳板 `ClipboardBridgeActivity` 兜底消费写入）与「忽略」；若 Gopurr 已在前台则直接自动写入，点击消费、忽略或 60 秒超时后自动销毁通知与内存载荷。
 
 ## 验证范围
 

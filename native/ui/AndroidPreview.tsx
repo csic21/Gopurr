@@ -27,6 +27,9 @@ usePreviewAndroidTransport(async (method, params) => {
   if (method === "android.notifications.request") return notifications = { ...notifications, granted: true, enabled: true, canRequest: false };
   if (method === "android.appearance" || method === "android.notifications.settings") return {};
   if (method === "android.clipboard.write") return { written: true };
+  if (method === "android.clipboard.permissions") return { batteryIgnored: false, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
+  if (method === "android.clipboard.requestBackground") return { batteryIgnored: true, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
+  if (method === "android.clipboard.openPermissions") return { batteryIgnored: true, notificationsGranted: notifications.granted, notificationsCanRequest: notifications.canRequest };
   if (method === "android.url.open") return { opened: true };
   if (method === "android.update") return update;
   if (method === "android.update.check") return update;

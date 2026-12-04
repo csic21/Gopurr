@@ -88,7 +88,7 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 			return nil, err
 		}
 		return svc.Status(), nil
-	case "clipboard.consume":
+	case "clipboard.peek", "clipboard.consume":
 		var p struct {
 			Token string `json:"token"`
 		}
@@ -98,7 +98,13 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		if p.Token == "" {
 			return nil, failure("invalid_params", "剪贴板令牌无效")
 		}
-		payload, ok := svc.ConsumePending(p.Token)
+		var payload clipboard.Payload
+		var ok bool
+		if method == "clipboard.peek" {
+			payload, ok = svc.PeekPending(p.Token)
+		} else {
+			payload, ok = svc.ConsumePending(p.Token)
+		}
 		if !ok {
 			return nil, failure("expired", "剪贴板内容已过期或已清除")
 		}

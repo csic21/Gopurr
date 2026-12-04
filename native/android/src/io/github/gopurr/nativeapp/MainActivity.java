@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             String page = getIntent().getStringExtra("page");
             if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) params.put("page", page);
             app.setParams(params);
-            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.haptic\"],\"statusBar\":true}")) {
+            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.clipboard.permissions\",\"android.clipboard.requestBackground\",\"android.clipboard.openPermissions\",\"android.haptic\"],\"statusBar\":true}")) {
                 throw new IllegalStateException("The native host permissions could not be configured.");
             }
             app.handle("android.session", (data, reply) -> reply.resolve(controller.snapshot()));
@@ -87,6 +87,12 @@ public final class MainActivity extends Activity {
             });
             app.handle("android.clipboard.read", (data, reply) -> {
                 try { reply.resolve(ClipboardBridge.readSystemClipboard(this)); }
+                catch (Exception error) { reply.reject(SessionController.message(error)); }
+            });
+            app.handle("android.clipboard.permissions", (data, reply) -> reply.resolve(actions.clipboardPermissions()));
+            app.handle("android.clipboard.requestBackground", (data, reply) -> actions.requestBackgroundPermission(reply));
+            app.handle("android.clipboard.openPermissions", (data, reply) -> {
+                try { reply.resolve(actions.openClipboardPermissions()); }
                 catch (Exception error) { reply.reject(SessionController.message(error)); }
             });
             app.handle("android.haptic", (data, reply) -> {

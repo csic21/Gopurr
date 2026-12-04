@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.81
+
+- Android 共享剪贴板支持后台直写：收到电脑推送后先通过新增的 `clipboard.peek` 非破坏性读取，并尝试直接写入系统剪贴板，同时保留 60 秒内存令牌；系统拦截时继续以 `VISIBILITY_PRIVATE` 静默通知兜底，点击即可复制，Gopurr 在前台时仍自动同步。
+- 启用共享剪贴板时主动引导忽略电池优化与通知权限，并新增「应用权限（剪贴板与后台）」直达入口，适配部分国产 ROM 对后台运行与剪贴板访问的额外限制。
+- 新增 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限与 Android 宿主 `android.clipboard.permissions` / `requestBackground` / `openPermissions` 接口；错误令牌不会再清除其他待处理内容，`clipboard.peek`、`clipboard.consume` 与过期清理均有测试覆盖。
+- 更新组网与 SDK 文档，并同步刷新 Android 共享剪贴板明暗主题截图。
+
 ## 0.6.80
 
 - Android 共享剪贴板新增免打开主界面的快捷入口：在其他应用划词后选择「发送到组网」、通过系统「分享」发送文本或图片、使用下拉快捷设置磁贴或常驻通知栏「发剪贴板」按钮一键广播。

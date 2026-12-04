@@ -132,6 +132,12 @@ export interface ClipboardStatus {
   error?: string;
 }
 
+export interface ClipboardPermissions {
+  batteryIgnored: boolean;
+  notificationsGranted: boolean;
+  notificationsCanRequest: boolean;
+}
+
 type MeshTab = "devices" | "clipboard" | "sharing" | "settings";
 
 const PROBE_PRESETS = [
@@ -302,6 +308,7 @@ export function MeshPage(props: { onBack: () => void }) {
   const fallbackAuthNotice = signal("");
   const clipSnap = signal<ClipboardStatus | null>(null);
   const clipError = signal("");
+  const clipPerms = signal<ClipboardPermissions | null>(null);
 
   let disposed = false;
   let requestSeq = 0;
@@ -346,6 +353,16 @@ export function MeshPage(props: { onBack: () => void }) {
     return false;
   }
 
+  async function refreshClipboardPermissions() {
+    if (!androidHost()) return;
+    try {
+      const perms = await androidCall<ClipboardPermissions>("android.clipboard.permissions");
+      if (!disposed) clipPerms.set(perms);
+    } catch {
+      // Ignore when host does not expose Android clipboard permission helpers.
+    }
+  }
+
   async function loadStatus() {
     const seq = ++requestSeq;
     const [next, clip] = await Promise.all([
@@ -354,6 +371,7 @@ export function MeshPage(props: { onBack: () => void }) {
     ]);
     if (disposed || seq !== requestSeq) return;
     if (clip) clipSnap.set(clip);
+    void refreshClipboardPermissions();
     if (applySnapshot(next)) void openLogin();
   }
 
@@ -548,7 +566,46 @@ export function MeshPage(props: { onBack: () => void }) {
         haptic(nextEnabled ? "toggleOn" : "toggleOff");
         showToast(nextEnabled ? tr("已开启共享剪贴板", "Clipboard sharing enabled") : tr("已关闭共享剪贴板", "Clipboard sharing disabled"));
       }
+      if (nextEnabled && androidHost() && !disposed) {
+        try {
+          let perms = await androidCall<ClipboardPermissions>("android.clipboard.permissions");
+          if (!disposed) clipPerms.set(perms);
+          if (!perms.batteryIgnored && !disposed) {
+            perms = await androidCall<ClipboardPermissions>("android.clipboard.requestBackground");
+            if (!disposed) clipPerms.set(perms);
+          }
+          if (!perms.notificationsGranted && perms.notificationsCanRequest && !disposed) {
+            await androidCall("android.notifications.request").catch(() => null);
+            await refreshClipboardPermissions();
+          }
+        } catch {
+          // Host permission bridges are best-effort.
+        }
+      }
     }, false, msg => clipError.set(msg));
+  }
+
+  async function requestClipboardBackgroundPermission() {
+    if (!androidHost()) return;
+    try {
+      const perms = await androidCall<ClipboardPermissions>("android.clipboard.requestBackground");
+      if (!disposed) {
+        clipPerms.set(perms);
+        haptic(perms.batteryIgnored ? "confirm" : "selection");
+      }
+    } catch (err) {
+      if (!disposed) showToast(message(err), 3200);
+    }
+  }
+
+  async function openClipboardAppPermissions() {
+    if (!androidHost()) return;
+    try {
+      const perms = await androidCall<ClipboardPermissions>("android.clipboard.openPermissions");
+      if (!disposed) clipPerms.set(perms);
+    } catch (err) {
+      if (!disposed) showToast(message(err), 3200);
+    }
   }
 
   function updateClipboardPeer(deviceId: string, patch: { allowSend?: boolean; allowReceive?: boolean }) {
@@ -1018,13 +1075,40 @@ export function MeshPage(props: { onBack: () => void }) {
           <View style={{ paddingHorizontal: 2 }}>
             <Label
               text={tr(
-                "无需打开主界面：在其他应用划词点「发送到组网」、通过系统「分享」、下拉快捷开关或通知栏按钮即可广播；切回 Gopurr 时也会自动同步新复制内容。",
-                "No need to open Gopurr: select text → \"Send to Mesh\", use Share, Quick Settings tile, or notification button; returning to Gopurr also auto-syncs."
+                "电脑复制后默认尝试后台直写手机剪贴板，若被系统拦截可点静默通知一键复制；手机发往电脑可通过划词「发送到组网」、系统「分享」、下拉快捷开关或通知栏按钮完成。",
+                "PC copies try direct background paste on Android (with a silent fallback notification if blocked). Send from phone via \"Send to Mesh\", Share, Quick Settings tile, or notification button."
               )}
               muted
               size={11.5}
             />
           </View>
+
+          <If when={androidHost()}>
+            <SectionLabel title={tr("后台直写与系统权限", "Background write & permissions")} />
+            <Group>
+              <GroupRow
+                testID="mesh-clip-bg-perm"
+                icon="power"
+                iconColor={clipPerms()?.batteryIgnored ? colors().success : colors().warn}
+                title={tr("忽略电池优化", "Ignore battery optimization")}
+                subtitle={tr("允许后台持续接收电脑剪贴板并直接写入，不被系统冻结", "Keeps background sync active for direct PC → phone clipboard writes")}
+                value={clipPerms()?.batteryIgnored ? tr("已允许", "Allowed") : tr("去开启", "Allow")}
+                valueTone={clipPerms()?.batteryIgnored ? "success" : "accent"}
+                chevron={!clipPerms()?.batteryIgnored}
+                onPress={() => void requestClipboardBackgroundPermission()}
+              />
+              <GroupRow
+                testID="mesh-clip-app-perm"
+                icon="shield"
+                title={tr("应用权限（剪贴板与后台）", "App permissions (clipboard & background)")}
+                subtitle={tr("部分国产系统需在此放行剪贴板与后台运行，确保无需点通知直接粘贴", "Some ROMs require allowing clipboard & background access here for silent writes")}
+                value={tr("去设置", "Open")}
+                valueTone="accent"
+                chevron
+                onPress={() => void openClipboardAppPermissions()}
+              />
+            </Group>
+          </If>
 
           <If when={!!clipSnap()?.lastActivity}>
             <Notice testID="mesh-clipboard-activity" tone="info" text={clipSnap()!.lastActivity!} />

@@ -155,6 +155,25 @@ func TestEngineClipboardLifecyclePollConsumeAndStopIsolation(t *testing.T) {
 		t.Fatalf("clipboard.poll unexpected: %s %v", pollRaw, err)
 	}
 
+	// Invalid peek token must not discard valid pending item
+	badPeekReq, _ := json.Marshal(map[string]any{"method": "clipboard.peek", "params": map[string]any{"token": "wrong-token"}})
+	if badPeekRaw := e.Dispatch(context.Background(), badPeekReq); !bytes.Contains(badPeekRaw, []byte(`"expired"`)) {
+		t.Fatalf("expected expired for mismatched peek token: %s", badPeekRaw)
+	}
+
+	// Peek returns payload while retaining token for fallback consume
+	peekReq, _ := json.Marshal(map[string]any{"method": "clipboard.peek", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
+	peekRaw := e.Dispatch(context.Background(), peekReq)
+	var peekResp struct {
+		Result struct {
+			Kind       string `json:"kind"`
+			DataBase64 string `json:"dataBase64"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(peekRaw, &peekResp); err != nil || peekResp.Result.Kind != clipboard.KindImage || len(peekResp.Result.DataBase64) == 0 {
+		t.Fatalf("clipboard.peek failed: %s %v", peekRaw, err)
+	}
+
 	// Consume wipes buffer after first read
 	consReq, _ := json.Marshal(map[string]any{"method": "clipboard.consume", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
 	consRaw := e.Dispatch(context.Background(), consReq)
@@ -174,5 +193,9 @@ func TestEngineClipboardLifecyclePollConsumeAndStopIsolation(t *testing.T) {
 	consAgain := e.Dispatch(context.Background(), consReq)
 	if !bytes.Contains(consAgain, []byte(`"expired"`)) {
 		t.Fatalf("expected expired on second consume: %s", consAgain)
+	}
+	peekAfterConsume := e.Dispatch(context.Background(), peekReq)
+	if !bytes.Contains(peekAfterConsume, []byte(`"expired"`)) {
+		t.Fatalf("expected expired on peek after consume: %s", peekAfterConsume)
 	}
 }

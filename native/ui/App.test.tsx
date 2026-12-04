@@ -594,8 +594,9 @@ test("mobile Mesh page connects, authorizes ports, probes/blocks peers, and enab
   await app.waitFor("text:Device VPN connected");
 });
 
-test("mobile Mesh clipboard requires opt-in, shows mesh peers immediately, updates direction and retains no history", async () => {
+test("mobile Mesh clipboard requires opt-in, prompts for background permission, updates direction and retains no history", async () => {
   const dispatch = fixtureTransport(true);
+  let batteryIgnored = false;
   const app = await open("./App.tsx", {
     locale: "en-US",
     platform: "android",
@@ -612,6 +613,12 @@ test("mobile Mesh clipboard requires opt-in, shows mesh peers immediately, updat
         "android.appearance": { ok: true },
         "android.clipboard.write": { written: true },
         "android.clipboard.read": { kind: "text", text: "mobile-clipboard-text" },
+        "android.clipboard.permissions": () => ({ batteryIgnored, notificationsGranted: true, notificationsCanRequest: false }),
+        "android.clipboard.requestBackground": () => {
+          batteryIgnored = true;
+          return { batteryIgnored: true, notificationsGranted: true, notificationsCanRequest: false };
+        },
+        "android.clipboard.openPermissions": () => ({ batteryIgnored, notificationsGranted: true, notificationsCanRequest: false }),
         "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
@@ -635,8 +642,14 @@ test("mobile Mesh clipboard requires opt-in, shows mesh peers immediately, updat
 
   await app.press("id:mesh-clipboard-enable");
   await app.waitFor("id:clip-dir-peer-1-both");
+  await app.waitFor("id:mesh-clip-bg-perm");
+  expect(app.host.calls().some(c => c.name === "android.clipboard.requestBackground")).toBe(true);
+  expect(app.texts()).toContain("Allowed");
   expect(app.shows("id:mesh-clipboard-send")).toBe(false);
   expect(app.texts()).not.toContain("Clipboard history");
+
+  await app.press("id:mesh-clip-app-perm");
+  await app.waitUntil(() => app.host.calls().some(c => c.name === "android.clipboard.openPermissions"));
 
   await app.press("id:clip-dir-peer-1-receive");
   await app.waitUntil(() => app.host.calls().some(c => {

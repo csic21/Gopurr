@@ -59,6 +59,7 @@ either `result` or `error: {code, message}`. Fields use lower camel case.
 | `clipboard.peer.update` | `{deviceId, allowSend?, allowReceive?}` | Update per-peer send/receive clipboard permissions |
 | `clipboard.send` | `{kind?, text?, dataBase64?}` | Broadcast clipboard item (used by OS Share targets and Android focus auto-sync) |
 | `clipboard.poll` | `{afterToken?, waitMs?}` | Wait for pending Android receive notification item |
+| `clipboard.peek` | `{token}` | Read a pending clipboard item for background auto-write while keeping the 60s fallback token |
 | `clipboard.consume` | `{token}` | Consume a pending clipboard notification item and wipe RAM buffer |
 | `clipboard.dismiss` | `{token}` | Dismiss a pending clipboard notification item and wipe RAM buffer |
 

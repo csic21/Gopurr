@@ -639,11 +639,22 @@ func (s *Service) PollIncoming(ctx context.Context, afterToken string, wait time
 	}
 }
 
+func (s *Service) PeekPending(token string) (Payload, bool) {
+	return s.readPending(token, false)
+}
+
 func (s *Service) ConsumePending(token string) (Payload, bool) {
+	return s.readPending(token, true)
+}
+
+func (s *Service) readPending(token string, consume bool) (Payload, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending == nil || s.pending.meta.Token != token || s.now().After(s.pending.meta.ExpiresAt) {
+	if s.pending != nil && s.now().After(s.pending.meta.ExpiresAt) {
 		s.clearPendingLocked()
+		return Payload{}, false
+	}
+	if s.pending == nil || s.pending.meta.Token != token {
 		return Payload{}, false
 	}
 	out := Payload{
@@ -652,7 +663,9 @@ func (s *Service) ConsumePending(token string) (Payload, bool) {
 		Data:   append([]byte(nil), s.pending.payload.Data...),
 		SHA256: s.pending.payload.SHA256,
 	}
-	s.clearPendingLocked()
+	if consume {
+		s.clearPendingLocked()
+	}
 	return out, true
 }
 
