@@ -59,6 +59,17 @@ const MOTION = { transitionProperty: "background-color, border-color, color, opa
 /** A translucent step of a palette color, written as the 8-digit hex NSH takes. */
 export function tint(color: string, alpha: string): string { return color + alpha; }
 
+/**
+ * Liquid Glass for a macOS surface that floats over content. macOS 26 and
+ * later draw `UIGlassEffect` / `NSGlassEffectView`; an older Mac keeps the
+ * blur. The fill stays translucent so it does not paint out the material.
+ * Windows keeps the opaque fill: its backdrop blur snapshots the window.
+ */
+export function glassFill(fill: string, alpha = "d0") {
+  if (platform.os === "windows") return { backgroundColor: fill };
+  return { backgroundColor: tint(fill, alpha), glassEffect: "regular" as const, backdropFilter: "blur(22px)", borderCurve: "continuous" as const };
+}
+
 /** How far a surface floats above the canvas. Kept low in light and deeper in the dark. */
 export function elevation(kind: "surface" | "popover" | "dialog" = "surface"): any[] {
   const dark = colorScheme() === "dark";
@@ -237,14 +248,15 @@ export function Empty(p: { title: string; description?: string; action?: () => J
 }
 
 /**
- * The scrim behind a dialog. macOS renders the blur as a system material
- * (AppKit picks the radius); Windows paints it literally against the window's
- * back buffer, where a partial frame then keeps hard-edged boxes of the page
- * instead of a blurred one. Windows therefore keeps the plain scrim.
+ * The scrim behind a dialog. macOS 26 and later draw Liquid Glass over the
+ * page; an older Mac keeps the system blur. Windows paints the same tint
+ * with no blur — its backdrop blur snapshots the window and leaves hard-edged
+ * boxes of the page.
  */
 function dialogBackdrop() {
   const backgroundColor = colorScheme() === "dark" ? "#05070c8c" : "#0b122470";
-  return { backgroundColor, ...(platform.os === "windows" ? {} : { backdropFilter: "blur(7px)" }) };
+  if (platform.os === "windows") return { backgroundColor };
+  return { backgroundColor, glassEffect: "regular" as const, backdropFilter: "blur(22px)" };
 }
 
 // NSH 0.4.0's Win32 backend stops asking the window for frames once a dialog
@@ -277,7 +289,7 @@ export function Modal(p: { title: string; open: boolean; onClose: () => void; ch
   // going away: ask for the repaint once the 160 ms exit fade is over.
   const close = () => { p.onClose(); if (platform.os === "windows") setTimeout(requestWindowRepaint, 240); };
   return <Dialog testID={p.testID} open={open()} onOpenChange={({ open }) => { if (!open) close(); }} onCancel={close} onClose={requestWindowRepaint} closeOnEscape={closeOnEscape} closeOnBackdropPress={closeOnBackdropPress} animation="fade"
-    style={{ marginHorizontal: "auto", marginVertical: "auto", width: Math.min(p.width ?? 560, windowSize().width - 48), maxHeight: windowSize().height - 48, padding: 0, gap: 0, backgroundColor: colors().surface, borderRadius: RADIUS.dialog, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("dialog") }}
+    style={{ marginHorizontal: "auto", marginVertical: "auto", width: Math.min(p.width ?? 560, windowSize().width - 48), maxHeight: windowSize().height - 48, padding: 0, gap: 0, borderRadius: RADIUS.dialog, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("dialog"), ...glassFill(colors().surface, "e0") }}
     backdropStyle={dialogBackdrop()}>
     <Row justify="space-between" gap={12} style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 13 }}>
       <Text style={{ fontSize: 16, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.title}</Text>
@@ -355,7 +367,7 @@ export interface MenuPopoverItem {
 export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string; triggerLabel: string; triggerSize?: number; testID?: string; disabled?: boolean }) {
   const open = signal(false);
   return <Popover open={open()} onOpenChange={({ open: next }) => open.set(next && !p.disabled)} placement="bottom" align="end" offset={4} margin={12}
-    popupStyle={{ minWidth: 176, maxWidth: 260, padding: 5, borderWidth: 1, borderColor: colors().border, borderRadius: 10, backgroundColor: colors().surface, boxShadow: elevation("popover"), gap: 2 }}
+    popupStyle={{ minWidth: 176, maxWidth: 260, padding: 5, borderWidth: 1, borderColor: colors().border, borderRadius: 10, boxShadow: elevation("popover"), gap: 2, ...glassFill(colors().surface, "d4") }}
     trigger={<View testID={p.testID} role="button" accessibilityLabel={p.triggerLabel} accessibilityState={{ expanded: open(), disabled: !!p.disabled }} disabled={p.disabled}
       style={{ cursor: p.disabled ? "default" : "pointer", width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
       hoverStyle={{ backgroundColor: colors().hover }}

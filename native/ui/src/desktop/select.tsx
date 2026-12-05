@@ -3,7 +3,7 @@ import type { ViewRef } from 'nsh';
 import { Command, Popover } from 'nsh/base';
 import type { CommandItem, CommandRef } from 'nsh/base';
 import { colors } from './theme';
-import { elevation, tint } from './ui';
+import { elevation, glassFill, tint } from './ui';
 import chevron from '../../assets/icons/chevron-down.svg';
 import check from '../../assets/icons/check.svg';
 
@@ -23,7 +23,7 @@ export function Select(p:{items:{value:string;title:string}[];value:string;onCha
   effect(()=>{if(p.disabled)open.set(false);});
   const close=()=>open.set(false);
   return <Popover open={open()} onOpenChange={({open:next})=>open.set(next&&!p.disabled)} placement="bottom" align="end" offset={4} margin={12}
-    popupStyle={{minWidth:Math.max(150,width()),maxWidth:Math.min(340,windowSize().width-32),padding:5,borderWidth:1,borderColor:colors().border,borderRadius:10,backgroundColor:colors().surface,boxShadow:elevation("popover")}}
+    popupStyle={{minWidth:Math.max(150,width()),maxWidth:Math.min(340,windowSize().width-32),padding:5,borderWidth:1,borderColor:colors().border,borderRadius:10,boxShadow:elevation("popover"),...glassFill(colors().surface,"d4")}}
     onClose={()=>{}}
     trigger={<View testID={p.testID} ref={node=>{trigger=node;}} role="combobox" accessibilityLabel={p.label} accessibilityValue={{text:p.items.find(i=>i.value===p.value)?.title??p.value}} accessibilityState={{expanded:open(),disabled:!!p.disabled}} disabled={p.disabled}
       onLayout={({bounds})=>{if(bounds.size.width>0&&Math.abs(width()-bounds.size.width)>.5)width.set(bounds.size.width);}}

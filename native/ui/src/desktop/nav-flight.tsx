@@ -1,7 +1,7 @@
-import { colorScheme, Image, Text, View, type AnimatedValue } from "nsh";
+import { colorScheme, Image, platform, Text, View, type AnimatedValue } from "nsh";
 import { colors } from "./theme";
 import { tr } from "./i18n";
-import { Icon, StatusDot, Row, Label, tint } from "./ui";
+import { glassFill, Icon, StatusDot, Row, Label, tint } from "./ui";
 import type { NavigationLayout } from "./navigation";
 import type { Page } from "./types";
 import logo from "../../assets/sidebar.png";
@@ -79,7 +79,7 @@ export function NavigationFlight(p: {
   const brandTextX = () => progress.interpolate({ inputRange: [0, 1], outputRange: brand().textShiftX });
   const brandTextY = () => progress.interpolate({ inputRange: [0, 1], outputRange: brand().textShiftY });
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }}>
-    <View style={{ position: "absolute", left: 0, top: 0, width: 184, height: "100%", backgroundColor: colors().side, backgroundImage: "linear-gradient(180deg, " + colors().side + " 0%, " + colors().bg + " 100%)", borderRightWidth: 1, borderColor: colors().border, opacity: curtainOpacity, transform: [{ translateX: slide }] }}>
+    <View style={{ position: "absolute", left: 0, top: 0, width: 184, height: "100%", borderRightWidth: 1, borderColor: colors().border, opacity: curtainOpacity, transform: [{ translateX: slide }], ...(platform.os === "windows" ? { backgroundColor: colors().side, backgroundImage: "linear-gradient(180deg, " + colors().side + " 0%, " + colors().bg + " 100%)" } : glassFill(colors().side, "c8")) }}>
       <View style={{ position: "absolute", left: 14, right: 14, bottom: 14, paddingTop: 12, gap: 5, borderTopWidth: 1, borderColor: colors().border, backgroundColor: "transparent", opacity: footerOpacity }}>
         <Row gap={6}><StatusDot on={p.kernel ?? true} size={5.5} /><Label text={p.status} muted size={11} weight={500} /></Row>
         <Text style={{ fontSize: 10.5, color: colors().faint, numberOfLines: 1, fontVariant: "tabular-nums" }}>{`${p.proxies} ${tr("代理", "proxies")} · ${p.rules} ${tr("规则", "rules")}`}</Text>

@@ -1,14 +1,15 @@
-Gopurr 0.6.86 修复 macOS 打开「共享剪贴板」后处理器空转、机身发热的问题。文本、图片和文件的同步方式不变。
+Gopurr 0.6.87 在 macOS 26 及以后为桌面界面加入系统液态玻璃。侧栏、对话框、菜单和悬停读数会透出背后的内容；更早的 macOS 仍使用系统模糊。Windows 与 Android 的界面保持不变。
 
-- macOS：共享剪贴板改为按约 350 毫秒休眠检查本机剪贴板，不再占满一个处理器核心。取消共享或登记待粘贴文件时会立即醒来。
-- 其余平台与 0.6.85 的按需文件传输相同：复制文件只发送元信息，真正粘贴或保存时才经端到端加密通道拉取。
+- macOS：侧栏、内核状态、对话框、菜单、选择器和流量图读数使用系统液态玻璃。
+- Windows：继续使用不透明表面，避免对话框模糊留下硬边。
+- Android：界面不变。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.86-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.86-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.86-android-arm64-v8a.apk`。
-- Android x86_64：`gopurr-0.6.86-android-x86_64.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.87-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.87-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.87-android-arm64-v8a.apk`。
+- Android x86_64：`gopurr-0.6.87-android-x86_64.apk`。
 
 也可在应用内检查更新。
 

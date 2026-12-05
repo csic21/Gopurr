@@ -2,7 +2,7 @@ import { Canvas, cleanup, colorScheme, createAnimatedValue, effect, lifecycle, r
 import type { MouseEvent } from 'nsh';
 import { colors } from './theme';
 import { tr } from './i18n';
-import { elevation, fmtRate } from './ui';
+import { elevation, fmtRate, glassFill } from './ui';
 import { trafficAt, trafficCurve, trafficRest, trafficTransition } from './traffic';
 import type { TrafficFrame, TrafficSample } from './traffic';
 
@@ -93,7 +93,7 @@ export function TrafficChart(p: { history: () => TrafficSample[]; compact?: bool
         }
       }} />
       <If when={hoveredIndex() >= 0}>
-        <View style={{ position: "absolute", top: 4, left: tipLeft(), flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("popover"), pointerEvents: "none" }}>
+        <View style={{ position: "absolute", top: 4, left: tipLeft(), flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("popover"), pointerEvents: "none", ...glassFill(colors().surface, "e0") }}>
           <Text style={{ fontSize: 11, fontWeight: "500", color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1 }}>{tr(`${secondsAgo()} 秒前`, `${secondsAgo()} s ago`)}</Text>
           <Text style={{ fontSize: 11, fontWeight: "600", color: colors().down, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↓ ${fmtRate(hovered()?.down ?? 0)}`}</Text>
           <Text style={{ fontSize: 11, fontWeight: "600", color: colors().up, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↑ ${fmtRate(hovered()?.up ?? 0)}`}</Text>

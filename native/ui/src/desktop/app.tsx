@@ -1,9 +1,9 @@
-import { batch, Canvas, cleanup, createAnimatedValue, effect, host, Image, keymap, lifecycle, locale, Text, View, signal, windowSize, reduceMotion, colorScheme } from "nsh";
+import { batch, Canvas, cleanup, createAnimatedValue, effect, host, Image, keymap, lifecycle, locale, platform, Text, View, signal, windowSize, reduceMotion, colorScheme } from "nsh";
 import { Button, Tabs as NativeTabs, Tab } from "nsh/base";
 import { colors } from "./theme";
 import { language, tr } from "./i18n";
 import { busy, call, chromeHeight, chromeInset, closeRequested, error, listenDesktopEvents, navigate, nativeCall, page, refresh, run, sidebarCollapsed, state } from "./client";
-import { Action, Feedback, Icon, Label, Modal, Row, StatusDot, tint } from "./ui";
+import { Action, Feedback, glassFill, Icon, Label, Modal, Row, StatusDot, tint } from "./ui";
 import { OverviewPage } from "./overview";
 import { ProfilesPage } from "./profiles";
 import { ProxiesPage } from "./proxies";
@@ -76,13 +76,13 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  const contentOpacity=()=>!moving()?1:navProgress.interpolate({inputRange:[0,0.35,0.65,1],outputRange:collapsed()?[0.92,0.98,1,1]:[1,1,0.98,0.92],extrapolate:"clamp"});
  cleanup(()=>void navProgress.stop());
  return <View style={{flex:1,height:"100%",overflow:"hidden",backgroundColor:colors().bg,backgroundImage:"radial-gradient(ellipse 980px 520px at 90% 0%, "+colors().accent+(colorScheme()==="dark"?"0c":"09")+", transparent 64%)"}}>
- <View style={{pointerEvents:"none",position:"absolute",left:0,top:0,bottom:0,width:184,backgroundColor:colors().side,backgroundImage:"linear-gradient(180deg, "+colors().side+" 0%, "+colors().bg+" 100%)",borderRightWidth:1,borderColor:colors().border,opacity:!settled()&&!moving()?1:0}}/>
+ <View style={{pointerEvents:"none",position:"absolute",left:0,top:0,bottom:0,width:184,borderRightWidth:1,borderColor:colors().border,opacity:!settled()&&!moving()?1:0,...(platform.os==="windows"?{backgroundColor:colors().side,backgroundImage:"linear-gradient(180deg, "+colors().side+" 0%, "+colors().bg+" 100%)"}:glassFill(colors().side,"c8"))}}/>
  <View style={{flex:1,minWidth:0,pointerEvents:moving()?"none":"auto"}}><View style={{height:titlebarHeight()}}/>
  <View testID="desktop-content" style={{flex:1,minWidth:0,marginLeft:collapsed()?0:184,opacity:contentOpacity(),transform:contentTransform()}}><If when={!!error()}><View style={{paddingHorizontal:windowSize().width<960?16:24,paddingBottom:10,gap:8}}><Feedback text={error()} danger/><Row><Action label={tr("重试","Retry")} onPress={reload}/><Action label={tr("关闭提示","Dismiss")} onPress={()=>error.set("")}/></Row></View></If><If when={colorScheme()==="light"}><DesktopPageStack page={page()} p={p}/></If><If when={colorScheme()==="dark"}><DesktopPageStack page={page()} p={p}/></If></View>
  </View>
  <View style={{pointerEvents:"none",position:"absolute",right:14,top:(titlebarHeight()-26)/2,height:26,flexDirection:"row",alignItems:"center",gap:10}}>
  <If when={!!busy()&&!settled()}><Label text={tr("处理中…","Working…")} muted size={11}/></If>
- <View testID="desktop-top-kernel-status" style={{flexDirection:"row",alignItems:"center",gap:7,flexShrink:0,height:26,paddingHorizontal:10,borderRadius:999,borderWidth:1,borderColor:colorScheme()==="dark"?"#ffffff14":colors().border,backgroundColor:colorScheme()==="dark"?"#ffffff09":"#ffffffcc"}}><StatusDot on={!!state().status.kernel} size={6} glow={!!state().status.kernel}/><Text style={{fontSize:11.5,fontWeight:"500",letterSpacing:0.1,color:state().status.kernel?colors().text:colors().muted,numberOfLines:1}}>{statusLabel()}</Text></View>
+ <View testID="desktop-top-kernel-status" style={{flexDirection:"row",alignItems:"center",gap:7,flexShrink:0,height:26,paddingHorizontal:10,borderRadius:999,borderWidth:1,borderColor:colorScheme()==="dark"?"#ffffff14":colors().border,backgroundColor:colorScheme()==="dark"?"#ffffff09":"#ffffffcc",...(platform.os==="windows"?{}:{glassEffect:"regular",backdropFilter:"blur(16px)",borderCurve:"continuous"})}}><StatusDot on={!!state().status.kernel} size={6} glow={!!state().status.kernel}/><Text style={{fontSize:11.5,fontWeight:"500",letterSpacing:0.1,color:state().status.kernel?colors().text:colors().muted,numberOfLines:1}}>{statusLabel()}</Text></View>
  </View>
  <View role="navigation" style={{pointerEvents:"box-none",position:"absolute",left:0,top:0,width:"100%",height:"100%"}}>
 
