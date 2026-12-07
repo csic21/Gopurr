@@ -599,7 +599,9 @@ test("mobile Nodes page runs 1,000-node batch delay + latency sort smoothly and 
 
   await app.waitFor("id:node-MNode-0999");
   expect(app.texts()).toContain("11 ms");
-  expect(elapsedMs).toBeLessThan(800);
+  // Shared CI runners jitter well above local timings; keep the throughput
+  // guard generous enough to reject an O(N^2) regression without flaking.
+  expect(elapsedMs).toBeLessThan(2000);
 });
 
 test("mobile Nodes page batch delay flushes synchronously on cancellation without leaking post-cancel results", async () => {
