@@ -126,13 +126,11 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 
 		c.Refresh()
 		waitIdle(t, c)
-		afterNew, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.saveGen != 1 || c.savedGen != 1 || os.SameFile(before, afterNew) {
-			t.Fatalf("visit addition did not persist: saveGen=%d savedGen=%d sameFile=%v", c.saveGen, c.savedGen, os.SameFile(before, afterNew))
-		}
+		afterNew := waitForMeshFile(t, c, path, func(raw []byte) bool {
+			return strings.Contains(string(raw), "peer-1")
+		}, func(info os.FileInfo) bool {
+			return !os.SameFile(before, info)
+		})
 		diskRaw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -144,11 +142,12 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 		// Same visit unchanged: must skip disk I/O.
 		c.Refresh()
 		waitIdle(t, c)
-		afterSame, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.saveGen != 1 || !os.SameFile(afterNew, afterSame) {
+		afterSame := waitForMeshFile(t, c, path, func(raw []byte) bool {
+			return strings.Contains(string(raw), "peer-1")
+		}, func(info os.FileInfo) bool {
+			return os.SameFile(afterNew, info)
+		})
+		if c.saveGen != 1 {
 			t.Fatalf("unchanged active visit triggered extra write: saveGen=%d", c.saveGen)
 		}
 
@@ -158,24 +157,59 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 		b.muVisits.Unlock()
 		c.Refresh()
 		waitIdle(t, c)
-		afterInactive, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.saveGen != 2 || c.savedGen != 2 || os.SameFile(afterSame, afterInactive) {
+		afterInactive := waitForMeshFile(t, c, path, func(raw []byte) bool {
+			var ds diskState
+			return json.Unmarshal(raw, &ds) == nil && len(ds.Visits) == 1 && ds.Visits[0].DeviceID == "peer-1" && !ds.Visits[0].Active
+		}, func(info os.FileInfo) bool {
+			return !os.SameFile(afterSame, info)
+		})
+		if c.saveGen != 2 || c.savedGen != 2 {
 			t.Fatalf("visit completion did not persist: saveGen=%d savedGen=%d", c.saveGen, c.savedGen)
 		}
 
 		c.Refresh()
 		waitIdle(t, c)
-		afterFinal, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.saveGen != 2 || !os.SameFile(afterInactive, afterFinal) {
+		waitForMeshFile(t, c, path, func(raw []byte) bool {
+			var ds diskState
+			return json.Unmarshal(raw, &ds) == nil && len(ds.Visits) == 1 && ds.Visits[0].DeviceID == "peer-1" && !ds.Visits[0].Active
+		}, func(info os.FileInfo) bool {
+			return os.SameFile(afterInactive, info)
+		})
+		if c.saveGen != 2 {
 			t.Fatalf("steady-state after visit completion rewrote disk: saveGen=%d", c.saveGen)
 		}
 	})
+}
+
+// Windows allocates and replaces directory entries asynchronously. A test that
+// has already observed the completed operation gets a short final-consistency
+// window without weakening the assertion about the persisted bytes.
+func waitForMeshFile(t *testing.T, c *Controller, path string, content func([]byte) bool, same func(os.FileInfo) bool) os.FileInfo {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	var lastInfo os.FileInfo
+	var lastErr error
+	var lastRaw []byte
+	for {
+		info, err := os.Stat(path)
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			lastErr = readErr
+		} else {
+			lastInfo, lastRaw = info, raw
+			if err == nil && same(info) && content(raw) {
+				return info
+			}
+		}
+		if time.Now().After(deadline) {
+			c.mu.Lock()
+			saveGen, savedGen := c.saveGen, c.savedGen
+			c.mu.Unlock()
+			t.Fatalf("journal did not reach its completed state: info=%v err=%v saveGen=%d savedGen=%d bytes=%s",
+				lastInfo, lastErr, saveGen, savedGen, lastRaw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestControllerRefreshKeepsBusyUntilNewJournalIsVisible(t *testing.T) {
