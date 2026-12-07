@@ -192,6 +192,9 @@ type App struct {
 	ticking      bool
 	booted       bool
 	windowHidden atomic.Bool
+
+	offlinePreviewMu sync.Mutex
+	offlinePreview   offlinePreviewCache
 	networkState
 	remoteSettingsState
 }

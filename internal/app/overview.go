@@ -149,9 +149,13 @@ func (a *App) overviewPage(c *ui.Context) {
 				if snap.ConnectionsStale {
 					connections = tr("活跃连接 —")
 				}
+				ruleCount := 0
+				if running && a.k != nil {
+					_, ruleCount, _ = a.k.Counts()
+				}
 				for _, item := range []string{
 					connections,
-					fmt.Sprintf(tr("生效规则 %d"), len(a.k.Rules())),
+					fmt.Sprintf(tr("生效规则 %d"), ruleCount),
 					tr("累计下行 ") + fmtBytes(snap.DownTotal),
 					tr("累计上行 ") + fmtBytes(snap.UpTotal),
 				} {

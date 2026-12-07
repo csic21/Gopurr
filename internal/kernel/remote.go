@@ -46,6 +46,7 @@ type Remote struct {
 	lastSeen                   atomic.Int64 // successful authenticated responses or fresh traffic
 	pollWake                   chan struct{}
 	countUnsupported           atomic.Bool
+	countsUnsupported          atomic.Bool
 	connectionsMu              sync.Mutex
 	connectionRows             []core.Conn
 	connectionRowsAt           time.Time
@@ -165,6 +166,7 @@ func (r *Remote) resetTransport() {
 	}
 	r.lastSeen.Store(0)
 	r.countUnsupported.Store(false)
+	r.countsUnsupported.Store(false)
 	r.invalidateConnections()
 	if t, ok := r.stream.Transport.(*http.Transport); ok {
 		t.CloseIdleConnections()
@@ -500,11 +502,31 @@ func (r *Remote) Mode() string {
 }
 
 func (r *Remote) Counts() (proxies, rules, listeners int) {
+	if !r.countsUnsupported.Load() {
+		var out struct {
+			Proxies   int `json:"proxies"`
+			Rules     int `json:"rules"`
+			Listeners int `json:"listeners"`
+		}
+		err := r.request(http.MethodGet, "/gopurr/counts", nil, &out)
+		if err == nil {
+			return out.Proxies, out.Rules, out.Listeners
+		}
+		var status *httpStatusError
+		if !errors.As(err, &status) || (status.code != http.StatusForbidden && status.code != http.StatusNotFound && status.code != http.StatusMethodNotAllowed) {
+			r.setErr(err)
+			return 0, 0, 0
+		}
+		// Existing compatible services keep working without a reinstall.
+		r.countsUnsupported.Store(true)
+	}
 	var p struct {
 		Proxies map[string]json.RawMessage `json:"proxies"`
 	}
 	if err := r.request(http.MethodGet, "/proxies", nil, &p); err == nil {
 		proxies = len(p.Proxies)
+	} else {
+		r.setErr(err)
 	}
 	return proxies, len(r.Rules()), 0
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +35,7 @@ func (h webHost) Status(ctx context.Context) (remote.Status, error) {
 	if a == nil || a.k == nil {
 		return remote.Status{}, errors.New(tr("内核客户端没有初始化"))
 	}
-	s := remote.Status{Version: buildinfo.Version, Kernel: a.k.Running()}
+	s := remote.Status{Version: buildinfo.Version, Kernel: a.k.RunningCached()}
 	sample := a.k.Sample()
 	s.Traffic = remote.Traffic{
 		Up: sample.UpNow, Down: sample.DownNow,
@@ -78,7 +79,7 @@ func (h webHost) Groups(ctx context.Context) ([]remote.Group, error) {
 	if a == nil || a.k == nil {
 		return nil, errors.New(tr("内核客户端没有初始化"))
 	}
-	if !a.k.Running() {
+	if !a.k.RunningCached() {
 		return a.previewGroupsOffline(), nil
 	}
 	groups := a.k.Groups()
@@ -507,47 +508,190 @@ type desktopPreviewProvider struct {
 	} `yaml:"override"`
 }
 
+type offlinePreviewKey struct {
+	store       *profile.Store
+	activeID    string
+	storeRev    uint64
+	fileSize    int64
+	fileModNano int64
+	fileMissing bool
+	cfgText     string
+	globalKey   string
+	localKey    string
+	kernelHome  string
+}
+
+type offlineProviderStat struct {
+	path    string
+	size    int64
+	modNano int64
+	missing bool
+}
+
+type offlinePreviewCache struct {
+	valid         bool
+	key           offlinePreviewKey
+	providerFiles []offlineProviderStat
+	groups        []remote.Group
+}
+
+func cloneRemoteGroups(in []remote.Group) []remote.Group {
+	if in == nil {
+		return nil
+	}
+	out := make([]remote.Group, len(in))
+	for i, g := range in {
+		if g.Members != nil {
+			members := make([]remote.Member, len(g.Members))
+			for j, m := range g.Members {
+				if m.Delay != nil {
+					delay := *m.Delay
+					m.Delay = &delay
+				}
+				members[j] = m
+			}
+			g.Members = members
+		}
+		out[i] = g
+	}
+	return out
+}
+
+func providerFilesMatch(files []offlineProviderStat) bool {
+	for _, f := range files {
+		info, err := os.Stat(f.path)
+		if err != nil {
+			if !f.missing {
+				return false
+			}
+			continue
+		}
+		if f.missing || info.Size() != f.size || info.ModTime().UnixNano() != f.modNano {
+			return false
+		}
+	}
+	return true
+}
+
 // previewGroupsOffline statically parses the active profile's composed config
 // when the kernel is stopped so users can browse, add, and edit nodes offline.
 func (a *App) previewGroupsOffline() []remote.Group {
-	var raw []byte
-	var global patch.Overrides
-	var local patch.ProfileOverrides
-	var kernelHome string
+	var (
+		store      *profile.Store
+		activeID   string
+		storeRev   uint64
+		fileSize   int64
+		fileMod    int64
+		fileMiss   bool
+		cfgText    string
+		global     patch.Overrides
+		local      patch.ProfileOverrides
+		kernelHome string
+	)
 	runOnMain(func() {
 		global = a.runtimeOverrides()
 		global.TunEnable = false
 		kernelHome = filepath.Join(a.dir, "mihomo")
-		if a.store != nil {
-			if id := a.store.ActiveID(); id != "" {
-				if body, err := a.store.Content(id); err == nil {
-					raw = body
-					local = a.profileOverrides(id)
+		store = a.store
+		if store != nil {
+			activeID = store.ActiveID()
+			storeRev = store.Revision()
+			if activeID != "" {
+				local = a.profileOverrides(activeID)
+				if info, err := store.ContentInfo(activeID); err == nil {
+					fileSize = info.Size()
+					fileMod = info.ModTime().UnixNano()
+				} else {
+					fileMiss = true
 				}
 			}
 		}
-		if len(raw) == 0 && strings.TrimSpace(a.cfgText) != "" {
-			raw = []byte(a.cfgText)
+		if activeID == "" || fileMiss || fileSize == 0 {
+			cfgText = a.cfgText
 		}
 	})
+
+	globalKeyBytes, globalErr := json.Marshal(struct {
+		Ov       patch.Overrides
+		MeshIPs  []string
+		MeshAddr string
+		MeshPass string
+	}{
+		Ov:       global,
+		MeshIPs:  global.MeshIPs,
+		MeshAddr: global.MeshProxyAddress,
+		MeshPass: global.MeshProxyPassword,
+	})
+	localKeyBytes, localErr := json.Marshal(local)
+	cacheable := globalErr == nil && localErr == nil
+	key := offlinePreviewKey{
+		store:       store,
+		activeID:    activeID,
+		storeRev:    storeRev,
+		fileSize:    fileSize,
+		fileModNano: fileMod,
+		fileMissing: fileMiss,
+		cfgText:     cfgText,
+		globalKey:   string(globalKeyBytes),
+		localKey:    string(localKeyBytes),
+		kernelHome:  kernelHome,
+	}
+
+	if cacheable {
+		a.offlinePreviewMu.Lock()
+		defer a.offlinePreviewMu.Unlock()
+		if a.offlinePreview.valid && a.offlinePreview.key == key && providerFilesMatch(a.offlinePreview.providerFiles) {
+			return cloneRemoteGroups(a.offlinePreview.groups)
+		}
+	}
+
+	var raw []byte
+	effectiveLocal := local
+	if store != nil && activeID != "" {
+		if body, err := store.Content(activeID); err == nil {
+			raw = body
+		} else {
+			effectiveLocal = patch.ProfileOverrides{}
+		}
+	}
+	if len(raw) == 0 && strings.TrimSpace(cfgText) != "" {
+		raw = []byte(cfgText)
+	}
+
+	var groups []remote.Group
+	var providerFiles []offlineProviderStat
 	if len(raw) == 0 {
-		return []remote.Group{}
+		groups = []remote.Group{}
+	} else if composed, err := patch.ApplyLayers(raw, global, effectiveLocal); err != nil {
+		groups = []remote.Group{}
+	} else {
+		groups, providerFiles = buildOfflineRemoteGroupsTracked(composed, kernelHome)
 	}
-	composed, err := patch.ApplyLayers(raw, global, local)
-	if err != nil {
-		return []remote.Group{}
+
+	if cacheable {
+		a.offlinePreview = offlinePreviewCache{
+			valid:         true,
+			key:           key,
+			providerFiles: providerFiles,
+			groups:        cloneRemoteGroups(groups),
+		}
 	}
-	return buildOfflineRemoteGroups(composed, kernelHome)
+	return groups
 }
 
 func buildOfflineRemoteGroups(raw []byte, kernelHome string) []remote.Group {
+	groups, _ := buildOfflineRemoteGroupsTracked(raw, kernelHome)
+	return groups
+}
+
+func buildOfflineRemoteGroupsTracked(raw []byte, kernelHome string) ([]remote.Group, []offlineProviderStat) {
 	var doc struct {
 		Proxies   []desktopPreviewNode              `yaml:"proxies"`
 		Groups    []desktopPreviewGroup             `yaml:"proxy-groups"`
 		Providers map[string]desktopPreviewProvider `yaml:"proxy-providers"`
 	}
 	if yaml.Unmarshal(raw, &doc) != nil {
-		return []remote.Group{}
+		return []remote.Group{}, nil
 	}
 	byName := map[string]string{"DIRECT": "Direct", "REJECT": "Reject", "REJECT-DROP": "RejectDrop", "PASS": "Pass", "COMPATIBLE": "Compatible"}
 	var all []string
@@ -569,6 +713,15 @@ func buildOfflineRemoteGroups(raw []byte, kernelHome string) []remote.Group {
 	}
 	sort.Strings(providerOrder)
 	providerNodes := make(map[string][]desktopPreviewNode)
+	var providerFiles []offlineProviderStat
+	seenProviderPaths := make(map[string]bool)
+	recordProviderStat := func(stat *offlineProviderStat) {
+		if stat == nil || seenProviderPaths[stat.path] {
+			return
+		}
+		seenProviderPaths[stat.path] = true
+		providerFiles = append(providerFiles, *stat)
+	}
 	for _, name := range providerOrder {
 		provider := doc.Providers[name]
 		nodes := provider.Payload
@@ -577,7 +730,9 @@ func buildOfflineRemoteGroups(raw []byte, kernelHome string) []remote.Group {
 			if path == "" && provider.Type == "http" {
 				path = C.Path.GetPathByHash("proxies", provider.URL)
 			}
-			if cached, ok := readDesktopPreviewProvider(kernelHome, path); ok {
+			cached, stat, ok := readDesktopPreviewProviderStat(kernelHome, path)
+			recordProviderStat(stat)
+			if ok {
 				nodes = cached
 			}
 		}
@@ -642,45 +797,74 @@ func buildOfflineRemoteGroups(raw []byte, kernelHome string) []remote.Group {
 		}
 		out = append(out, g)
 	}
-	return out
+	return out, providerFiles
 }
 
 func readDesktopPreviewProvider(kernelHome, path string) ([]desktopPreviewNode, bool) {
+	nodes, _, ok := readDesktopPreviewProviderStat(kernelHome, path)
+	return nodes, ok
+}
+
+func readDesktopPreviewProviderStat(kernelHome, path string) ([]desktopPreviewNode, *offlineProviderStat, bool) {
 	if kernelHome == "" || path == "" {
-		return nil, false
+		return nil, nil, false
 	}
 	root, err := filepath.EvalSymlinks(kernelHome)
 	if err != nil {
-		return nil, false
+		clean := filepath.Clean(path)
+		if !filepath.IsAbs(path) && filepath.IsLocal(clean) {
+			return nil, &offlineProviderStat{path: filepath.Join(kernelHome, clean), missing: true}, false
+		}
+		return nil, nil, false
 	}
-	if !filepath.IsAbs(path) {
+	wasRel := !filepath.IsAbs(path)
+	cleanRel := filepath.Clean(path)
+	if wasRel {
 		path = filepath.Join(root, path)
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, false
+		if dirResolved, dirErr := filepath.EvalSymlinks(filepath.Dir(path)); dirErr == nil {
+			candidate := filepath.Join(dirResolved, filepath.Base(path))
+			if rel, relErr := filepath.Rel(root, candidate); relErr == nil && filepath.IsLocal(rel) {
+				return nil, &offlineProviderStat{path: candidate, missing: true}, false
+			}
+			return nil, nil, false
+		}
+		if wasRel && filepath.IsLocal(cleanRel) {
+			return nil, &offlineProviderStat{path: filepath.Join(root, cleanRel), missing: true}, false
+		}
+		return nil, nil, false
 	}
 	rel, err := filepath.Rel(root, resolved)
 	if err != nil || !filepath.IsLocal(rel) {
-		return nil, false
+		return nil, nil, false
 	}
 	f, err := os.Open(resolved)
 	if err != nil {
-		return nil, false
+		return nil, &offlineProviderStat{path: resolved, missing: true}, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > profile.MaxDocumentBytes {
-		return nil, false
+	if err != nil {
+		return nil, &offlineProviderStat{path: resolved, missing: true}, false
+	}
+	stat := &offlineProviderStat{
+		path:    resolved,
+		size:    info.Size(),
+		modNano: info.ModTime().UnixNano(),
+	}
+	if !info.Mode().IsRegular() || info.Size() > profile.MaxDocumentBytes {
+		return nil, stat, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, profile.MaxDocumentBytes+1))
 	var doc struct {
 		Proxies []desktopPreviewNode `yaml:"proxies"`
 	}
 	if err != nil || len(raw) > profile.MaxDocumentBytes || yaml.Unmarshal(raw, &doc) != nil || doc.Proxies == nil {
-		return nil, false
+		return nil, stat, false
 	}
-	return doc.Proxies, true
+	return doc.Proxies, stat, true
 }
 
 func desktopPreviewFilter(include, exclude, excludeType string) func(desktopPreviewNode) bool {

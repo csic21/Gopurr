@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"gopurr/internal/configyaml"
 	"gopurr/internal/controllerconfig"
@@ -117,6 +118,19 @@ func serveController(socket, backend, secret string, geo *geoUpdater, restart ..
 			_ = json.NewEncoder(w).Encode(struct {
 				Count int `json:"count"`
 			}{count})
+			return
+		}
+		if r.Method == http.MethodGet && path == "/gopurr/counts" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(struct {
+				Proxies   int `json:"proxies"`
+				Rules     int `json:"rules"`
+				Listeners int `json:"listeners"`
+			}{
+				Proxies:   len(tunnel.Proxies()),
+				Rules:     len(tunnel.Rules()),
+				Listeners: len(tunnel.Listeners()),
+			})
 			return
 		}
 		allowed := false

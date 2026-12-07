@@ -184,7 +184,9 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 		active := ""
 		if a.store != nil {
 			active = a.store.ActiveID()
-			for _, p := range a.store.List() {
+			items := a.store.List()
+			inspected := a.store.InspectProfiles(items)
+			for _, p := range items {
 				source := p.Kind
 				if p.IsFile() && p.Path != "" {
 					source = filepath.Base(p.Path)
@@ -192,7 +194,7 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 				if u, e := url.Parse(p.URL); e == nil && u.Hostname() != "" {
 					source = u.Hostname()
 				}
-				inspect := a.store.InspectProfile(p)
+				inspect := inspected[p.ID]
 				entry := map[string]any{
 					"id":                  p.ID,
 					"name":                p.Name,
@@ -331,7 +333,7 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 	}
 	status := out["status"].(remote.Status)
 	if a.k != nil {
-		status.Kernel = a.k.Running()
+		status.Kernel = a.k.RunningCached()
 		status.TunAvailable = status.Kernel && a.k.IsRoot()
 		s := a.k.Sample()
 		status.Traffic = remote.Traffic{Up: s.UpNow, Down: s.DownNow, UpTotal: s.UpTotal, DownTotal: s.DownTotal, Stale: s.TrafficStale}
