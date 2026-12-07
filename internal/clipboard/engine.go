@@ -39,6 +39,8 @@ type localFileOffer struct {
 	expiresAt   time.Time
 	ownedTemp   bool
 	timer       *time.Timer
+	active      int
+	removed     bool
 }
 
 type pendingFileOffer struct {
@@ -79,7 +81,7 @@ type Service struct {
 	tokenSeq        map[string]uint64
 	pending         *pendingBuffer
 	pendingTimer    *time.Timer
-	localOffer      *localFileOffer
+	localOffers     map[string]*localFileOffer
 	pendingFile     *pendingFileOffer
 	transferCancel  context.CancelFunc
 	autoStageCancel context.CancelFunc
@@ -97,13 +99,14 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		sys = noopSystem{}
 	}
 	s := &Service{
-		dir:       dir,
-		transport: transport,
-		sys:       sys,
-		wake:      wake,
-		now:       time.Now,
-		tokenSeq:  make(map[string]uint64),
-		pollWake:  make(chan struct{}),
+		dir:         dir,
+		transport:   transport,
+		sys:         sys,
+		wake:        wake,
+		now:         time.Now,
+		tokenSeq:    make(map[string]uint64),
+		localOffers: make(map[string]*localFileOffer),
+		pollWake:    make(chan struct{}),
 	}
 	cfg, cfgErr := loadConfig(dir)
 	if cfgErr != nil {
@@ -521,30 +524,54 @@ func (s *Service) OfferFile(ctx context.Context, path, displayName, mimeType str
 		cleanupOwned()
 		return err
 	}
+	snapshotPath, snapshotOwned, snapshotErr := stageOutgoingFile(path, offerID, mimeType, size)
+	if snapshotErr != nil {
+		cleanupOwned()
+		return snapshotErr
+	}
+	cleanupSnapshot := func() {
+		if snapshotOwned && snapshotPath != "" {
+			_ = os.Remove(snapshotPath)
+			_ = os.Remove(filepath.Dir(snapshotPath))
+		}
+	}
+	if ownedTemp && snapshotOwned {
+		// The caller handed us a disposable clipboard image. The private
+		// snapshot now owns the bytes, so remove the original immediately.
+		_ = os.Remove(path)
+	}
 	expiresAt := s.now().Add(FileOfferTTL)
 	offer := &localFileOffer{
 		id:          offerID,
-		path:        path,
+		path:        snapshotPath,
 		name:        safeName,
 		mime:        mimeType,
 		size:        size,
 		fingerprint: fp,
 		expiresAt:   expiresAt,
-		ownedTemp:   ownedTemp,
+		ownedTemp:   ownedTemp || snapshotOwned,
 	}
 
 	s.mu.Lock()
 	if !s.enabled {
 		s.mu.Unlock()
+		cleanupSnapshot()
 		cleanupOwned()
 		return errors.New(localize.Text("请先开启共享剪贴板"))
 	}
-	s.clearLocalOfferLocked()
-	s.localOffer = offer
+	if s.localOffers == nil {
+		s.localOffers = make(map[string]*localFileOffer)
+	}
+	s.pruneLocalOffersLocked()
+	s.localOffers[offer.id] = offer
 	offer.timer = time.AfterFunc(FileOfferTTL, func() {
 		s.mu.Lock()
-		if s.localOffer == offer {
-			s.clearLocalOfferLocked()
+		if s.localOffers[offer.id] == offer {
+			delete(s.localOffers, offer.id)
+			offer.removed = true
+			if offer.active == 0 {
+				s.removeLocalOfferFilesLocked(offer)
+			}
 		}
 		s.mu.Unlock()
 	})
@@ -573,10 +600,15 @@ func (s *Service) OfferFile(ctx context.Context, path, displayName, mimeType str
 
 	if sent.Load() == 0 {
 		s.mu.Lock()
-		if s.localOffer == offer {
-			s.clearLocalOfferLocked()
+		if s.localOffers[offer.id] == offer && offer.active == 0 {
+			delete(s.localOffers, offer.id)
+			offer.removed = true
+			s.removeLocalOfferFilesLocked(offer)
 		}
 		s.mu.Unlock()
+		if offer.removed {
+			cleanupOwned()
+		}
 		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}
 
@@ -955,6 +987,13 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 				defer entry.bgWG.Done()
 				defer s.bgWG.Done()
 				p, _, mime, sz, fetchErr := s.FetchPendingFile(stageCtx, tok)
+				if fetchErr != nil && stageCtx.Err() == nil {
+					// A short mesh/Link transition or a sender-side temp-file
+					// replacement can close the stream once. Retry the same
+					// offer before surfacing a failure to the user.
+					time.Sleep(400 * time.Millisecond)
+					p, _, mime, sz, fetchErr = s.FetchPendingFile(stageCtx, tok)
+				}
 				if fetchErr != nil {
 					if stageCtx.Err() == nil {
 						s.logf("receive file %q failed: %v", safeName, fetchErr)
@@ -1061,18 +1100,24 @@ func (s *Service) handleInboundFilePull(peer mesh.Device, conn net.Conn, ac *AEA
 	s.mu.Lock()
 	enabled := s.enabled
 	allowSend, _ := s.peerPermissionsLocked(peer.ID)
-	offer := s.localOffer
+	offer := s.localOffers[pull.OfferID]
 	var filePath, fileName, mimeType string
 	var expired bool
+	var tracked bool
 	if offer != nil {
 		if s.now().After(offer.expiresAt) {
-			s.clearLocalOfferLocked()
-			offer = nil
+			delete(s.localOffers, offer.id)
+			offer.removed = true
+			if offer.active == 0 {
+				s.removeLocalOfferFilesLocked(offer)
+			}
 			expired = true
-		} else if offer.id == pull.OfferID {
+		} else if enabled && allowSend {
 			filePath = offer.path
 			fileName = offer.name
 			mimeType = offer.mime
+			offer.active++
+			tracked = true
 		}
 	}
 	s.mu.Unlock()
@@ -1085,10 +1130,18 @@ func (s *Service) handleInboundFilePull(peer mesh.Device, conn net.Conn, ac *AEA
 		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "send_denied"))
 		return
 	}
-	if expired || offer == nil || offer.id != pull.OfferID {
+	if expired || offer == nil || !tracked {
 		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "expired"))
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		offer.active--
+		if offer.removed && offer.active == 0 {
+			s.removeLocalOfferFilesLocked(offer)
+		}
+		s.mu.Unlock()
+	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1246,6 +1299,7 @@ func (s *Service) FetchPendingFile(ctx context.Context, token string) (localPath
 		s.mu.Unlock()
 	})
 	if err != nil {
+		_ = os.Remove(filepath.Dir(stagePath))
 		return "", "", "", 0, err
 	}
 	_ = ac.WritePlain(encodeAck(true, actualSum, ""))
@@ -1500,17 +1554,80 @@ func (s *Service) clearPendingLocked() {
 }
 
 func (s *Service) clearLocalOfferLocked() {
-	if s.localOffer != nil {
-		if s.localOffer.timer != nil {
-			s.localOffer.timer.Stop()
-			s.localOffer.timer = nil
+	for id, offer := range s.localOffers {
+		if offer.timer != nil {
+			offer.timer.Stop()
+			offer.timer = nil
 		}
-		if s.localOffer.ownedTemp && s.localOffer.path != "" {
-			_ = os.Remove(s.localOffer.path)
-			_ = os.Remove(filepath.Dir(s.localOffer.path))
+		delete(s.localOffers, id)
+		offer.removed = true
+		if offer.active == 0 {
+			s.removeLocalOfferFilesLocked(offer)
 		}
-		s.localOffer = nil
 	}
+}
+
+func (s *Service) removeLocalOfferFilesLocked(offer *localFileOffer) {
+	if offer == nil || offer.path == "" {
+		return
+	}
+	if offer.ownedTemp {
+		_ = os.Remove(offer.path)
+		_ = os.Remove(filepath.Dir(offer.path))
+	}
+	offer.path = ""
+}
+
+func (s *Service) pruneLocalOffersLocked() {
+	const maxLocalOffers = 4
+	for len(s.localOffers) >= maxLocalOffers {
+		var oldest *localFileOffer
+		for _, offer := range s.localOffers {
+			if offer.active > 0 {
+				continue
+			}
+			if oldest == nil || offer.expiresAt.Before(oldest.expiresAt) {
+				oldest = offer
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		if oldest.timer != nil {
+			oldest.timer.Stop()
+			oldest.timer = nil
+		}
+		delete(s.localOffers, oldest.id)
+		oldest.removed = true
+		s.removeLocalOfferFilesLocked(oldest)
+	}
+}
+
+func stageOutgoingFile(path, offerID, mimeType string, size int64) (string, bool, error) {
+	// Clipboard images are handed to us as short-lived app temp files. Snapshot
+	// only those small files so a later copy cannot invalidate the transfer.
+	if size > 32<<20 || (mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/tiff") {
+		return path, false, nil
+	}
+	info, err := validateLocalFile(path)
+	if err != nil {
+		return "", false, err
+	}
+	dir, err := os.MkdirTemp("", "gopurr-clip-offer-"+offerID+"-")
+	if err != nil {
+		return "", false, err
+	}
+	dest := filepath.Join(dir, sanitizeFileName(filepath.Base(path)))
+	if err := copyFileStreaming(path, dest); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", false, err
+	}
+	st, err := os.Stat(dest)
+	if err != nil || st.Size() != info.Size() {
+		_ = os.RemoveAll(dir)
+		return "", false, errors.New("file changed while preparing clipboard offer")
+	}
+	return dest, true, nil
 }
 
 type detachedPendingFile struct {

@@ -735,3 +735,94 @@ func TestFetchPendingFileExpiryFromAutoStageWorkerDoesNotDeadlock(t *testing.T) 
 	}
 	svc.Close()
 }
+
+func TestClipboardImageSnapshotSurvivesNewerCopy(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+
+	dir := t.TempDir()
+	first := filepath.Join(dir, "ecd67d8bcd5e90a3328cf52b53a66ab4.png")
+	var pngBytes bytes.Buffer
+	if err := png.Encode(&pngBytes, sampleImage(24, 24)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first, pngBytes.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svcA.OfferFile(context.Background(), first, filepath.Base(first), MIMEImage, false); err != nil {
+		t.Fatal(err)
+	}
+	svcA.mu.Lock()
+	var offer *localFileOffer
+	for _, candidate := range svcA.localOffers {
+		offer = candidate
+		break
+	}
+	svcA.mu.Unlock()
+	if offer == nil || offer.path == first {
+		t.Fatal("expected a private snapshot for the clipboard image")
+	}
+	snapshot := offer.path
+
+	// A newer clipboard copy must not remove a snapshot that is still needed.
+	second := filepath.Join(dir, "newer.png")
+	if err := os.WriteFile(second, pngBytes.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.OfferFile(context.Background(), second, filepath.Base(second), MIMEImage, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatalf("older image snapshot was removed: %v", err)
+	}
+}
+
+func TestLocalOfferSnapshotSurvivesPruneWhileActive(t *testing.T) {
+	dir := t.TempDir()
+	snapshot := filepath.Join(dir, "image.png")
+	if err := os.WriteFile(snapshot, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(t.TempDir(), newFakeMeshHub().add("dev-A", "Mac"), noopSystem{}, nil)
+	defer svc.Close()
+
+	svc.mu.Lock()
+	offer := &localFileOffer{
+		id:        "offer-active",
+		path:      snapshot,
+		expiresAt: time.Now().Add(time.Minute),
+		ownedTemp: true,
+		active:    1,
+	}
+	svc.localOffers[offer.id] = offer
+	svc.pruneLocalOffersLocked()
+	svc.mu.Unlock()
+
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatalf("active snapshot was pruned: %v", err)
+	}
+	svc.mu.Lock()
+	offer.active--
+	if offer.active == 0 {
+		svc.removeLocalOfferFilesLocked(offer)
+	}
+	svc.mu.Unlock()
+	if _, err := os.Stat(snapshot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("released snapshot still exists: %v", err)
+	}
+}
