@@ -106,6 +106,11 @@ function delayColor(item: any): string {
   return colors().success;
 }
 
+function delayResultDelay(result: unknown, name: string): number {
+  const record = result as Record<string, { delay?: number }> | undefined;
+  return Number(record?.[name]?.delay ?? 0);
+}
+
 function nodeKind(item: any): string {
   if (item?.name === "DIRECT") return tr("直连", "Direct");
   if (String(item?.name ?? "").startsWith("REJECT")) return tr("拦截", "Reject");
@@ -393,9 +398,9 @@ export function ProxiesPage(p: PageProps) {
         concurrency,
         async (name) => {
           try {
-            const res = await p.call<{ delay?: number }>("desktop.node.delay", { name });
+            const res = await p.call<Record<string, { delay?: number }>>("desktop.node.delay", { name });
             if (seq !== testRunSeq) return;
-            const d = Number(res?.delay ?? 0);
+            const d = delayResultDelay(res, name);
             queueDelayResult(name, d);
           } catch {
             if (seq !== testRunSeq) return;
@@ -422,9 +427,9 @@ export function ProxiesPage(p: PageProps) {
     if (offlinePreview() || isBuiltinNode(name)) return;
     const profileAtStart = String(p.snapshot().activeProfile ?? "");
     try {
-      const res = await p.call<{ delay?: number }>("desktop.node.delay", { name });
+      const res = await p.call<Record<string, { delay?: number }>>("desktop.node.delay", { name });
       if (String(p.snapshot().activeProfile ?? "") !== profileAtStart) return;
-      const d = Number(res?.delay ?? 0);
+      const d = delayResultDelay(res, name);
       liveDelays.set({ ...liveDelays(), [name]: { delay: d, delayKnown: true } });
       void p.refresh();
     } catch {

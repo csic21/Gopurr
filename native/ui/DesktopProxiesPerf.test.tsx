@@ -4,7 +4,7 @@ import { desktopFixtureTransport } from "./src/desktop/fixture";
 function makePerfHost(options?: {
   members?: any[];
   editorNodes?: any[];
-  onDelay?: (name: string) => Promise<{ delay: number }>;
+  onDelay?: (name: string) => Promise<Record<string, { delay: number }>>;
 }) {
   const dispatch = desktopFixtureTransport("zh-Hans");
   let snapshotCache: any = null;
@@ -63,7 +63,8 @@ function makePerfHost(options?: {
           if (options?.onDelay) {
             return { result: await options.onDelay(String(req.params?.name ?? "")) };
           }
-          return { result: { delay: 35 } };
+          const name = String(req.params?.name ?? "");
+          return { result: { [name]: { delay: 35 } } };
         }
         return { result: (await dispatch(req.method, req.params)) ?? {} };
       },
@@ -90,7 +91,7 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
     host: makePerfHost({
       members,
       editorNodes,
-      onDelay: async (name) => ({ delay: name === "Alpha-VLESS" ? 18 : 99 }),
+      onDelay: async (name) => ({ [name]: { delay: name === "Alpha-VLESS" ? 18 : 99 } }),
     }),
     width: 1060,
     height: 720,
@@ -193,11 +194,11 @@ test("batch delay flushes buffered results on completion and on cancellation wit
         const idx = Number(name.split("-")[1]);
         if (idx < 3) {
           completedBeforeCancel++;
-          return { delay: 20 + idx };
+          return { [name]: { delay: 20 + idx } };
         }
         startedSlowCalls++;
         await new Promise((resolve) => setTimeout(resolve, 600));
-        return { delay: 999 };
+        return { [name]: { delay: 999 } };
       },
     }),
     width: 1060,
@@ -244,7 +245,7 @@ test("batch delay flushes synchronously on completion without waiting for 80ms t
       editorNodes,
       onDelay: async (name) => {
         if (name === "Fail-Node") throw new Error("timeout");
-        return { delay: name === "Fast-Node" ? 15 : 44 };
+        return { [name]: { delay: name === "Fast-Node" ? 15 : 44 } };
       },
     }),
     width: 1060,
@@ -318,7 +319,7 @@ test("1000-node batch delay + delay sort completes deterministically within 500m
       editorNodes,
       onDelay: async (name) => {
         calls++;
-        return { delay: delayFor(name) };
+        return { [name]: { delay: delayFor(name) } };
       },
     }),
     width: 1060,

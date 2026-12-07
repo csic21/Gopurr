@@ -275,7 +275,7 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       if (g) g.now = params.member;
       return {};
     }
-    if (method === "desktop.node.delay") return { delay: 35 };
+    if (method === "desktop.node.delay") return { [String(params.name ?? "")]: { delay: 35 } };
     if (method === "desktop.profiles.get") {
       const found = state.profiles.find((v: any) => v.id === params.id);
       return { ...found, url: found?.kind === "url" ? "https://example.com/config" : "", path: found?.kind === "file" ? (found?.source ?? "") : "", content: "proxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n" };
