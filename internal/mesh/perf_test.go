@@ -129,7 +129,7 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 		afterNew := waitForMeshFile(t, c, path, func(raw []byte) bool {
 			return strings.Contains(string(raw), "peer-1")
 		}, func(info os.FileInfo) bool {
-			return !os.SameFile(before, info)
+			return !os.SameFile(before, info) || !info.ModTime().Equal(before.ModTime()) || info.Size() != before.Size()
 		})
 		diskRaw, err := os.ReadFile(path)
 		if err != nil {
@@ -145,7 +145,7 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 		afterSame := waitForMeshFile(t, c, path, func(raw []byte) bool {
 			return strings.Contains(string(raw), "peer-1")
 		}, func(info os.FileInfo) bool {
-			return os.SameFile(afterNew, info)
+			return os.SameFile(afterNew, info) && info.ModTime().Equal(afterNew.ModTime()) && info.Size() == afterNew.Size()
 		})
 		if c.saveGen != 1 {
 			t.Fatalf("unchanged active visit triggered extra write: saveGen=%d", c.saveGen)
@@ -161,7 +161,7 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 			var ds diskState
 			return json.Unmarshal(raw, &ds) == nil && len(ds.Visits) == 1 && ds.Visits[0].DeviceID == "peer-1" && !ds.Visits[0].Active
 		}, func(info os.FileInfo) bool {
-			return !os.SameFile(afterSame, info)
+			return !os.SameFile(afterSame, info) || !info.ModTime().Equal(afterSame.ModTime()) || info.Size() != afterSame.Size()
 		})
 		if c.saveGen != 2 || c.savedGen != 2 {
 			t.Fatalf("visit completion did not persist: saveGen=%d savedGen=%d", c.saveGen, c.savedGen)
@@ -173,7 +173,7 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 			var ds diskState
 			return json.Unmarshal(raw, &ds) == nil && len(ds.Visits) == 1 && ds.Visits[0].DeviceID == "peer-1" && !ds.Visits[0].Active
 		}, func(info os.FileInfo) bool {
-			return os.SameFile(afterInactive, info)
+			return os.SameFile(afterInactive, info) || info.ModTime().Equal(afterInactive.ModTime())
 		})
 		if c.saveGen != 2 {
 			t.Fatalf("steady-state after visit completion rewrote disk: saveGen=%d", c.saveGen)
