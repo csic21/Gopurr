@@ -73,6 +73,7 @@ type Connection struct {
 }
 
 type LogEntry struct {
+	Seq   uint64    `json:"seq,omitempty"`
 	At    time.Time `json:"at"`
 	Level string    `json:"level"`
 	Text  string    `json:"text"`

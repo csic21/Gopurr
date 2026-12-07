@@ -12,7 +12,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, _ session)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, status)
+	writeJSON(w, r, http.StatusOK, status)
 }
 
 func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request, _ session) {
@@ -21,7 +21,7 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request, _ session)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+	writeJSONWithETag(w, r, http.StatusOK, map[string]any{"groups": groups})
 }
 
 func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request, _ session) {
@@ -43,7 +43,7 @@ func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request, _ session)
 		return
 	}
 	s.audit(r, "select "+req.Group+" -> "+req.Member)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleMode(w http.ResponseWriter, r *http.Request, _ session) {
@@ -64,7 +64,7 @@ func (s *Server) handleMode(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	s.audit(r, "mode "+req.Mode)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleSystemProxy(w http.ResponseWriter, r *http.Request, _ session) {
@@ -84,7 +84,7 @@ func (s *Server) handleSystemProxy(w http.ResponseWriter, r *http.Request, _ ses
 		return
 	}
 	s.audit(r, "system proxy "+strconv.FormatBool(*req.On))
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleTun(w http.ResponseWriter, r *http.Request, _ session) {
@@ -104,7 +104,7 @@ func (s *Server) handleTun(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	s.audit(r, "tun "+strconv.FormatBool(*req.On))
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request, _ session) {
@@ -123,7 +123,7 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request, _ ses
 	if len(conns) > limit {
 		conns = conns[:limit]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"connections": conns, "total": total})
+	writeJSONWithETag(w, r, http.StatusOK, map[string]any{"connections": conns, "total": total})
 }
 
 func (s *Server) handleCloseConnection(w http.ResponseWriter, r *http.Request, _ session) {
@@ -169,8 +169,33 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, _ session) {
 		writeError(w, http.StatusBadRequest, "invalid level")
 		return
 	}
-	filtered := make([]LogEntry, 0, len(logs))
+	var after uint64
+	hasAfter := false
+	if raw := strings.TrimSpace(r.URL.Query().Get("after")); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid after")
+			return
+		}
+		after = n
+		hasAfter = true
+	}
+	var latestSeq uint64
 	for _, entry := range logs {
+		if entry.Seq > latestSeq {
+			latestSeq = entry.Seq
+		}
+	}
+	reset := hasAfter && after > latestSeq
+	capHint := len(logs)
+	if hasAfter && after > 0 && !reset {
+		capHint = 0
+	}
+	filtered := make([]LogEntry, 0, capHint)
+	for _, entry := range logs {
+		if hasAfter && after > 0 && !reset && entry.Seq <= after {
+			continue
+		}
 		if logRank(entry.Level) >= min {
 			filtered = append(filtered, entry)
 		}
@@ -184,7 +209,14 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, _ session) {
 	if len(filtered) > limit {
 		filtered = filtered[len(filtered)-limit:]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"logs": filtered})
+	resp := map[string]any{
+		"logs":   filtered,
+		"cursor": latestSeq,
+	}
+	if reset {
+		resp["reset"] = true
+	}
+	writeJSONWithETag(w, r, http.StatusOK, resp)
 }
 
 func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request, _ session) {
@@ -223,7 +255,7 @@ func (s *Server) handleDelay(w http.ResponseWriter, r *http.Request, _ session) 
 		return
 	}
 	s.audit(r, "delay test")
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	writeJSON(w, r, http.StatusOK, map[string]any{"results": results})
 }
 
 func logRank(level string) int {

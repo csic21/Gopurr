@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Check, Play } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
@@ -14,7 +14,7 @@ import { Empty, SearchBox, Segmented } from "./ui";
 
 const builtin = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]);
 
-export function Proxies({
+export const Proxies = memo(function Proxies({
   status,
   groups,
   group,
@@ -36,27 +36,52 @@ export function Proxies({
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [testing, setTesting] = useState(false);
-  const visible = visibleGroups(groups, status.mode);
+  const visible = useMemo(() => visibleGroups(groups, status.mode), [groups, status.mode]);
+  const nodeCount = useMemo(() => uniqueNodeCount(groups), [groups]);
   const disabled = busy || status.busy || !status.kernel;
   const manual = group ? isManual(group) : false;
 
-  async function delay(target: string, names: string[]) {
-    if (testing || disabled) return;
-    setTesting(true);
-    try {
-      await onDelay(target, names);
-    } finally {
-      setTesting(false);
-    }
-  }
+  const delay = useCallback(
+    async (target: string, names: string[]) => {
+      if (testing || disabled) return;
+      setTesting(true);
+      try {
+        await onDelay(target, names);
+      } finally {
+        setTesting(false);
+      }
+    },
+    [disabled, onDelay, testing],
+  );
 
-  const members = group
-    ? group.members.filter((member) => {
-        const value = query.trim().toLowerCase();
-        if (!value) return true;
-        return member.name.toLowerCase().includes(value) || member.type.toLowerCase().includes(value);
-      })
-    : [];
+  const members = useMemo(() => {
+    if (!group) return [];
+    const value = query.trim().toLowerCase();
+    if (!value) return group.members;
+    return group.members.filter(
+      (member) =>
+        member.name.toLowerCase().includes(value) ||
+        member.type.toLowerCase().includes(value),
+    );
+  }, [group, query]);
+
+  const groupName = group?.name ?? "";
+  const groupNow = group?.now ?? "";
+
+  const handleRowSelect = useCallback(
+    (memberName: string) => {
+      if (!manual || !groupName || groupNow === memberName) return;
+      void onSelect(groupName, memberName);
+    },
+    [groupName, groupNow, manual, onSelect],
+  );
+
+  const handleRowTest = useCallback(
+    (memberName: string) => {
+      void delay("", [memberName]);
+    },
+    [delay],
+  );
 
   return (
     <section className="page">
@@ -64,7 +89,7 @@ export function Proxies({
         <div>
           <h1>{t("代理")}</h1>
           <p className="muted small">
-            {visible.length} {t("策略组")} · {uniqueNodeCount(groups)} {t("节点")}
+            {visible.length} {t("策略组")} · {nodeCount} {t("节点")}
           </p>
         </div>
         <div className="page-actions">
@@ -140,16 +165,13 @@ export function Proxies({
                   {members.map((member) => (
                     <NodeRow
                       key={member.name}
-                      group={group}
+                      selected={group.now === member.name}
                       member={member}
                       manual={manual}
                       testing={testing}
                       disabled={disabled}
-                      onSelect={() => {
-                        if (!manual || group.now === member.name) return;
-                        void onSelect(group.name, member.name);
-                      }}
-                      onTest={() => delay("", [member.name])}
+                      onSelect={handleRowSelect}
+                      onTest={handleRowTest}
                     />
                   ))}
                 </>
@@ -160,10 +182,10 @@ export function Proxies({
       )}
     </section>
   );
-}
+});
 
-function NodeRow({
-  group,
+const NodeRow = memo(function NodeRow({
+  selected,
   member,
   manual,
   testing,
@@ -171,16 +193,15 @@ function NodeRow({
   onSelect,
   onTest,
 }: {
-  group: ProxyGroup;
+  selected: boolean;
   member: Member;
   manual: boolean;
   testing: boolean;
   disabled: boolean;
-  onSelect: () => void;
-  onTest: () => void;
+  onSelect: (memberName: string) => void;
+  onTest: (memberName: string) => void;
 }) {
   const { t } = useI18n();
-  const selected = group.now === member.name;
   const isBuiltin = builtin.has(member.name);
   const delay = isBuiltin && member.name !== "DIRECT" ? null : member.delayKnown ? member.delay : null;
   const canTest = !isBuiltin && !testing && !disabled;
@@ -190,14 +211,14 @@ function NodeRow({
       role={manual ? "button" : undefined}
       tabIndex={manual ? 0 : undefined}
       aria-pressed={manual ? selected : undefined}
-      onClick={manual ? onSelect : undefined}
+      onClick={manual ? () => onSelect(member.name) : undefined}
       onKeyDown={
         manual
           ? (event) => {
               if (event.target !== event.currentTarget) return;
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                onSelect();
+                onSelect(member.name);
               }
             }
           : undefined
@@ -222,11 +243,11 @@ function NodeRow({
         disabled={!canTest}
         onClick={(event) => {
           event.stopPropagation();
-          onTest();
+          onTest(member.name);
         }}
       >
         <Play className="icon" />
       </button>
     </div>
   );
-}
+});

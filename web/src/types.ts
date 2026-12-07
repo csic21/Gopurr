@@ -70,9 +70,16 @@ export interface Connection {
 }
 
 export interface LogEntry {
+  seq?: number;
   at: string;
   level: string;
   text: string;
+}
+
+export interface LogsResponse {
+  logs: LogEntry[];
+  cursor?: number;
+  reset?: boolean;
 }
 
 export interface DelayResult {

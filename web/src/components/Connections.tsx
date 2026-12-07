@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { formatBytes, formatTime } from "../format";
 import type { Connection } from "../types";
 import { Empty, Modal, SearchBox } from "./ui";
 
-export function Connections({
+export const Connections = memo(function Connections({
   connections,
   busy,
   onDisconnect,
@@ -19,19 +19,20 @@ export function Connections({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Connection | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
-  const filtered = connections.filter((connection) => {
+  const filtered = useMemo(() => {
     const value = query.trim().toLowerCase();
-    if (!value) return true;
-    return [
-      connection.host,
-      connection.process,
-      connection.processPath,
-      connection.rule,
-      connection.rulePayload,
-      connection.chain,
-      connection.destination,
-    ].some((item) => String(item || "").toLowerCase().includes(value));
-  });
+    if (!value) return connections;
+    return connections.filter(
+      (connection) =>
+        (connection.host && connection.host.toLowerCase().includes(value)) ||
+        (connection.process && connection.process.toLowerCase().includes(value)) ||
+        (connection.processPath && connection.processPath.toLowerCase().includes(value)) ||
+        (connection.rule && connection.rule.toLowerCase().includes(value)) ||
+        (connection.rulePayload && connection.rulePayload.toLowerCase().includes(value)) ||
+        (connection.chain && connection.chain.toLowerCase().includes(value)) ||
+        (connection.destination && connection.destination.toLowerCase().includes(value)),
+    );
+  }, [connections, query]);
 
   async function disconnect(id: string) {
     setSelected(null);
@@ -144,7 +145,7 @@ export function Connections({
       ) : null}
     </section>
   );
-}
+});
 
 function detailRows(connection: Connection, t: (key: string) => string): Array<[string, string]> {
   const rows: Array<[string, string | undefined]> = [

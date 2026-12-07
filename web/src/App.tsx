@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, getSession, loadI18n, onUnauthorized, setCsrf } from "./api";
+import {
+  api,
+  ApiError,
+  clearApiCache,
+  type ConditionalResult,
+  getSession,
+  loadI18n,
+  onUnauthorized,
+  setCsrf,
+} from "./api";
 import { I18nProvider, useI18n } from "./i18n";
 import { isManual, visibleGroups } from "./format";
 import type {
   Connection,
   LogEntry,
   LogLevel,
+  LogsResponse,
   Mode,
   Page,
   ProxyGroup,
@@ -64,6 +74,7 @@ export default function App() {
 
   useEffect(() => {
     onUnauthorized(() => {
+      clearApiCache();
       setSession(null);
       setCsrf("");
       setExpired(true);
@@ -110,6 +121,7 @@ export default function App() {
     } catch {
       // The cookie may already be gone; the local screen still signs out.
     }
+    clearApiCache();
     setSession(null);
     setCsrf("");
     setExpired(false);
@@ -169,6 +181,9 @@ function Console({
   const busyRef = useRef(false);
   const lastTrafficAt = useRef(0);
   const statusRef = useRef<Status | null>(null);
+  const groupsLoadedRef = useRef(false);
+  const logCursorRef = useRef(0);
+  const logsEpochRef = useRef(0);
 
   const notify = useCallback((text: string, bad = false) => {
     setToast({ text, bad });
@@ -209,41 +224,64 @@ function Console({
     });
   }, []);
 
-  const refreshStatus = useCallback(async () => {
-    applyStatus(await api.status());
-  }, [applyStatus]);
-
-  const refreshGroups = useCallback(async () => {
-    const data = await api.groups();
-    applyGroups(data.groups, statusRef.current?.mode ?? "rule");
-  }, [applyGroups]);
-
-  const refreshConnections = useCallback(async () => {
-    const data = await api.connections();
-    setConnections(data.connections);
-  }, []);
-
-  const refreshLogs = useCallback(async (level: LogLevel) => {
-    const data = await api.logs(level);
-    setLogs(data.logs);
-  }, []);
+  const applyLogsResult = useCallback(
+    (result: ConditionalResult<LogsResponse>, usedAfter: number, epoch: number) => {
+      if (epoch !== logsEpochRef.current || result.unchanged) return;
+      const { logs: entries, cursor, reset } = result.data;
+      if (usedAfter === 0 || reset) {
+        logCursorRef.current = cursor ?? 0;
+        setLogs(entries.slice(-300));
+        return;
+      }
+      if (typeof cursor === "number" && cursor > logCursorRef.current) {
+        logCursorRef.current = cursor;
+      }
+      if (entries.length === 0) return;
+      setLogs((previous) => {
+        const lastSeq = previous.length > 0 ? previous[previous.length - 1].seq ?? 0 : 0;
+        const fresh =
+          lastSeq > 0 ? entries.filter((entry) => !entry.seq || entry.seq > lastSeq) : entries;
+        if (fresh.length === 0) return previous;
+        const merged = previous.concat(fresh);
+        return merged.length > 300 ? merged.slice(merged.length - 300) : merged;
+      });
+    },
+    [],
+  );
 
   const handleRefresh = useCallback(async () => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     try {
-      await refreshStatus();
-      await refreshGroups();
-      if (page === "connections") await refreshConnections();
-      if (page === "logs") await refreshLogs(logLevel);
+      const logEpoch = logsEpochRef.current;
+      const usedAfter = logCursorRef.current;
+      const [nextStatus, groupsRes, connsRes, logsRes] = await Promise.all([
+        api.status(),
+        api.groups(),
+        page === "connections" ? api.connections() : Promise.resolve(null),
+        page === "logs"
+          ? api.logs(logLevel, usedAfter > 0 ? usedAfter : undefined)
+          : Promise.resolve(null),
+      ]);
+      applyStatus(nextStatus);
+      groupsLoadedRef.current = true;
+      if (!groupsRes.unchanged) {
+        applyGroups(groupsRes.data.groups, nextStatus.mode);
+      }
+      if (connsRes && !connsRes.unchanged) {
+        setConnections(connsRes.data.connections);
+      }
+      if (logsRes) {
+        applyLogsResult(logsRes, usedAfter, logEpoch);
+      }
     } catch (error) {
       notify(errorText(error), true);
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [errorText, logLevel, notify, page, refreshConnections, refreshGroups, refreshLogs, refreshStatus]);
+  }, [applyGroups, applyLogsResult, applyStatus, errorText, logLevel, notify, page]);
 
   useEffect(() => {
     let cancelled = false;
@@ -252,17 +290,30 @@ function Console({
       if (cancelled || document.hidden || ticking) return;
       ticking = true;
       try {
-        applyStatus(await api.status());
-        const data = await api.groups();
+        const needGroups = !groupsLoadedRef.current || page === "overview" || page === "proxies";
+        const logEpoch = logsEpochRef.current;
+        const usedAfter = logCursorRef.current;
+        const [nextStatus, groupsRes, connsRes, logsRes] = await Promise.all([
+          api.status(),
+          needGroups ? api.groups() : Promise.resolve(null),
+          page === "connections" ? api.connections() : Promise.resolve(null),
+          page === "logs"
+            ? api.logs(logLevel, usedAfter > 0 ? usedAfter : undefined)
+            : Promise.resolve(null),
+        ]);
         if (cancelled) return;
-        applyGroups(data.groups, statusRef.current?.mode ?? "rule");
-        if (page === "connections") {
-          const current = await api.connections();
-          if (!cancelled) setConnections(current.connections);
+        applyStatus(nextStatus);
+        if (groupsRes) {
+          groupsLoadedRef.current = true;
+          if (!groupsRes.unchanged) {
+            applyGroups(groupsRes.data.groups, nextStatus.mode);
+          }
         }
-        if (page === "logs") {
-          const current = await api.logs(logLevel);
-          if (!cancelled) setLogs(current.logs);
+        if (connsRes && !connsRes.unchanged) {
+          setConnections(connsRes.data.connections);
+        }
+        if (logsRes) {
+          applyLogsResult(logsRes, usedAfter, logEpoch);
         }
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
@@ -281,7 +332,7 @@ function Console({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [page, logLevel, applyStatus, applyGroups]);
+  }, [page, logLevel, applyStatus, applyGroups, applyLogsResult]);
 
   const mutate = useCallback(
     async (action: () => Promise<unknown>, success?: string) => {
@@ -290,20 +341,29 @@ function Console({
       setBusy(true);
       try {
         await action();
-        applyStatus(await api.status());
-        const data = await api.groups();
-        applyGroups(data.groups, statusRef.current?.mode ?? "rule");
-        if (page === "connections") {
-          const current = await api.connections();
-          setConnections(current.connections);
+        const [nextStatus, groupsRes, connsRes] = await Promise.all([
+          api.status(),
+          api.groups(),
+          page === "connections" ? api.connections() : Promise.resolve(null),
+        ]);
+        applyStatus(nextStatus);
+        groupsLoadedRef.current = true;
+        if (!groupsRes.unchanged) {
+          applyGroups(groupsRes.data.groups, nextStatus.mode);
+        }
+        if (connsRes && !connsRes.unchanged) {
+          setConnections(connsRes.data.connections);
         }
         notify(success || t("操作成功"));
       } catch (error) {
         notify(errorText(error), true);
         try {
-          applyStatus(await api.status());
-          const data = await api.groups();
-          applyGroups(data.groups, statusRef.current?.mode ?? "rule");
+          const [nextStatus, groupsRes] = await Promise.all([api.status(), api.groups()]);
+          applyStatus(nextStatus);
+          groupsLoadedRef.current = true;
+          if (!groupsRes.unchanged) {
+            applyGroups(groupsRes.data.groups, nextStatus.mode);
+          }
         } catch {
           // The next poll retries.
         }
@@ -357,8 +417,11 @@ function Console({
     async (group: string, names: string[]) => {
       try {
         await api.delay(group, names);
-        const data = await api.groups();
-        applyGroups(data.groups, statusRef.current?.mode ?? "rule");
+        const groupsRes = await api.groups();
+        groupsLoadedRef.current = true;
+        if (!groupsRes.unchanged) {
+          applyGroups(groupsRes.data.groups, statusRef.current?.mode ?? "rule");
+        }
         notify(t("测试完成"));
       } catch (error) {
         notify(errorText(error), true);
@@ -377,9 +440,18 @@ function Console({
     [mutate, t],
   );
 
+  const handleLogLevelChange = useCallback((nextLevel: LogLevel) => {
+    logCursorRef.current = 0;
+    logsEpochRef.current += 1;
+    clearApiCache("/api/logs");
+    setLogLevel(nextLevel);
+  }, []);
+
   const handleClearLogs = useCallback(async () => {
     try {
       await api.clearLogs();
+      logCursorRef.current = 0;
+      logsEpochRef.current += 1;
       setLogs([]);
       notify(t("操作成功"));
     } catch (error) {
@@ -456,7 +528,7 @@ function Console({
           <Logs
             logs={logs}
             level={logLevel}
-            onLevelChange={setLogLevel}
+            onLevelChange={handleLogLevelChange}
             onClear={handleClearLogs}
             busy={busy}
           />

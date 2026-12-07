@@ -86,6 +86,7 @@ type Rule struct {
 
 // LogLine is one kernel log record.
 type LogLine struct {
+	Seq   uint64
 	At    time.Time
 	Level string
 	Text  string
@@ -98,6 +99,7 @@ type Core struct {
 	lastErr  string
 	started  time.Time
 	logs     []LogLine
+	logSeq   uint64
 	logStart sync.Once
 }
 
@@ -121,7 +123,9 @@ func (c *Core) WatchLogs() {
 		go func() {
 			for ev := range sub {
 				c.mu.Lock()
+				c.logSeq++
 				c.logs = append(c.logs, LogLine{
+					Seq:   c.logSeq,
 					At:    time.Now(),
 					Level: strings.ToLower(ev.LogLevel.String()),
 					Text:  ev.Payload,

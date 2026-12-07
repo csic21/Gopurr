@@ -1,17 +1,23 @@
 package remote
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -234,11 +240,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionTTL / time.Second),
 	})
 	s.audit(r, "login")
-	writeJSON(w, http.StatusOK, s.sessionResponse(csrf))
+	writeJSON(w, r, http.StatusOK, s.sessionResponse(csrf))
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request, sess session) {
-	writeJSON(w, http.StatusOK, s.sessionResponse(sess.csrf))
+	writeJSON(w, r, http.StatusOK, s.sessionResponse(sess.csrf))
 }
 
 func (s *Server) sessionResponse(csrf string) map[string]any {
@@ -271,13 +277,127 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request, trustProxy bool)
 	})
 }
 
-func (s *Server) handleI18n(w http.ResponseWriter, _ *http.Request) {
-	lang := s.host.Language()
-	out := make(map[string]string, len(webKeys))
-	for _, key := range webKeys {
-		out[key] = localize.Translate(lang, key)
+type cachedPayload struct {
+	data         []byte
+	contentType  string
+	etag         string
+	compressible bool
+}
+
+const gzipMinJSONBytes = 512
+
+var (
+	gzipWriterPool = sync.Pool{
+		New: func() any {
+			zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+			return zw
+		},
 	}
-	writeJSON(w, http.StatusOK, out)
+	jsonBufPool = sync.Pool{
+		New: func() any {
+			return new(bytes.Buffer)
+		},
+	}
+
+	staticAssetsOnce sync.Once
+	staticAssetsMap  map[string]cachedPayload
+	indexAssetData   []byte
+	indexAssetErr    error
+
+	i18nCacheOnce sync.Once
+	i18nZHPayload cachedPayload
+	i18nENPayload cachedPayload
+)
+
+func initStaticAssets() {
+	staticAssetsOnce.Do(func() {
+		indexAssetData, indexAssetErr = assetFiles.ReadFile("webui/index.html")
+		assets := make(map[string]cachedPayload)
+		_ = fs.WalkDir(assetFiles, "webui/assets", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			b, readErr := fs.ReadFile(assetFiles, p)
+			if readErr != nil {
+				return nil
+			}
+			rel := strings.TrimPrefix(p, "webui/assets/")
+			assets[rel] = cachedPayload{
+				data:         b,
+				contentType:  resolveAssetContentType(rel),
+				etag:         weakETag(b),
+				compressible: isCompressibleAsset(rel),
+			}
+			return nil
+		})
+		assets["logo.svg"] = cachedPayload{
+			data:         brand.LogoSVG,
+			contentType:  resolveAssetContentType("logo.svg"),
+			etag:         weakETag(brand.LogoSVG),
+			compressible: true,
+		}
+		staticAssetsMap = assets
+	})
+}
+
+func resolveAssetContentType(name string) string {
+	ext := path.Ext(name)
+	contentType := mime.TypeByExtension(ext)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	if (strings.HasPrefix(contentType, "text/") || contentType == "image/svg+xml" || contentType == "application/javascript") && !strings.Contains(contentType, "charset=") {
+		contentType += "; charset=utf-8"
+	}
+	return contentType
+}
+
+func isCompressibleAsset(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".css", ".svg", ".html":
+		return true
+	}
+	return false
+}
+
+func getI18nPayload(lang string) cachedPayload {
+	i18nCacheOnce.Do(func() {
+		build := func(targetLang string) cachedPayload {
+			out := make(map[string]string, len(webKeys))
+			for _, key := range webKeys {
+				out[key] = localize.Translate(targetLang, key)
+			}
+			var buf bytes.Buffer
+			_ = json.NewEncoder(&buf).Encode(out)
+			data := buf.Bytes()
+			return cachedPayload{
+				data:         data,
+				contentType:  "application/json; charset=utf-8",
+				etag:         weakETag(data),
+				compressible: len(data) >= gzipMinJSONBytes,
+			}
+		}
+		i18nZHPayload = build("zh-Hans")
+		i18nENPayload = build("en")
+	})
+	if lang == "zh-Hans" {
+		return i18nZHPayload
+	}
+	return i18nENPayload
+}
+
+func (s *Server) handleI18n(w http.ResponseWriter, r *http.Request) {
+	entry := getI18nPayload(s.host.Language())
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("ETag", entry.etag)
+	h.Set("Vary", "Accept-Encoding")
+	if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", entry.contentType)
+	writePayload(w, r, http.StatusOK, entry.data, entry.compressible)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -285,14 +405,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	b, err := assetFiles.ReadFile("webui/index.html")
-	if err != nil {
+	initStaticAssets()
+	if indexAssetErr != nil {
 		http.Error(w, "console unavailable", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(b)
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Vary", "Accept-Encoding")
+	writePayload(w, r, http.StatusOK, indexAssetData, true)
 }
 
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
@@ -307,28 +429,24 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clean = strings.TrimPrefix(clean, "/")
-	var data []byte
-	var err error
-	if clean == "logo.svg" {
-		data = brand.LogoSVG
-	} else {
-		data, err = fs.ReadFile(assetFiles, "webui/assets/"+clean)
-	}
-	if err != nil {
+	initStaticAssets()
+	asset, ok := staticAssetsMap[clean]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	ext := path.Ext(clean)
-	contentType := mime.TypeByExtension(ext)
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	h := w.Header()
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", asset.etag)
+	if asset.compressible {
+		h.Set("Vary", "Accept-Encoding")
 	}
-	if (strings.HasPrefix(contentType, "text/") || contentType == "image/svg+xml" || contentType == "application/javascript") && !strings.Contains(contentType, "charset=") {
-		contentType += "; charset=utf-8"
+	if etagMatches(r.Header.Get("If-None-Match"), asset.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(data)
+	h.Set("Content-Type", asset.contentType)
+	writePayload(w, r, http.StatusOK, asset.data, asset.compressible)
 }
 
 func (s *Server) audit(r *http.Request, action string) {
@@ -348,13 +466,159 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
 	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	writeJSONResponse(w, r, status, v, false)
+}
+
+func writeJSONWithETag(w http.ResponseWriter, r *http.Request, status int, v any) {
+	writeJSONResponse(w, r, status, v, true)
+}
+
+func writeJSONResponse(w http.ResponseWriter, r *http.Request, status int, v any, withETag bool) {
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		buf.Reset()
+		if buf.Cap() <= 1<<20 {
+			jsonBufPool.Put(buf)
+		}
+	}()
+
+	if err := json.NewEncoder(buf).Encode(v); err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal error"}` + "\n"))
+		return
+	}
+
+	data := buf.Bytes()
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	if withETag {
+		etag := weakETag(data)
+		h.Set("ETag", etag)
+		h.Set("Vary", "Accept-Encoding")
+		if r != nil && etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	} else if len(data) >= gzipMinJSONBytes {
+		h.Set("Vary", "Accept-Encoding")
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	writePayload(w, r, status, data, len(data) >= gzipMinJSONBytes)
+}
+
+func writePayload(w http.ResponseWriter, r *http.Request, status int, data []byte, compress bool) {
+	if r != nil && r.Method == http.MethodHead {
+		w.WriteHeader(status)
+		return
+	}
+	if compress && acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(status)
+		zw := gzipWriterPool.Get().(*gzip.Writer)
+		zw.Reset(w)
+		_, _ = zw.Write(data)
+		_ = zw.Close()
+		zw.Reset(io.Discard)
+		gzipWriterPool.Put(zw)
+		return
+	}
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(data)
+}
+
+func weakETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	var buf [3 + 32 + 1]byte
+	buf[0] = 'W'
+	buf[1] = '/'
+	buf[2] = '"'
+	hex.Encode(buf[3:35], sum[:16])
+	buf[35] = '"'
+	return string(buf[:])
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	rest := ifNoneMatch
+	for rest != "" {
+		var token string
+		if idx := strings.IndexByte(rest, ','); idx >= 0 {
+			token = rest[:idx]
+			rest = rest[idx+1:]
+		} else {
+			token = rest
+			rest = ""
+		}
+		token = strings.TrimSpace(token)
+		if token == "*" {
+			return true
+		}
+		if strings.TrimPrefix(token, "W/") == want {
+			return true
+		}
+	}
+	return false
+}
+
+func acceptsGzip(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, header := range r.Header.Values("Accept-Encoding") {
+		rest := header
+		for rest != "" {
+			var item string
+			if idx := strings.IndexByte(rest, ','); idx >= 0 {
+				item = rest[:idx]
+				rest = rest[idx+1:]
+			} else {
+				item = rest
+				rest = ""
+			}
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			name, params, hasParams := strings.Cut(item, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+			if !hasParams {
+				return true
+			}
+			q := 1.0
+			paramRest := params
+			for paramRest != "" {
+				var param string
+				if pIdx := strings.IndexByte(paramRest, ';'); pIdx >= 0 {
+					param = paramRest[:pIdx]
+					paramRest = paramRest[pIdx+1:]
+				} else {
+					param = paramRest
+					paramRest = ""
+				}
+				k, v, ok := strings.Cut(param, "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+					if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+						q = parsed
+					}
+				}
+			}
+			if q > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeJSONResponse(w, nil, status, map[string]string{"error": message}, false)
 }

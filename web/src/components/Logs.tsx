@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { formatTime } from "../format";
 import type { LogEntry, LogLevel } from "../types";
 import { Empty, SearchBox, Segmented } from "./ui";
 
-export function Logs({
+export const Logs = memo(function Logs({
   logs,
   level,
   onLevelChange,
@@ -34,11 +34,15 @@ export function Logs({
   }, [paused]);
 
   const source = paused ? frozen : logs;
-  const shown = source.filter((entry) => {
+  const shown = useMemo(() => {
     const value = query.trim().toLowerCase();
-    if (!value) return true;
-    return entry.text.toLowerCase().includes(value) || entry.level.toLowerCase().includes(value);
-  });
+    if (!value) return source;
+    return source.filter(
+      (entry) =>
+        entry.text.toLowerCase().includes(value) ||
+        entry.level.toLowerCase().includes(value),
+    );
+  }, [source, query]);
 
   useEffect(() => {
     const element = listRef.current;
@@ -112,7 +116,7 @@ export function Logs({
           <Empty>{t("暂无日志")}</Empty>
         ) : (
           shown.map((entry, index) => (
-            <div className="log-row" key={`${entry.at}-${index}`}>
+            <div className="log-row" key={entry.seq && entry.seq > 0 ? entry.seq : `${entry.at}-${index}`}>
               <span className="log-time">{formatTime(entry.at)}</span>
               <span className={`log-level ${entry.level.toLowerCase()}`}>
                 {entry.level.toUpperCase()}
@@ -138,4 +142,4 @@ export function Logs({
       ) : null}
     </section>
   );
-}
+});

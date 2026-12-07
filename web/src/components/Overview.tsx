@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useI18n } from "../i18n";
 import { formatBytes, formatRate, resolveExit, typeLabel } from "../format";
@@ -5,7 +6,7 @@ import type { Mode, ProxyGroup, Status, TrafficSample } from "../types";
 import { Segmented, Switch } from "./ui";
 import { TrafficChart } from "./TrafficChart";
 
-export function Overview({
+export const Overview = memo(function Overview({
   status,
   groups,
   group,
@@ -161,4 +162,4 @@ export function Overview({
       </div>
     </section>
   );
-}
+});

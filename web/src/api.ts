@@ -1,8 +1,8 @@
 import type {
   Connection,
   DelayResult,
-  LogEntry,
   LogLevel,
+  LogsResponse,
   Mode,
   ProxyGroup,
   Session,
@@ -11,6 +11,23 @@ import type {
 
 let csrf = "";
 let unauthorizedHandler: (() => void) | null = null;
+
+export interface ConditionalResult<T> {
+  unchanged: boolean;
+  data: T;
+}
+
+const etagCache = new Map<string, { etag: string; data: unknown }>();
+
+export function clearApiCache(prefix?: string) {
+  if (!prefix) {
+    etagCache.clear();
+    return;
+  }
+  for (const key of etagCache.keys()) {
+    if (key.startsWith(prefix)) etagCache.delete(key);
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -59,6 +76,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     cache: "no-store",
   });
   if (response.status === 401) {
+    etagCache.clear();
     if (options.notifyUnauthorized !== false) unauthorizedHandler?.();
     throw new ApiError("unauthorized", 401);
   }
@@ -71,6 +89,42 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(message, response.status);
   }
   return data as T;
+}
+
+async function requestConditional<T>(path: string): Promise<ConditionalResult<T>> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const cached = etagCache.get(path);
+  if (cached) headers["If-None-Match"] = cached.etag;
+  const response = await fetch(path, {
+    method: "GET",
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (response.status === 401) {
+    etagCache.clear();
+    unauthorizedHandler?.();
+    throw new ApiError("unauthorized", 401);
+  }
+  if (response.status === 304 && cached) {
+    const etag = response.headers.get("ETag");
+    if (etag) cached.etag = etag;
+    return { unchanged: true, data: cached.data as T };
+  }
+  const data = await parseBody(response);
+  if (!response.ok) {
+    const message =
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `HTTP ${response.status}`;
+    throw new ApiError(message, response.status);
+  }
+  const etag = response.headers.get("ETag");
+  if (etag) {
+    if (path.startsWith("/api/logs")) clearApiCache("/api/logs");
+    etagCache.set(path, { etag, data });
+  }
+  return { unchanged: false, data: data as T };
 }
 
 async function loginRequest(token: string): Promise<Session> {
@@ -116,25 +170,51 @@ export async function getSession(): Promise<Session | null> {
 export const api = {
   login: loginRequest,
   session: () => request<Session>("/api/session", { notifyUnauthorized: false }),
-  logout: () => request<void>("/api/logout", { method: "POST", body: {} }),
+  logout: async () => {
+    try {
+      await request<void>("/api/logout", { method: "POST", body: {} });
+    } finally {
+      clearApiCache();
+    }
+  },
   status: () => request<Status>("/api/status"),
-  groups: () => request<{ groups: ProxyGroup[] }>("/api/groups"),
-  select: (group: string, member: string) =>
-    request<{ ok: boolean }>("/api/select", { method: "POST", body: { group, member } }),
-  mode: (mode: Mode) => request<{ ok: boolean }>("/api/mode", { method: "POST", body: { mode } }),
+  groups: () => requestConditional<{ groups: ProxyGroup[] }>("/api/groups"),
+  select: async (group: string, member: string) => {
+    const res = await request<{ ok: boolean }>("/api/select", { method: "POST", body: { group, member } });
+    clearApiCache("/api/groups");
+    return res;
+  },
+  mode: async (mode: Mode) => {
+    const res = await request<{ ok: boolean }>("/api/mode", { method: "POST", body: { mode } });
+    clearApiCache("/api/groups");
+    return res;
+  },
   systemProxy: (on: boolean) =>
     request<{ ok: boolean }>("/api/system-proxy", { method: "POST", body: { on } }),
   tun: (on: boolean) => request<{ ok: boolean }>("/api/tun", { method: "POST", body: { on } }),
-  connections: () => request<{ connections: Connection[] }>("/api/connections?limit=500"),
-  closeConnection: (id: string) =>
-    request<void>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  closeAllConnections: () => request<void>("/api/connections", { method: "DELETE" }),
-  logs: (level: LogLevel) =>
-    request<{ logs: LogEntry[] }>(`/api/logs?level=${level}&limit=300`),
-  clearLogs: () => request<void>("/api/logs", { method: "DELETE" }),
-  delay: (group: string, names: string[]) =>
-    request<{ results: Record<string, DelayResult> }>("/api/delay", {
+  connections: () => requestConditional<{ connections: Connection[] }>("/api/connections?limit=500"),
+  closeConnection: async (id: string) => {
+    await request<void>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+    clearApiCache("/api/connections");
+  },
+  closeAllConnections: async () => {
+    await request<void>("/api/connections", { method: "DELETE" });
+    clearApiCache("/api/connections");
+  },
+  logs: (level: LogLevel, after?: number) => {
+    const suffix = after !== undefined && after > 0 ? `&after=${after}` : "";
+    return requestConditional<LogsResponse>(`/api/logs?level=${level}&limit=300${suffix}`);
+  },
+  clearLogs: async () => {
+    await request<void>("/api/logs", { method: "DELETE" });
+    clearApiCache("/api/logs");
+  },
+  delay: async (group: string, names: string[]) => {
+    const res = await request<{ results: Record<string, DelayResult> }>("/api/delay", {
       method: "POST",
       body: { group, names },
-    }),
+    });
+    clearApiCache("/api/groups");
+    return res;
+  },
 };

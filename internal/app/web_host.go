@@ -253,7 +253,7 @@ func (h webHost) Logs(ctx context.Context) ([]remote.LogEntry, error) {
 	lines := a.k.Logs()
 	out := make([]remote.LogEntry, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, remote.LogEntry{At: line.At, Level: line.Level, Text: line.Text})
+		out = append(out, remote.LogEntry{Seq: line.Seq, At: line.At, Level: line.Level, Text: line.Text})
 	}
 	return out, nil
 }
