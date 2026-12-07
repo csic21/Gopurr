@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -133,6 +135,21 @@ func serveController(socket, backend, secret string, geo *geoUpdater, restart ..
 			})
 			return
 		}
+		if r.Method == http.MethodPost && path == "/gopurr/connections/close-group" {
+			var body struct {
+				Group string `json:"group"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil || body.Group == "" {
+				http.Error(w, "invalid group", http.StatusBadRequest)
+				return
+			}
+			closed := closeGroupConnections(statistic.DefaultManager, body.Group)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(struct {
+				Closed int `json:"closed"`
+			}{closed})
+			return
+		}
 		allowed := false
 		switch r.Method {
 		case http.MethodGet:
@@ -164,6 +181,256 @@ func serveController(socket, backend, secret string, geo *geoUpdater, restart ..
 	return &controllerServer{Server: server, broker: broker, listener: listener}, nil
 }
 
+func closeGroupConnections(mgr *statistic.Manager, group string) int {
+	if mgr == nil || group == "" {
+		return 0
+	}
+	closed := 0
+	mgr.Range(func(c statistic.Tracker) bool {
+		if info := c.Info(); info != nil && slices.Contains(info.Chain, group) {
+			_ = c.Close()
+			closed++
+		}
+		return true
+	})
+	return closed
+}
+
+var (
+	defaultGeoConfig = func() map[string]any {
+		m := map[string]any{}
+		geodata.Defaults(m)
+		return m
+	}()
+	geoxURLKeys = []string{"asn", "geoip", "geosite", "mmdb"}
+)
+
+type reloadPlan struct {
+	needsStrip           bool
+	needsDefaults        bool
+	hasGeoAutoUpdate     bool
+	hasGeoUpdateInterval bool
+	geoxURLNode          *yaml.Node
+	replaceGeoxURL       bool
+	missingGeoxKeys      []string
+}
+
+func isStrippedControllerKey(key string) bool {
+	return key == "secret" ||
+		key == "external-controller" ||
+		strings.HasPrefix(key, "external-controller-") ||
+		key == "external-doh-server" ||
+		key == "external-ui" ||
+		strings.HasPrefix(key, "external-ui-")
+}
+
+func scalarNode(tag, value string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+}
+
+func encodeValueNode(v any) (*yaml.Node, error) {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return scalarNode("!!bool", "true"), nil
+		}
+		return scalarNode("!!bool", "false"), nil
+	case int:
+		return scalarNode("!!int", fmt.Sprint(x)), nil
+	case string:
+		return scalarNode("!!str", x), nil
+	default:
+		var n yaml.Node
+		if err := n.Encode(v); err != nil {
+			return nil, err
+		}
+		return &n, nil
+	}
+}
+
+func inspectGeoxURLNode(node *yaml.Node) ([]string, bool) {
+	if node.Tag != "" && node.Tag != "!!map" {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(node.Content)/2)
+	for i := 0; i < len(node.Content); i += 2 {
+		k, v := node.Content[i], node.Content[i+1]
+		if k.Tag == "!!merge" || k.Kind == yaml.AliasNode || v.Kind == yaml.AliasNode {
+			return nil, false
+		}
+		if k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
+			return nil, false
+		}
+		if _, dup := seen[k.Value]; dup {
+			return nil, false
+		}
+		seen[k.Value] = struct{}{}
+	}
+	var missing []string
+	for _, key := range geoxURLKeys {
+		if _, ok := seen[key]; !ok {
+			missing = append(missing, key)
+		}
+	}
+	return missing, true
+}
+
+func inspectReloadRoot(root *yaml.Node) (reloadPlan, bool) {
+	if root.Tag != "" && root.Tag != "!!map" {
+		return reloadPlan{}, true
+	}
+	var plan reloadPlan
+	seen := make(map[string]struct{}, len(root.Content)/2)
+	for i := 0; i < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		if k.Tag == "!!merge" || k.Kind == yaml.AliasNode || v.Kind == yaml.AliasNode {
+			return reloadPlan{}, true
+		}
+		if k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
+			return reloadPlan{}, true
+		}
+		if _, dup := seen[k.Value]; dup {
+			return reloadPlan{}, true
+		}
+		seen[k.Value] = struct{}{}
+
+		if isStrippedControllerKey(k.Value) {
+			if k.Anchor != "" || v.Anchor != "" || v.Kind != yaml.ScalarNode {
+				return reloadPlan{}, true
+			}
+			plan.needsStrip = true
+			continue
+		}
+		switch k.Value {
+		case "geo-auto-update":
+			plan.hasGeoAutoUpdate = true
+		case "geo-update-interval":
+			plan.hasGeoUpdateInterval = true
+		case "geox-url":
+			plan.geoxURLNode = v
+			if v.Kind != yaml.MappingNode {
+				if v.Anchor != "" || v.Kind != yaml.ScalarNode {
+					return reloadPlan{}, true
+				}
+				plan.replaceGeoxURL = true
+				plan.needsDefaults = true
+			} else {
+				missing, ok := inspectGeoxURLNode(v)
+				if !ok {
+					return reloadPlan{}, true
+				}
+				if len(missing) > 0 && v.Anchor != "" {
+					return reloadPlan{}, true
+				}
+				plan.missingGeoxKeys = missing
+				if len(missing) > 0 {
+					plan.needsDefaults = true
+				}
+			}
+		}
+	}
+	if !plan.hasGeoAutoUpdate || !plan.hasGeoUpdateInterval || plan.geoxURLNode == nil {
+		plan.needsDefaults = true
+	}
+	return plan, false
+}
+
+func newDefaultGeoxURLNode(urls map[string]any) *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, key := range geoxURLKeys {
+		if url, ok := urls[key].(string); ok {
+			m.Content = append(m.Content, scalarNode("!!str", key), scalarNode("!!str", url))
+		}
+	}
+	return m
+}
+
+func applyReloadPlan(root *yaml.Node, plan reloadPlan) error {
+	if plan.needsStrip {
+		kept := root.Content[:0]
+		for i := 0; i < len(root.Content); i += 2 {
+			k, v := root.Content[i], root.Content[i+1]
+			if isStrippedControllerKey(k.Value) {
+				continue
+			}
+			kept = append(kept, k, v)
+		}
+		root.Content = kept
+	}
+	if !plan.needsDefaults {
+		return nil
+	}
+	if len(root.Content) == 0 && root.Style == yaml.FlowStyle {
+		root.Style = 0
+	}
+	if !plan.hasGeoAutoUpdate {
+		vNode, err := encodeValueNode(defaultGeoConfig["geo-auto-update"])
+		if err != nil {
+			return err
+		}
+		root.Content = append(root.Content, scalarNode("!!str", "geo-auto-update"), vNode)
+	}
+	if !plan.hasGeoUpdateInterval {
+		vNode, err := encodeValueNode(defaultGeoConfig["geo-update-interval"])
+		if err != nil {
+			return err
+		}
+		root.Content = append(root.Content, scalarNode("!!str", "geo-update-interval"), vNode)
+	}
+	urls, _ := defaultGeoConfig["geox-url"].(map[string]any)
+	if plan.geoxURLNode == nil {
+		root.Content = append(root.Content, scalarNode("!!str", "geox-url"), newDefaultGeoxURLNode(urls))
+	} else if plan.replaceGeoxURL {
+		m := newDefaultGeoxURLNode(urls)
+		for i := 0; i < len(root.Content); i += 2 {
+			if root.Content[i].Value == "geox-url" {
+				root.Content[i+1] = m
+				break
+			}
+		}
+	} else if len(plan.missingGeoxKeys) > 0 {
+		if len(plan.geoxURLNode.Content) == 0 && plan.geoxURLNode.Style == yaml.FlowStyle {
+			plan.geoxURLNode.Style = 0
+		}
+		for _, key := range plan.missingGeoxKeys {
+			if url, ok := urls[key].(string); ok {
+				plan.geoxURLNode.Content = append(plan.geoxURLNode.Content,
+					scalarNode("!!str", key),
+					scalarNode("!!str", url),
+				)
+			}
+		}
+	}
+	return nil
+}
+
+func sanitizeReloadLegacy(r *http.Request, payload string) error {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(payload), &doc); err != nil {
+		return err
+	}
+	if doc == nil {
+		return fmt.Errorf("配置不能为空")
+	}
+	controllerconfig.Strip(doc)
+	geodata.Defaults(doc)
+	data, err := configyaml.Marshal([]byte(payload), doc)
+	if err != nil {
+		return err
+	}
+	r.Header.Set("X-Gopurr-Config-Digest", ConfigDigest([]byte(payload)))
+	encoded, err := json.Marshal(struct {
+		Payload string `json:"payload"`
+		Path    string `json:"path"`
+	}{Payload: string(data)})
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(encoded))
+	r.ContentLength = int64(len(encoded))
+	return nil
+}
+
 func sanitizeReload(r *http.Request) error {
 	const limit = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
@@ -184,26 +451,54 @@ func sanitizeReload(r *http.Request) error {
 	if request.Payload == "" || request.Path != "" {
 		return fmt.Errorf("只能通过 payload 重载配置")
 	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(request.Payload), &doc); err != nil {
+
+	d := yaml.NewDecoder(strings.NewReader(request.Payload))
+	var doc yaml.Node
+	if err := d.Decode(&doc); err == io.EOF {
+		return fmt.Errorf("配置不能为空")
+	} else if err != nil {
 		return err
 	}
-	if doc == nil {
-		return fmt.Errorf("配置不能为空")
+	var extra yaml.Node
+	if err := d.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("配置只能包含一个 YAML 文档")
 	}
-	controllerconfig.Strip(doc)
-	geodata.Defaults(doc)
-	data, err := configyaml.Marshal([]byte(request.Payload), doc)
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
+		return fmt.Errorf("配置必须是 YAML 键值映射")
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		if root.Tag == "!!null" {
+			return fmt.Errorf("配置不能为空")
+		}
+		return fmt.Errorf("配置必须是 YAML 键值映射")
+	}
+
+	plan, fallback := inspectReloadRoot(root)
+	if fallback {
+		return sanitizeReloadLegacy(r, request.Payload)
+	}
+
+	r.Header.Set("X-Gopurr-Config-Digest", ConfigDigest([]byte(request.Payload)))
+	if !plan.needsStrip && !plan.needsDefaults {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		return nil
+	}
+
+	if err := applyReloadPlan(root, plan); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(root)
 	if err != nil {
 		return err
 	}
-	r.Header.Set("X-Gopurr-Config-Digest", ConfigDigest([]byte(request.Payload)))
 	request.Payload = string(data)
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	r.Body = io.NopCloser(strings.NewReader(string(encoded)))
+	r.Body = io.NopCloser(bytes.NewReader(encoded))
 	r.ContentLength = int64(len(encoded))
 	return nil
 }

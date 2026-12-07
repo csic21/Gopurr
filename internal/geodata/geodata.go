@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -107,6 +108,36 @@ func Validate(name string, data []byte) error {
 	}
 }
 
+const verifiedReceiptFile = ".geodata-verified.json"
+
+type verifiedEntry struct {
+	File        string `json:"file"`
+	Size        int64  `json:"size"`
+	ModTimeNano int64  `json:"modTimeNano"`
+}
+
+func loadVerifiedReceipt(path string) map[string]verifiedEntry {
+	receipt := make(map[string]verifiedEntry, len(Files))
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return receipt
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return receipt
+	}
+	var parsed map[string]verifiedEntry
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return receipt
+	}
+	for name, entry := range parsed {
+		if _, ok := Files[name]; ok {
+			receipt[name] = entry
+		}
+	}
+	return receipt
+}
+
 // Ensure repairs a missing/truncated cache without network access. It runs in
 // the daemon, so a brand-new privileged service home is covered as well.
 func Ensure(home string) error {
@@ -117,6 +148,9 @@ func Ensure(home string) error {
 	if err != nil {
 		return err
 	}
+	receiptPath := filepath.Join(home, verifiedReceiptFile)
+	receipt := loadVerifiedReceipt(receiptPath)
+	dirty := false
 	for name := range Files {
 		target := name
 		for _, entry := range entries {
@@ -134,11 +168,18 @@ func Ensure(home string) error {
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("数据库不是普通文件: %s", path)
 			}
+			entry, ok := receipt[name]
+			modNano := info.ModTime().UnixNano()
+			if ok && info.Size() > 0 && entry.File == target && entry.Size == info.Size() && entry.ModTimeNano == modNano {
+				continue
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
 			if Validate(name, data) == nil {
+				receipt[name] = verifiedEntry{File: target, Size: info.Size(), ModTimeNano: modNano}
+				dirty = true
 				continue
 			}
 		} else if !os.IsNotExist(err) {
@@ -152,6 +193,21 @@ func Ensure(home string) error {
 			return fmt.Errorf("随包数据库 %s 无效: %w", name, err)
 		}
 		if err := securefs.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		receipt[name] = verifiedEntry{File: target, Size: info.Size(), ModTimeNano: info.ModTime().UnixNano()}
+		dirty = true
+	}
+	if dirty {
+		encoded, err := json.Marshal(receipt)
+		if err != nil {
+			return err
+		}
+		if err := securefs.WriteFile(receiptPath, encoded, 0o600); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@ package kernel
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,7 @@ type Remote struct {
 	pollWake                   chan struct{}
 	countUnsupported           atomic.Bool
 	countsUnsupported          atomic.Bool
+	closeGroupUnsupported      atomic.Bool
 	connectionsMu              sync.Mutex
 	connectionRows             []core.Conn
 	connectionRowsAt           time.Time
@@ -167,6 +169,7 @@ func (r *Remote) resetTransport() {
 	r.lastSeen.Store(0)
 	r.countUnsupported.Store(false)
 	r.countsUnsupported.Store(false)
+	r.closeGroupUnsupported.Store(false)
 	r.invalidateConnections()
 	if t, ok := r.stream.Transport.(*http.Transport); ok {
 		t.CloseIdleConnections()
@@ -426,6 +429,39 @@ func (r *Remote) CloseAllConnections() error {
 		r.invalidateConnections()
 	}
 	return err
+}
+
+func (r *Remote) CloseGroupConnections(ctx context.Context, group string) (closed int, supported bool, err error) {
+	if group == "" {
+		return 0, true, errors.New("group is required")
+	}
+	if r.closeGroupUnsupported.Load() {
+		return 0, false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	payload, err := json.Marshal(struct {
+		Group string `json:"group"`
+	}{Group: group})
+	if err != nil {
+		return 0, true, err
+	}
+	var out struct {
+		Closed int `json:"closed"`
+	}
+	err = r.requestContext(ctx, r.call, http.MethodPost, "/gopurr/connections/close-group", bytes.NewReader(payload), &out)
+	if err == nil {
+		r.invalidateConnections()
+		return out.Closed, true, nil
+	}
+	var status *httpStatusError
+	if errors.As(err, &status) && (status.code == http.StatusForbidden || status.code == http.StatusNotFound || status.code == http.StatusMethodNotAllowed) {
+		// Existing compatible services keep working without a reinstall.
+		r.closeGroupUnsupported.Store(true)
+		return 0, false, nil
+	}
+	return 0, true, err
 }
 
 func (r *Remote) Groups() []core.Group {

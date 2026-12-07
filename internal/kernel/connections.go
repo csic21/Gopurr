@@ -81,3 +81,7 @@ func (k *Kernel) CachedConnections(ctx context.Context) ([]core.Conn, error) {
 func (k *Kernel) CloseConnectionContext(ctx context.Context, id string) error {
 	return k.r.CloseConnectionContext(ctx, id)
 }
+
+func (k *Kernel) CloseGroupConnections(ctx context.Context, group string) (int, bool, error) {
+	return k.r.CloseGroupConnections(ctx, group)
+}
