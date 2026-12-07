@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -211,6 +213,7 @@ func (s *Store) UpdateContentContext(ctx context.Context, id string, body []byte
 	if err := writeContent(path, body); err != nil {
 		return Profile{}, err
 	}
+	delete(s.baseCountCache, id)
 	if err := ctx.Err(); err != nil {
 		return Profile{}, errors.Join(err, writeContent(path, oldBody))
 	}
@@ -252,23 +255,76 @@ type ProfileInspect struct {
 	Aggregate           *AggregateSummary `json:"aggregate,omitempty"`
 }
 
-// InspectProfile computes lightweight node/overlay counts and aggregate
-// relationships for UI cards without running full config compilation.
-func (s *Store) InspectProfile(p Profile) ProfileInspect {
-	out := ProfileInspect{
-		LastError:           s.ProfileError(p.ID),
-		DependentAggregates: []AggregateRef{},
+func (s *Store) baseNodeCount(p Profile) int {
+	if s == nil || p.File == "" || filepath.Base(p.File) != p.File {
+		return 0
 	}
-	baseCount := 0
-	if raw, err := s.Content(p.ID); err == nil {
-		var doc struct {
-			Proxies []struct {
-				Name string `yaml:"name"`
-			} `yaml:"proxies"`
+	path := filepath.Join(s.dir, "profiles", p.File)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		if p.ID != "" {
+			s.mu.Lock()
+			delete(s.baseCountCache, p.ID)
+			s.mu.Unlock()
 		}
-		if yaml.Unmarshal(raw, &doc) == nil {
-			baseCount = len(doc.Proxies)
+		return 0
+	}
+	size := info.Size()
+	modTime := info.ModTime().UnixNano()
+	if p.ID != "" {
+		s.mu.Lock()
+		entry, ok := s.baseCountCache[p.ID]
+		s.mu.Unlock()
+		if ok && entry.file == p.File && entry.size == size && entry.modTime == modTime {
+			return entry.count
 		}
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	fileInfo, statErr := f.Stat()
+	raw, readErr := io.ReadAll(f)
+	_ = f.Close()
+	if statErr != nil || readErr != nil || fileInfo.IsDir() {
+		return 0
+	}
+
+	count := 0
+	var doc struct {
+		Proxies []struct {
+			Name string `yaml:"name"`
+		} `yaml:"proxies"`
+	}
+	if yaml.Unmarshal(raw, &doc) == nil {
+		count = len(doc.Proxies)
+	}
+
+	if p.ID != "" {
+		s.mu.Lock()
+		if s.baseCountCache == nil {
+			s.baseCountCache = map[string]baseCountEntry{}
+		}
+		s.baseCountCache[p.ID] = baseCountEntry{
+			file:    p.File,
+			size:    fileInfo.Size(),
+			modTime: fileInfo.ModTime().UnixNano(),
+			count:   count,
+		}
+		s.mu.Unlock()
+	}
+	return count
+}
+
+func buildProfileInspect(p Profile, baseCount int, lastError string, dependents []AggregateRef, nameByID map[string]string) ProfileInspect {
+	deps := []AggregateRef{}
+	if len(dependents) > 0 {
+		deps = dependents
+	}
+	out := ProfileInspect{
+		LastError:           lastError,
+		DependentAggregates: deps,
 	}
 	deletedBase := 0
 	if p.Overrides != nil {
@@ -292,9 +348,6 @@ func (s *Store) InspectProfile(p Profile) ProfileInspect {
 		}
 	}
 	out.NodeCount = max(0, baseCount+out.LocalNodeCount-deletedBase)
-	for _, dep := range s.DependentAggregates(p.ID) {
-		out.DependentAggregates = append(out.DependentAggregates, AggregateRef{ID: dep.ID, Name: dep.Name})
-	}
 	if p.Aggregate != nil {
 		summary := &AggregateSummary{
 			Sources: make([]AggregateSourceSummary, 0, len(p.Aggregate.Sources)),
@@ -304,8 +357,8 @@ func (s *Store) InspectProfile(p Profile) ProfileInspect {
 		}
 		for _, src := range p.Aggregate.Sources {
 			name := src.ID
-			if item, err := s.Get(src.ID); err == nil && item.Name != "" {
-				name = item.Name
+			if n := nameByID[src.ID]; n != "" {
+				name = n
 			}
 			summary.Sources = append(summary.Sources, AggregateSourceSummary{ID: src.ID, Name: name, Prefix: src.Prefix})
 		}
@@ -314,3 +367,79 @@ func (s *Store) InspectProfile(p Profile) ProfileInspect {
 	return out
 }
 
+// InspectProfile computes lightweight node/overlay counts and aggregate
+// relationships for UI cards without running full config compilation.
+func (s *Store) InspectProfile(p Profile) ProfileInspect {
+	baseCount := s.baseNodeCount(p)
+
+	var neededSources map[string]string
+	if p.Aggregate != nil && len(p.Aggregate.Sources) > 0 {
+		neededSources = make(map[string]string, len(p.Aggregate.Sources))
+		for _, src := range p.Aggregate.Sources {
+			neededSources[src.ID] = ""
+		}
+	}
+
+	s.mu.Lock()
+	lastError := s.lastErrors[p.ID]
+	var dependents []AggregateRef
+	for _, item := range s.Items {
+		if neededSources != nil {
+			if _, ok := neededSources[item.ID]; ok {
+				neededSources[item.ID] = item.Name
+			}
+		}
+		if item.Aggregate == nil {
+			continue
+		}
+		for _, source := range item.Aggregate.Sources {
+			if source.ID == p.ID {
+				dependents = append(dependents, AggregateRef{ID: item.ID, Name: item.Name})
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	return buildProfileInspect(p, baseCount, lastError, dependents, neededSources)
+}
+
+// InspectProfiles computes ProfileInspect for all given profiles using a single
+// store lock snapshot and cached base node counts.
+func (s *Store) InspectProfiles(items []Profile) map[string]ProfileInspect {
+	out := make(map[string]ProfileInspect, len(items))
+	if len(items) == 0 {
+		return out
+	}
+
+	s.mu.Lock()
+	lastErrors := make(map[string]string, len(s.lastErrors))
+	for id, msg := range s.lastErrors {
+		lastErrors[id] = msg
+	}
+	nameByID := make(map[string]string, len(s.Items))
+	dependentsByID := make(map[string][]AggregateRef)
+	for _, item := range s.Items {
+		nameByID[item.ID] = item.Name
+		if item.Aggregate == nil {
+			continue
+		}
+		for _, source := range item.Aggregate.Sources {
+			deps := dependentsByID[source.ID]
+			if len(deps) == 0 || deps[len(deps)-1].ID != item.ID {
+				dependentsByID[source.ID] = append(deps, AggregateRef{ID: item.ID, Name: item.Name})
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	for _, p := range items {
+		baseCount := s.baseNodeCount(p)
+		var deps []AggregateRef
+		if rawDeps := dependentsByID[p.ID]; len(rawDeps) > 0 {
+			deps = slices.Clone(rawDeps)
+		}
+		out[p.ID] = buildProfileInspect(p, baseCount, lastErrors[p.ID], deps, nameByID)
+	}
+	return out
+}

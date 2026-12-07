@@ -200,9 +200,12 @@ func ApplyLayers(raw []byte, ov Overrides, local ProfileOverrides) ([]byte, erro
 	}
 	if rulesReplaced {
 		rules, _ := doc["rules"].([]any)
-		for i, rule := range rules {
-			if err := validateRule(doc, rule.(string)); err != nil {
-				return nil, fmt.Errorf(localize.Text("扩展 YAML 中第 %d 条 rules 规则无效: %w"), i+1, err)
+		if len(rules) > 0 {
+			targets := ruleTargets(doc)
+			for i, rule := range rules {
+				if err := validateRuleWithTargets(doc, targets, rule.(string)); err != nil {
+					return nil, fmt.Errorf(localize.Text("扩展 YAML 中第 %d 条 rules 规则无效: %w"), i+1, err)
+				}
 			}
 		}
 	}

@@ -69,16 +69,24 @@ func (p Profile) IsPureLocal() bool { return p.Kind == KindFile && p.Path == "" 
 
 func (p Profile) IsAggregate() bool { return p.Kind == KindAggregate }
 
+type baseCountEntry struct {
+	file    string
+	size    int64
+	modTime int64
+	count   int
+}
+
 // Store is the profiles directory plus its index.
 type Store struct {
-	mu         sync.Mutex
-	dir        string
-	Items      []Profile `json:"profiles"`
-	Active     string    `json:"active"`
-	proxyURL   func() *url.URL
-	last       string            // last error from a background refresh
-	lastErrors map[string]string // per-profile last refresh error; never persisted
-	revision   uint64            // successful commits; never persisted
+	mu             sync.Mutex
+	dir            string
+	Items          []Profile `json:"profiles"`
+	Active         string    `json:"active"`
+	proxyURL       func() *url.URL
+	last           string                    // last error from a background refresh
+	lastErrors     map[string]string         // per-profile last refresh error; never persisted
+	baseCountCache map[string]baseCountEntry // cached base proxy count by profile ID; never persisted
+	revision       uint64                    // successful commits; never persisted
 }
 
 // Open loads (or creates) the store under dir.
@@ -89,7 +97,11 @@ func Open(dir string) (*Store, error) {
 	if err := securefs.PrivateDir(filepath.Join(dir, "profiles")); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, lastErrors: map[string]string{}}
+	s := &Store{
+		dir:            dir,
+		lastErrors:     map[string]string{},
+		baseCountCache: map[string]baseCountEntry{},
+	}
 	b, err := os.ReadFile(filepath.Join(dir, "profiles.json"))
 	if err == nil {
 		if err := securefs.PrivateFile(filepath.Join(dir, "profiles.json")); err != nil {
@@ -232,6 +244,7 @@ func (s *Store) RemoveContext(ctx context.Context, id string) error {
 		// Index commit is authoritative. A private unreferenced cache can be
 		// cleaned later; do not report rollback after successful deletion.
 		_ = os.Remove(filepath.Join(s.dir, "profiles", p.File))
+		delete(s.baseCountCache, id)
 		return nil
 	}
 	return nil
@@ -386,6 +399,7 @@ func (s *Store) RefreshCheckedContext(ctx context.Context, id string, accept fun
 		if err := writeContent(path, body); err != nil {
 			return err
 		}
+		delete(s.baseCountCache, id)
 		if err := ctx.Err(); err != nil {
 			return errors.Join(err, writeContent(path, previous))
 		}

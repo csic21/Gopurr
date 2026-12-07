@@ -14,13 +14,17 @@ import (
 )
 
 func prependExtraRules(doc map[string]any, extra []string) error {
+	if len(extra) == 0 {
+		return nil
+	}
+	targets := ruleTargets(doc)
 	var rules []any
 	for i, text := range extra {
 		rule := strings.TrimSpace(text)
 		if rule == "" {
 			continue // blank editor lines also allow clearing all additions
 		}
-		if err := validateRule(doc, rule); err != nil {
+		if err := validateRuleWithTargets(doc, targets, rule); err != nil {
 			return fmt.Errorf(localize.Text("第 %d 条额外规则无效: %w"), i+1, err)
 		}
 		rules = append(rules, rule)
@@ -36,6 +40,10 @@ func prependExtraRules(doc map[string]any, extra []string) error {
 }
 
 func validateRule(doc map[string]any, rule string) error {
+	return validateRuleWithTargets(doc, ruleTargets(doc), rule)
+}
+
+func validateRuleWithTargets(doc map[string]any, targets map[string]bool, rule string) error {
 	if strings.ContainsAny(rule, "\r\n") {
 		return fmt.Errorf("%s", localize.Text("每条规则只能占一行"))
 	}
@@ -57,8 +65,13 @@ func validateRule(doc map[string]any, rule string) error {
 		if err := stringList(subRules[target], localize.Text("sub-rules 中的 ")+target); err != nil {
 			return err
 		}
-	} else if !ruleTargets(doc)[target] {
-		return fmt.Errorf(localize.Text("目标策略 %q 不存在，请使用内置策略或当前配置中的策略组、代理名称"), target)
+	} else {
+		if targets == nil {
+			targets = ruleTargets(doc)
+		}
+		if !targets[target] {
+			return fmt.Errorf(localize.Text("目标策略 %q 不存在，请使用内置策略或当前配置中的策略组、代理名称"), target)
+		}
 	}
 	providers, _ := doc["rule-providers"].(map[string]any)
 	for _, name := range parsed.ProviderNames() {
@@ -70,12 +83,13 @@ func validateRule(doc map[string]any, rule string) error {
 }
 
 func ruleTargets(doc map[string]any) map[string]bool {
-	targets := map[string]bool{
-		"DIRECT": true, "REJECT": true, "REJECT-DROP": true,
-		"PASS": true, "COMPATIBLE": true, "PASS-RULE": true, "GLOBAL": true,
+	groups, _ := doc["proxy-groups"].([]any)
+	proxies, _ := doc["proxies"].([]any)
+	targets := make(map[string]bool, 7+len(groups)+len(proxies))
+	for builtin := range proxyBuiltins {
+		targets[builtin] = true
 	}
-	for _, key := range []string{"proxy-groups", "proxies"} {
-		entries, _ := doc[key].([]any)
+	for _, entries := range [][]any{groups, proxies} {
 		for _, entry := range entries {
 			if named, ok := entry.(map[string]any); ok {
 				if name, ok := named["name"].(string); ok {

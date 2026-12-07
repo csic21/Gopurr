@@ -447,10 +447,17 @@ func (e *Engine) statusLocked() Status {
 }
 
 func (e *Engine) profilesLocked() ProfileList {
+	if e.store == nil {
+		return ProfileList{Profiles: []Profile{}}
+	}
 	list := ProfileList{Active: e.store.ActiveID(), Profiles: []Profile{}}
-	for _, p := range e.store.List() {
-		summary := e.profileSummaryLocked(p, list.Active)
-		summary.ReconnectRequired = summary.Active && e.reconnectRequired && e.proxyRunningLocked()
+	items := e.store.List()
+	inspected := e.store.InspectProfiles(items)
+	running := e.proxyRunningLocked()
+	list.Profiles = make([]Profile, 0, len(items))
+	for _, p := range items {
+		summary := applyProfileInspect(profileSummary(p, list.Active), inspected[p.ID])
+		summary.ReconnectRequired = summary.Active && e.reconnectRequired && running
 		list.Profiles = append(list.Profiles, summary)
 	}
 	return list
@@ -459,17 +466,21 @@ func (e *Engine) profilesLocked() ProfileList {
 func (e *Engine) profileSummaryLocked(p profile.Profile, active string) Profile {
 	summary := profileSummary(p, active)
 	if e.store != nil {
-		inspect := e.store.InspectProfile(p)
-		summary.NodeCount = inspect.NodeCount
-		summary.LocalNodeCount = inspect.LocalNodeCount
-		summary.EditedNodeCount = inspect.EditedNodeCount
-		summary.EditedGroupCount = inspect.EditedGroupCount
-		summary.ExtraRuleCount = inspect.ExtraRuleCount
-		summary.TemplateCount = inspect.TemplateCount
-		summary.LastError = inspect.LastError
-		summary.DependentAggregates = inspect.DependentAggregates
-		summary.Aggregate = inspect.Aggregate
+		summary = applyProfileInspect(summary, e.store.InspectProfile(p))
 	}
+	return summary
+}
+
+func applyProfileInspect(summary Profile, inspect profile.ProfileInspect) Profile {
+	summary.NodeCount = inspect.NodeCount
+	summary.LocalNodeCount = inspect.LocalNodeCount
+	summary.EditedNodeCount = inspect.EditedNodeCount
+	summary.EditedGroupCount = inspect.EditedGroupCount
+	summary.ExtraRuleCount = inspect.ExtraRuleCount
+	summary.TemplateCount = inspect.TemplateCount
+	summary.LastError = inspect.LastError
+	summary.DependentAggregates = inspect.DependentAggregates
+	summary.Aggregate = inspect.Aggregate
 	return summary
 }
 
