@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -14,15 +14,13 @@ import (
 const MaxBytes int64 = 10 << 20
 const KeepFiles = 3 // active file plus two archives
 
-var timestamp = regexp.MustCompile(`^(?:\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? |time="[^"]+" )`)
-
 type Writer struct {
 	mu          sync.Mutex
 	path        string
 	file        *os.File
 	size, limit int64
 	keep        int
-	key         string
+	lastNorm    []byte
 	repeats     int
 	last        time.Time
 	closed      bool
@@ -71,20 +69,65 @@ func open(path string, limit int64, keep int) (*Writer, error) {
 	return w, nil
 }
 
+func stripTimestampPrefix(p []byte) []byte {
+	if len(p) >= 20 &&
+		isASCIIDigit(p[0]) && isASCIIDigit(p[1]) && isASCIIDigit(p[2]) && isASCIIDigit(p[3]) &&
+		p[4] == '/' &&
+		isASCIIDigit(p[5]) && isASCIIDigit(p[6]) &&
+		p[7] == '/' &&
+		isASCIIDigit(p[8]) && isASCIIDigit(p[9]) &&
+		p[10] == ' ' &&
+		isASCIIDigit(p[11]) && isASCIIDigit(p[12]) &&
+		p[13] == ':' &&
+		isASCIIDigit(p[14]) && isASCIIDigit(p[15]) &&
+		p[16] == ':' &&
+		isASCIIDigit(p[17]) && isASCIIDigit(p[18]) {
+		switch p[19] {
+		case ' ':
+			return p[20:]
+		case '.':
+			i := 20
+			for i < len(p) && isASCIIDigit(p[i]) {
+				i++
+			}
+			if i > 20 && i < len(p) && p[i] == ' ' {
+				return p[i+1:]
+			}
+		}
+		return p
+	}
+	const timePrefix = `time="`
+	if len(p) > len(timePrefix)+1 && bytes.HasPrefix(p, []byte(timePrefix)) {
+		for i := len(timePrefix); i < len(p); i++ {
+			if p[i] == '"' {
+				if i > len(timePrefix) && i+1 < len(p) && p[i+1] == ' ' {
+					return p[i+2:]
+				}
+				break
+			}
+		}
+	}
+	return p
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
 func (w *Writer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return 0, os.ErrClosed
 	}
-	key := ""
+	var norm []byte
 	// Logger writes are complete lines. Arbitrary subprocess chunks still rotate
 	// correctly, but must not be coalesced unless they are a single whole record.
-	if bytes.Count(p, []byte{'\n'}) == 1 && p[len(p)-1] == '\n' {
-		key = timestamp.ReplaceAllString(string(p), "")
+	if len(p) > 0 && p[len(p)-1] == '\n' && bytes.IndexByte(p[:len(p)-1], '\n') < 0 {
+		norm = stripTimestampPrefix(p)
 	}
 	now := time.Now()
-	if key != "" && key == w.key {
+	if len(norm) > 0 && bytes.Equal(norm, w.lastNorm) {
 		w.repeats++
 		if now.Sub(w.last) < 5*time.Second {
 			return len(p), nil
@@ -101,7 +144,14 @@ func (w *Writer) Write(p []byte) (int, error) {
 	if err := w.write(p); err != nil {
 		return 0, err
 	}
-	w.key, w.last = key, now
+	if len(norm) == 0 {
+		w.lastNorm = w.lastNorm[:0]
+	} else if cap(w.lastNorm) > 8192 && len(norm) <= 1024 {
+		w.lastNorm = append([]byte(nil), norm...)
+	} else {
+		w.lastNorm = append(w.lastNorm[:0], norm...)
+	}
+	w.last = now
 	return len(p), nil
 }
 
@@ -109,8 +159,11 @@ func (w *Writer) flushRepeats() error {
 	if w.repeats == 0 {
 		return nil
 	}
-	n := w.repeats
-	if err := w.write([]byte(fmt.Sprintf("Previous log message repeated %d times\n", n))); err != nil {
+	var buf [64]byte
+	msg := append(buf[:0], "Previous log message repeated "...)
+	msg = strconv.AppendInt(msg, int64(w.repeats), 10)
+	msg = append(msg, " times\n"...)
+	if err := w.write(msg); err != nil {
 		return err
 	}
 	w.repeats = 0

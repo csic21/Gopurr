@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +44,11 @@ type Manager struct {
 	cmd            *exec.Cmd // non-nil when this app spawned the daemon
 	exit           *processExit
 	remote         *Remote
+
+	statusMu     sync.Mutex
+	statusValid  bool
+	statusMeta   statusFileMeta
+	statusCached core.DaemonStatus
 }
 
 type processExit struct {
@@ -181,15 +187,71 @@ func (m *Manager) Health(timeout time.Duration) Health {
 	return HealthUnresponsive
 }
 
+const statusFreshnessWindow = 50 * time.Millisecond
+
 // Status reads what the daemon wrote about itself.
 func (m *Manager) Status() (core.DaemonStatus, error) {
-	var st core.DaemonStatus
-	b, err := os.ReadFile(m.statusPath)
+	if m.statusPath == "" {
+		return core.DaemonStatus{}, os.ErrNotExist
+	}
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+
+	info, err := os.Stat(m.statusPath)
 	if err != nil {
+		m.statusValid = false
+		return core.DaemonStatus{}, err
+	}
+	meta := readStatusFileMeta(info)
+	now := time.Now()
+	modTime := info.ModTime()
+	cacheable := !modTime.After(now) && now.Sub(modTime) >= statusFreshnessWindow
+
+	if cacheable && m.statusValid && m.statusMeta == meta {
+		return m.statusCached, nil
+	}
+
+	f, err := os.Open(m.statusPath)
+	if err != nil {
+		m.statusValid = false
+		return core.DaemonStatus{}, err
+	}
+	openInfo, statErr := f.Stat()
+	b, readErr := io.ReadAll(f)
+	_ = f.Close()
+	if statErr != nil {
+		m.statusValid = false
+		return core.DaemonStatus{}, statErr
+	}
+	if readErr != nil {
+		m.statusValid = false
+		return core.DaemonStatus{}, readErr
+	}
+
+	var st core.DaemonStatus
+	if err := json.Unmarshal(b, &st); err != nil {
+		m.statusValid = false
 		return st, err
 	}
-	err = json.Unmarshal(b, &st)
-	return st, err
+
+	openMeta := readStatusFileMeta(openInfo)
+	openMod := openInfo.ModTime()
+	now = time.Now()
+	if !openMod.After(now) && now.Sub(openMod) >= statusFreshnessWindow {
+		m.statusValid = true
+		m.statusMeta = openMeta
+		m.statusCached = st
+	} else {
+		m.statusValid = false
+	}
+	return st, nil
+}
+
+func (m *Manager) invalidateStatusCache() {
+	m.statusMu.Lock()
+	m.statusValid = false
+	m.statusCached = core.DaemonStatus{}
+	m.statusMu.Unlock()
 }
 
 // Running uses recent controller evidence, including the live traffic stream.
@@ -481,6 +543,7 @@ func (m *Manager) reapStaleLocked() {
 		}
 	}
 	_ = os.Remove(m.statusPath)
+	m.invalidateStatusCache()
 	_ = os.Remove(m.socket)
 }
 

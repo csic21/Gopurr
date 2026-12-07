@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"go.yaml.in/yaml/v3"
 	"gopurr/internal/core"
 )
 
@@ -135,7 +134,7 @@ func (k *Kernel) start(cfg []byte, force bool) error {
 		cancel()
 		if err == nil && status.ConfigDigest == core.ConfigDigest(cfg) {
 			var expected runtimeExpectation
-			if err := yaml.Unmarshal(cfg, &expected); err == nil && expected.check(status) == nil {
+			if err := unmarshalRuntimeExpectation(cfg, &expected); err == nil && expected.check(status) == nil {
 				k.acceptConfig(cfg)
 				return nil
 			}

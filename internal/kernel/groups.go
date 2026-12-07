@@ -8,14 +8,25 @@ import (
 	"gopurr/internal/core"
 )
 
+var groupOrderYAMLKeys = map[string]bool{
+	"proxy-groups": true,
+}
+
 func configuredGroupOrder(raw []byte) []string {
 	var cfg struct {
 		Groups []struct {
 			Name string `yaml:"name"`
 		} `yaml:"proxy-groups"`
 	}
-	if yaml.Unmarshal(raw, &cfg) != nil {
-		return nil
+	filtered := extractTopLevelYAMLKeys(raw, groupOrderYAMLKeys)
+	if yaml.Unmarshal(filtered, &cfg) != nil {
+		if len(filtered) == len(raw) {
+			return nil
+		}
+		cfg.Groups = nil
+		if yaml.Unmarshal(raw, &cfg) != nil {
+			return nil
+		}
 	}
 	names := make([]string, 0, len(cfg.Groups))
 	for _, group := range cfg.Groups {

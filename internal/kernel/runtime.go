@@ -43,9 +43,26 @@ func (e runtimeExpectation) check(s core.RuntimeStatus) error {
 	return nil
 }
 
+var runtimeExpectationYAMLKeys = map[string]bool{
+	"mixed-port": true,
+	"tun":        true,
+}
+
+func unmarshalRuntimeExpectation(raw []byte, expected *runtimeExpectation) error {
+	filtered := extractTopLevelYAMLKeys(raw, runtimeExpectationYAMLKeys)
+	if err := yaml.Unmarshal(filtered, expected); err != nil {
+		if len(filtered) == len(raw) {
+			return err
+		}
+		*expected = runtimeExpectation{}
+		return yaml.Unmarshal(raw, expected)
+	}
+	return nil
+}
+
 func (k *Kernel) verifyRuntime(raw []byte) error {
 	var expected runtimeExpectation
-	if err := yaml.Unmarshal(raw, &expected); err != nil {
+	if err := unmarshalRuntimeExpectation(raw, &expected); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
