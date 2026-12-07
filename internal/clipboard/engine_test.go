@@ -108,19 +108,22 @@ func (t *fakeMeshTransport) ClipboardPeers() (mesh.Device, []mesh.Device, bool, 
 }
 
 type mockSysClipboard struct {
-	mu            sync.Mutex
-	autoWatch     bool
-	readFn        func() (Payload, error)
-	writes        []Payload
-	onChange      func()
-	deferredMeta  *PendingIncoming
-	deferredFetch func(context.Context) (string, error)
-	clearedCount  int
+	mu               sync.Mutex
+	autoWatch        bool
+	watchStarted     bool
+	readFn           func() (Payload, error)
+	writes           []Payload
+	onChange         func()
+	deferredMeta     *PendingIncoming
+	deferredFetch    func(context.Context) (string, error)
+	writeDeferredErr error
+	clearedCount     int
 }
 
 func (m *mockSysClipboard) SupportsAutoWatch() bool { return m.autoWatch }
 func (m *mockSysClipboard) Watch(ctx context.Context, onChange func()) {
 	m.mu.Lock()
+	m.watchStarted = true
 	m.onChange = onChange
 	m.mu.Unlock()
 	<-ctx.Done()
@@ -142,7 +145,15 @@ func (m *mockSysClipboard) Read() (Payload, error) {
 func (m *mockSysClipboard) Write(p Payload) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := Payload{Kind: p.Kind, MIME: p.MIME, Data: append([]byte(nil), p.Data...), SHA256: p.SHA256}
+	cp := Payload{
+		Kind:     p.Kind,
+		MIME:     p.MIME,
+		Data:     append([]byte(nil), p.Data...),
+		SHA256:   p.SHA256,
+		FilePath: p.FilePath,
+		FileName: p.FileName,
+		FileSize: p.FileSize,
+	}
 	m.writes = append(m.writes, cp)
 	return nil
 }
@@ -150,6 +161,9 @@ func (m *mockSysClipboard) Write(p Payload) error {
 func (m *mockSysClipboard) WriteDeferredFile(meta PendingIncoming, fetch func(context.Context) (string, error)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.writeDeferredErr != nil {
+		return m.writeDeferredErr
+	}
 	cp := meta
 	m.deferredMeta = &cp
 	m.deferredFetch = fetch
@@ -220,6 +234,7 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	svcA := New(t.TempDir(), trA, sysA, nil)
 	defer svcA.Close()
 	svcB := New(t.TempDir(), trB, sysB, nil)
+	svcB.autoStageMaxBytes = 256 * 1024 // 600 KiB test file exercises lazy > threshold path
 	defer svcB.Close()
 	svcC := New(t.TempDir(), trC, noopSystem{}, nil)
 	defer svcC.Close()
@@ -392,6 +407,7 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	svcA := New(t.TempDir(), trA, sysA, nil)
 	defer svcA.Close()
 	svcB := New(t.TempDir(), trB, sysB, nil)
+	svcB.autoStageMaxBytes = 256 * 1024 // 600 KiB test file exercises lazy > threshold path
 	defer svcB.Close()
 
 	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
@@ -437,6 +453,24 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 		t.Fatal("fetched file sha256 mismatch")
 	}
 
+	// Async post-pull materialization must write the real file path to clipboard.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sysB.mu.Lock()
+		nWrites := len(sysB.writes)
+		sysB.mu.Unlock()
+		if nWrites > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sysB.mu.Lock()
+	writesCopy := append([]Payload(nil), sysB.writes...)
+	sysB.mu.Unlock()
+	if len(writesCopy) != 1 || writesCopy[0].Kind != KindFile || writesCopy[0].FilePath != stagedPath {
+		t.Fatalf("expected materialized KindFile write for %q, got %+v", stagedPath, writesCopy)
+	}
+
 	// Second fetch hits local staged cache even if sender clears localOffer.
 	svcA.mu.Lock()
 	svcA.clearLocalOfferLocked()
@@ -454,4 +488,288 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	if svcB.Status().PendingFile != nil {
 		t.Fatal("expected PendingFile cleared after dismiss")
 	}
+}
+
+func TestAutoStageSmallFileSaveToDownloadsAndReceiveOnlyWatch(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+
+	srcDir := t.TempDir()
+	fileName := "测试 报告 (1).pdf"
+	srcPath := filepath.Join(srcDir, fileName)
+	srcData := bytes.Repeat([]byte("%PDF-1.4-GOPURR-SMALL-FILE\n"), 2048)
+	if err := os.WriteFile(srcPath, srcData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sysA := &mockSysClipboard{
+		autoWatch: true,
+		readFn: func() (Payload, error) {
+			return Payload{
+				Kind:     KindFile,
+				MIME:     "application/pdf",
+				FilePath: srcPath,
+				FileName: fileName,
+				FileSize: info.Size(),
+				SHA256:   offerFingerprint(srcPath, info.Size(), info.ModTime()),
+			}, nil
+		},
+	}
+	sysB := &mockSysClipboard{autoWatch: true}
+
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	dlDir := t.TempDir()
+	svcB.downloadsDir = dlDir
+	defer svcB.Close()
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	autoFalse := false
+	if err := svcB.SetEnabled(context.Background(), true, &autoFalse); err != nil {
+		t.Fatal(err)
+	}
+
+	// Receive-only desktop (autoSend == false) must still start Watch(),
+	// while gating automatic send inside Watch onChange.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sysB.mu.Lock()
+		started := sysB.watchStarted
+		sysB.mu.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sysB.mu.Lock()
+	if !sysB.watchStarted || sysB.onChange == nil {
+		sysB.mu.Unlock()
+		t.Fatal("expected Watch to run when enabled with autoSend=false")
+	}
+	sysB.mu.Unlock()
+
+	sysB.readFn = func() (Payload, error) {
+		return Payload{Kind: KindText, MIME: MIMEText, Data: []byte("do-not-auto-send"), SHA256: sha256.Sum256([]byte("do-not-auto-send"))}, nil
+	}
+	sysB.trigger()
+	time.Sleep(40 * time.Millisecond)
+	sysA.mu.Lock()
+	aWrites := len(sysA.writes)
+	sysA.mu.Unlock()
+	if aWrites != 0 {
+		t.Fatalf("expected autoSend=false not to send on Watch trigger, got %d writes on A", aWrites)
+	}
+
+	// Trigger small file offer from A -> B auto-stages without requiring paste.
+	sysA.trigger()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sysB.mu.Lock()
+		nWrites := len(sysB.writes)
+		sysB.mu.Unlock()
+		if nWrites >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sysB.mu.Lock()
+	var stagedWrite Payload
+	if len(sysB.writes) > 0 {
+		stagedWrite = sysB.writes[0]
+	}
+	cleared := sysB.clearedCount
+	sysB.mu.Unlock()
+	if stagedWrite.Kind != KindFile || stagedWrite.FilePath == "" || stagedWrite.FileName != fileName {
+		t.Fatalf("expected auto-staged KindFile write on B, got %+v", stagedWrite)
+	}
+	if cleared == 0 {
+		t.Fatal("expected ClearDeferredFile to be called after auto-staging")
+	}
+	gotBytes, err := os.ReadFile(stagedWrite.FilePath)
+	if err != nil || sha256.Sum256(gotBytes) != sha256.Sum256(srcData) {
+		t.Fatalf("auto-staged file mismatch: err=%v", err)
+	}
+	stB := svcB.Status()
+	if stB.PendingFile == nil || stB.PendingFile.FileName != fileName {
+		t.Fatalf("expected PendingFile to remain intact for Save to Downloads, got %+v", stB.PendingFile)
+	}
+
+	// Anti-echo: Watch seeing the auto-staged file must not re-offer back to A.
+	stagedStat, err := os.Lstat(stagedWrite.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysB.readFn = func() (Payload, error) {
+		return Payload{
+			Kind:     KindFile,
+			MIME:     "application/pdf",
+			FilePath: stagedWrite.FilePath,
+			FileName: fileName,
+			FileSize: stagedStat.Size(),
+			SHA256:   offerFingerprint(stagedWrite.FilePath, stagedStat.Size(), stagedStat.ModTime()),
+		}, nil
+	}
+	sysB.trigger()
+	time.Sleep(40 * time.Millisecond)
+	if svcA.Status().PendingFile != nil {
+		t.Fatal("anti-echo failed for auto-staged file")
+	}
+
+	// SavePendingFileToDownloads moves staged file and updates desktop clipboard to dest.
+	savedPath, savedName, savedSize, err := svcB.SavePendingFileToDownloads(context.Background(), stB.PendingFile.Token)
+	if err != nil {
+		t.Fatalf("SavePendingFileToDownloads: %v", err)
+	}
+	if filepath.Dir(savedPath) != dlDir || savedName != fileName || savedSize != info.Size() {
+		t.Fatalf("unexpected saved file metadata: path=%q name=%q size=%d", savedPath, savedName, savedSize)
+	}
+	if _, err := os.Stat(stagedWrite.FilePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expected staged file to be moved away after SavePendingFileToDownloads")
+	}
+	if svcB.Status().PendingFile != nil {
+		t.Fatal("expected PendingFile cleared after SavePendingFileToDownloads")
+	}
+	sysB.mu.Lock()
+	var savedWrite Payload
+	if len(sysB.writes) >= 2 {
+		savedWrite = sysB.writes[1]
+	}
+	sysB.mu.Unlock()
+	if savedWrite.Kind != KindFile || savedWrite.FilePath != savedPath || savedWrite.FileName != savedName {
+		t.Fatalf("expected desktop clipboard write for saved Downloads file, got %+v", savedWrite)
+	}
+}
+
+func TestAutoStageDeferredErrorFallbackAndLifecycle(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+
+	srcPath := filepath.Join(t.TempDir(), "large-fallback.bin")
+	srcData := bytes.Repeat([]byte("FALLBACK-"), 1024)
+	if err := os.WriteFile(srcPath, srcData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{
+		autoWatch:        true,
+		writeDeferredErr: errors.New("mock deferred failure"),
+	}
+
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcBDir := t.TempDir()
+	svcB := New(svcBDir, trB, sysB, nil)
+	svcB.autoStageMaxBytes = 64 // smaller than srcData, so auto-stage runs specifically due to deferredErr != nil
+	var logMu sync.Mutex
+	var logs []string
+	svcB.logFn = func(format string, args ...any) {
+		logMu.Lock()
+		logs = append(logs, format)
+		logMu.Unlock()
+	}
+	defer svcB.Close()
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svcA.OfferFile(context.Background(), srcPath, "large-fallback.bin", "application/octet-stream", false); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sysB.mu.Lock()
+		nWrites := len(sysB.writes)
+		sysB.mu.Unlock()
+		if nWrites > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sysB.mu.Lock()
+	nWrites := len(sysB.writes)
+	sysB.mu.Unlock()
+	if nWrites != 1 || sysB.writes[0].Kind != KindFile {
+		t.Fatalf("expected fallback auto-stage write on deferred error, got %+v", sysB.writes)
+	}
+	logMu.Lock()
+	if len(logs) == 0 {
+		logMu.Unlock()
+		t.Fatal("expected deferred error to be logged via logf")
+	}
+	logMu.Unlock()
+
+	// Offer replacement + SetEnabled(false) + Close must cleanly cancel/wait with zero staged files left.
+	sysB.mu.Lock()
+	sysB.writeDeferredErr = nil
+	sysB.mu.Unlock()
+	svcB.autoStageMaxBytes = AutoStageFileBytes
+	if err := svcA.OfferFile(context.Background(), srcPath, "replace-1.bin", "application/octet-stream", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.OfferFile(context.Background(), srcPath, "replace-2.bin", "application/octet-stream", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	svcB.Close()
+
+	stageDir := filepath.Join(svcBDir, "clip-stage")
+	if entries, err := os.ReadDir(stageDir); err == nil && len(entries) != 0 {
+		t.Fatalf("expected clip-stage cleaned after disable/close, found %v", entries)
+	}
+}
+
+func TestFetchPendingFileExpiryFromAutoStageWorkerDoesNotDeadlock(t *testing.T) {
+	svc := New(t.TempDir(), nil, &mockSysClipboard{autoWatch: true}, nil)
+	entry := &pendingFileOffer{
+		meta: PendingIncoming{
+			Token:     "expired-token",
+			Kind:      KindFile,
+			FileName:  "expired.bin",
+			Size:      1024,
+			ExpiresAt: time.Now().Add(-time.Second),
+		},
+		offerID: "offer-expired",
+	}
+	svc.mu.Lock()
+	svc.pendingFile = entry
+	svc.mu.Unlock()
+
+	// Model the auto-stage worker: it owns entry.bgWG and then hits the expiry
+	// branch in FetchPendingFile. Cleanup must not wait for that worker inline.
+	done := make(chan error, 1)
+	svc.bgWG.Add(1)
+	entry.bgWG.Add(1)
+	go func() {
+		defer svc.bgWG.Done()
+		defer entry.bgWG.Done()
+		_, _, _, _, err := svc.FetchPendingFile(context.Background(), entry.meta.Token)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected expired file fetch to fail")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("FetchPendingFile deadlocked on expired auto-stage cleanup")
+	}
+	svc.Close()
 }

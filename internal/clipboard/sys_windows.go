@@ -102,7 +102,10 @@ type windowsClipboard struct {
 	fmtExclude    uint32
 	fmtHistory    uint32
 	fmtPNG        uint32
+	fmtDropEffect uint32
 }
+
+const dropEffectCopy uint32 = 1
 
 func NewSystemClipboard() SystemClipboard {
 	return &windowsClipboard{}
@@ -115,7 +118,17 @@ func (c *windowsClipboard) initFormats() {
 		c.fmtExclude = registerFormat("ExcludeClipboardContentFromMonitorProcessing")
 		c.fmtHistory = registerFormat("CanIncludeInClipboardHistory")
 		c.fmtPNG = registerFormat("PNG")
+		c.fmtDropEffect = registerFormat("Preferred DropEffect")
 	})
+}
+
+func (c *windowsClipboard) setPreferredDropEffectCopy() {
+	if c.fmtDropEffect == 0 {
+		return
+	}
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], dropEffectCopy)
+	_ = allocAndSetClipboard(c.fmtDropEffect, buf[:])
 }
 
 func registerFormat(name string) uint32 {
@@ -245,6 +258,7 @@ func (c *windowsClipboard) Watch(ctx context.Context, onChange func()) {
 				ok, _, _ := procEmptyClipboard.Call()
 				if ok != 0 {
 					_, _, _ = procSetClipboardData.Call(cfHDROP, 0)
+					c.setPreferredDropEffectCopy()
 					seq, _, _ := procGetClipboardSeqNumber.Call()
 					c.mu.Lock()
 					c.lastOwnSeq = uint32(seq)
@@ -275,6 +289,8 @@ func (c *windowsClipboard) Watch(ctx context.Context, onChange func()) {
 							res, _, _ := procSetClipboardData.Call(cfHDROP, hMem)
 							if res == 0 {
 								_, _, _ = procGlobalFree.Call(hMem)
+							} else {
+								c.setPreferredDropEffectCopy()
 							}
 						}
 					}
@@ -519,10 +535,14 @@ func (c *windowsClipboard) Write(p Payload) error {
 		if p.FilePath == "" {
 			return ErrEmpty
 		}
+		c.mu.Lock()
+		c.deferredFetch = nil
+		c.mu.Unlock()
 		dropData := encodeDropFiles(p.FilePath)
 		if err := allocAndSetClipboard(cfHDROP, dropData); err != nil {
 			return err
 		}
+		c.setPreferredDropEffectCopy()
 	default:
 		return ErrUnsupported
 	}

@@ -48,35 +48,36 @@ type darwinPasteboardAPI struct {
 	clsNSArray        objc.Class
 	clsProvider       objc.Class
 
-	selGeneralPasteboard objc.SEL
-	selChangeCount       objc.SEL
-	selTypes             objc.SEL
-	selCount             objc.SEL
-	selObjectAtIndex     objc.SEL
-	selUTF8String        objc.SEL
-	selLenUTF8           objc.SEL
-	selStringForType     objc.SEL
-	selDataForType       objc.SEL
-	selClearContents     objc.SEL
-	selSetStringForType  objc.SEL
-	selSetDataForType    objc.SEL
-	selAlloc             objc.SEL
-	selInit              objc.SEL
-	selNew               objc.SEL
-	selInitWithBytes     objc.SEL
-	selRelease           objc.SEL
-	selDataWithBytes     objc.SEL
-	selBytes             objc.SEL
-	selLength            objc.SEL
-	selPasteboardItems   objc.SEL
-	selSetDataProvider   objc.SEL
-	selWriteObjects      objc.SEL
-	selArrayWithObject   objc.SEL
-	selURLWithString     objc.SEL
-	selFileURLWithPath   objc.SEL
-	selFilePathURL       objc.SEL
-	selPath              objc.SEL
-	selAbsoluteString    objc.SEL
+	selGeneralPasteboard  objc.SEL
+	selPasteboardWithName objc.SEL
+	selChangeCount        objc.SEL
+	selTypes              objc.SEL
+	selCount              objc.SEL
+	selObjectAtIndex      objc.SEL
+	selUTF8String         objc.SEL
+	selLenUTF8            objc.SEL
+	selStringForType      objc.SEL
+	selDataForType        objc.SEL
+	selClearContents      objc.SEL
+	selSetStringForType   objc.SEL
+	selSetDataForType     objc.SEL
+	selAlloc              objc.SEL
+	selInit               objc.SEL
+	selNew                objc.SEL
+	selInitWithBytes      objc.SEL
+	selRelease            objc.SEL
+	selDataWithBytes      objc.SEL
+	selBytes              objc.SEL
+	selLength             objc.SEL
+	selPasteboardItems    objc.SEL
+	selSetDataProvider    objc.SEL
+	selWriteObjects       objc.SEL
+	selArrayWithObject    objc.SEL
+	selURLWithString      objc.SEL
+	selFileURLWithPath    objc.SEL
+	selFilePathURL        objc.SEL
+	selPath               objc.SEL
+	selAbsoluteString     objc.SEL
 }
 
 var (
@@ -110,43 +111,44 @@ var loadDarwinPasteboard = sync.OnceValues(func() (api *darwinPasteboardAPI, err
 		return nil, fmt.Errorf("kCFRunLoopDefaultMode unavailable: %w", err)
 	}
 	a := &darwinPasteboardAPI{
-		cfDefaultMode:        *(*uintptr)(unsafe.Pointer(modeSym)),
-		clsNSObject:          objc.GetClass("NSObject"),
-		clsPasteboard:        objc.GetClass("NSPasteboard"),
-		clsPasteboardItem:    objc.GetClass("NSPasteboardItem"),
-		clsNSString:          objc.GetClass("NSString"),
-		clsNSData:            objc.GetClass("NSData"),
-		clsNSURL:             objc.GetClass("NSURL"),
-		clsNSArray:           objc.GetClass("NSArray"),
-		selGeneralPasteboard: objc.RegisterName("generalPasteboard"),
-		selChangeCount:       objc.RegisterName("changeCount"),
-		selTypes:             objc.RegisterName("types"),
-		selCount:             objc.RegisterName("count"),
-		selObjectAtIndex:     objc.RegisterName("objectAtIndex:"),
-		selUTF8String:        objc.RegisterName("UTF8String"),
-		selLenUTF8:           objc.RegisterName("lengthOfBytesUsingEncoding:"),
-		selStringForType:     objc.RegisterName("stringForType:"),
-		selDataForType:       objc.RegisterName("dataForType:"),
-		selClearContents:     objc.RegisterName("clearContents"),
-		selSetStringForType:  objc.RegisterName("setString:forType:"),
-		selSetDataForType:    objc.RegisterName("setData:forType:"),
-		selAlloc:             objc.RegisterName("alloc"),
-		selInit:              objc.RegisterName("init"),
-		selNew:               objc.RegisterName("new"),
-		selInitWithBytes:     objc.RegisterName("initWithBytes:length:encoding:"),
-		selRelease:           objc.RegisterName("release"),
-		selDataWithBytes:     objc.RegisterName("dataWithBytes:length:"),
-		selBytes:             objc.RegisterName("bytes"),
-		selLength:            objc.RegisterName("length"),
-		selPasteboardItems:   objc.RegisterName("pasteboardItems"),
-		selSetDataProvider:   objc.RegisterName("setDataProvider:forTypes:"),
-		selWriteObjects:      objc.RegisterName("writeObjects:"),
-		selArrayWithObject:   objc.RegisterName("arrayWithObject:"),
-		selURLWithString:     objc.RegisterName("URLWithString:"),
-		selFileURLWithPath:   objc.RegisterName("fileURLWithPath:"),
-		selFilePathURL:       objc.RegisterName("filePathURL"),
-		selPath:              objc.RegisterName("path"),
-		selAbsoluteString:    objc.RegisterName("absoluteString"),
+		cfDefaultMode:         *(*uintptr)(unsafe.Pointer(modeSym)),
+		clsNSObject:           objc.GetClass("NSObject"),
+		clsPasteboard:         objc.GetClass("NSPasteboard"),
+		clsPasteboardItem:     objc.GetClass("NSPasteboardItem"),
+		clsNSString:           objc.GetClass("NSString"),
+		clsNSData:             objc.GetClass("NSData"),
+		clsNSURL:              objc.GetClass("NSURL"),
+		clsNSArray:            objc.GetClass("NSArray"),
+		selGeneralPasteboard:  objc.RegisterName("generalPasteboard"),
+		selPasteboardWithName: objc.RegisterName("pasteboardWithName:"),
+		selChangeCount:        objc.RegisterName("changeCount"),
+		selTypes:              objc.RegisterName("types"),
+		selCount:              objc.RegisterName("count"),
+		selObjectAtIndex:      objc.RegisterName("objectAtIndex:"),
+		selUTF8String:         objc.RegisterName("UTF8String"),
+		selLenUTF8:            objc.RegisterName("lengthOfBytesUsingEncoding:"),
+		selStringForType:      objc.RegisterName("stringForType:"),
+		selDataForType:        objc.RegisterName("dataForType:"),
+		selClearContents:      objc.RegisterName("clearContents"),
+		selSetStringForType:   objc.RegisterName("setString:forType:"),
+		selSetDataForType:     objc.RegisterName("setData:forType:"),
+		selAlloc:              objc.RegisterName("alloc"),
+		selInit:               objc.RegisterName("init"),
+		selNew:                objc.RegisterName("new"),
+		selInitWithBytes:      objc.RegisterName("initWithBytes:length:encoding:"),
+		selRelease:            objc.RegisterName("release"),
+		selDataWithBytes:      objc.RegisterName("dataWithBytes:length:"),
+		selBytes:              objc.RegisterName("bytes"),
+		selLength:             objc.RegisterName("length"),
+		selPasteboardItems:    objc.RegisterName("pasteboardItems"),
+		selSetDataProvider:    objc.RegisterName("setDataProvider:forTypes:"),
+		selWriteObjects:       objc.RegisterName("writeObjects:"),
+		selArrayWithObject:    objc.RegisterName("arrayWithObject:"),
+		selURLWithString:      objc.RegisterName("URLWithString:"),
+		selFileURLWithPath:    objc.RegisterName("fileURLWithPath:"),
+		selFilePathURL:        objc.RegisterName("filePathURL"),
+		selPath:               objc.RegisterName("path"),
+		selAbsoluteString:     objc.RegisterName("absoluteString"),
 	}
 	if a.clsNSObject == 0 || a.clsPasteboard == 0 || a.clsPasteboardItem == 0 || a.clsNSString == 0 || a.clsNSData == 0 || a.clsNSURL == 0 || a.clsNSArray == 0 {
 		return nil, errors.New("AppKit pasteboard classes unavailable")
@@ -161,17 +163,24 @@ var loadDarwinPasteboard = sync.OnceValues(func() (api *darwinPasteboardAPI, err
 	purego.RegisterLibFunc(&a.cfRelease, cfLib, "CFRelease")
 	purego.RegisterLibFunc(&a.cfRunLoopRunInMode, cfLib, "CFRunLoopRunInMode")
 
+	proto := objc.GetProtocol("NSPasteboardItemDataProvider")
+	if proto == nil {
+		return nil, errors.New("NSPasteboardItemDataProvider protocol unavailable")
+	}
+
 	selProvide := objc.RegisterName("pasteboard:item:provideDataForType:")
 	selFinished := objc.RegisterName("pasteboardFinishedWithDataProvider:")
 	clsProvider, regErr := objc.RegisterClass(
 		"GopurrPasteboardFileProvider",
 		a.clsNSObject,
-		nil,
+		[]*objc.Protocol{proto},
 		nil,
 		[]objc.MethodDef{
 			{
 				Cmd: selProvide,
 				Fn: func(self objc.ID, _cmd objc.SEL, _pb objc.ID, item objc.ID, typ objc.ID) {
+					pool := a.poolPush()
+					defer a.poolPop(pool)
 					darwinProviderMu.Lock()
 					fetch := darwinProviders[self]
 					darwinProviderMu.Unlock()
@@ -267,18 +276,27 @@ var darwinQuietSourcePerformPtr = purego.NewCallback(darwinQuietSourcePerform)
 
 type darwinClipboard struct {
 	mu               sync.Mutex
+	pasteboardName   string
 	lastOwnCount     int64
 	hasOwnCount      bool
 	watchActive      bool
 	watchLoop        uintptr
+	watchDone        chan struct{}
 	dispatchCh       chan func()
 	deferredProvider objc.ID
 }
 
 func NewSystemClipboard() SystemClipboard {
-	return &darwinClipboard{
-		dispatchCh: make(chan func(), 16),
+	return &darwinClipboard{}
+}
+
+func (c *darwinClipboard) pasteboard(api *darwinPasteboardAPI) objc.ID {
+	if c.pasteboardName == "" {
+		return objc.ID(api.clsPasteboard).Send(api.selGeneralPasteboard)
 	}
+	nsName := api.nsString(c.pasteboardName)
+	defer nsName.Send(api.selRelease)
+	return objc.ID(api.clsPasteboard).Send(api.selPasteboardWithName, nsName)
 }
 
 func (c *darwinClipboard) SupportsAutoWatch() bool { return true }
@@ -339,15 +357,22 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 		}
 	}()
 
+	dispatchCh := make(chan func(), 16)
+	watchDone := make(chan struct{})
 	c.mu.Lock()
 	c.watchActive = true
 	c.watchLoop = rl
+	c.dispatchCh = dispatchCh
+	c.watchDone = watchDone
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		c.watchActive = false
 		c.watchLoop = 0
+		c.dispatchCh = nil
+		c.watchDone = nil
 		c.mu.Unlock()
+		close(watchDone)
 	}()
 
 	lastCount := c.readChangeCountOnThread(api)
@@ -357,7 +382,7 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 		}
 		for {
 			select {
-			case fn := <-c.dispatchCh:
+			case fn := <-dispatchCh:
 				fn()
 			default:
 				goto pump
@@ -370,7 +395,7 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 			case <-ctx.Done():
 				timer.Stop()
 				return
-			case fn := <-c.dispatchCh:
+			case fn := <-dispatchCh:
 				timer.Stop()
 				fn()
 				continue
@@ -399,7 +424,7 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 func (c *darwinClipboard) readChangeCountOnThread(api *darwinPasteboardAPI) int64 {
 	pool := api.poolPush()
 	defer api.poolPop(pool)
-	pb := objc.ID(api.clsPasteboard).Send(api.selGeneralPasteboard)
+	pb := c.pasteboard(api)
 	if pb == 0 {
 		return 0
 	}
@@ -416,7 +441,7 @@ func (c *darwinClipboard) Read() (Payload, error) {
 	pool := api.poolPush()
 	defer api.poolPop(pool)
 
-	pb := objc.ID(api.clsPasteboard).Send(api.selGeneralPasteboard)
+	pb := c.pasteboard(api)
 	if pb == 0 {
 		return Payload{}, ErrEmpty
 	}
@@ -559,56 +584,62 @@ func (c *darwinClipboard) Read() (Payload, error) {
 }
 
 func (c *darwinClipboard) Write(p Payload) error {
+	switch p.Kind {
+	case KindText:
+	case KindImage:
+		if len(p.Data) == 0 {
+			return ErrEmpty
+		}
+	case KindFile:
+		if p.FilePath == "" {
+			return ErrEmpty
+		}
+	default:
+		return ErrUnsupported
+	}
+
 	api, err := loadDarwinPasteboard()
 	if err != nil {
 		return err
 	}
+	c.ClearDeferredFile()
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	pool := api.poolPush()
 	defer api.poolPop(pool)
 
-	pb := objc.ID(api.clsPasteboard).Send(api.selGeneralPasteboard)
+	pb := c.pasteboard(api)
 	if pb == 0 {
 		return errors.New("NSPasteboard unavailable")
 	}
-	pb.Send(api.selClearContents)
 
 	var ok bool
 	switch p.Kind {
 	case KindText:
+		pb.Send(api.selClearContents)
 		nsType := api.nsString("public.utf8-plain-text")
 		nsText := api.nsString(string(p.Data))
 		ok = objc.Send[bool](pb, api.selSetStringForType, nsText, nsType)
 		nsText.Send(api.selRelease)
 		nsType.Send(api.selRelease)
 	case KindImage:
-		if len(p.Data) == 0 {
-			return ErrEmpty
-		}
+		pb.Send(api.selClearContents)
 		nsType := api.nsString("public.png")
 		nsData := objc.ID(api.clsNSData).Send(api.selDataWithBytes, unsafe.Pointer(&p.Data[0]), uint64(len(p.Data)))
 		runtime.KeepAlive(p.Data)
 		ok = objc.Send[bool](pb, api.selSetDataForType, nsData, nsType)
 		nsType.Send(api.selRelease)
 	case KindFile:
-		if p.FilePath == "" {
-			return ErrEmpty
-		}
 		nsPath := api.nsString(p.FilePath)
 		urlObj := objc.ID(api.clsNSURL).Send(api.selFileURLWithPath, nsPath)
 		nsPath.Send(api.selRelease)
 		if urlObj == 0 {
 			return errors.New("NSURL fileURLWithPath failed")
 		}
-		absStr := urlObj.Send(api.selAbsoluteString)
-		nsType := api.nsString("public.file-url")
-		if absStr != 0 {
-			ok = objc.Send[bool](pb, api.selSetStringForType, absStr, nsType)
-		}
-		nsType.Send(api.selRelease)
-	default:
-		return ErrUnsupported
+		items := objc.ID(api.clsNSArray).Send(api.selArrayWithObject, urlObj)
+		pb.Send(api.selClearContents)
+		ok = objc.Send[bool](pb, api.selWriteObjects, items)
 	}
 	if !ok {
 		return errors.New("NSPasteboard write failed")
@@ -623,6 +654,9 @@ func (c *darwinClipboard) Write(p Payload) error {
 }
 
 func (c *darwinClipboard) WriteDeferredFile(_ PendingIncoming, fetch func(context.Context) (string, error)) error {
+	if fetch == nil {
+		return errors.New("nil deferred fetch callback")
+	}
 	api, err := loadDarwinPasteboard()
 	if err != nil {
 		return err
@@ -633,12 +667,23 @@ func (c *darwinClipboard) WriteDeferredFile(_ PendingIncoming, fetch func(contex
 	}
 	c.mu.Lock()
 	watching := c.watchActive
+	dispatchCh := c.dispatchCh
+	watchDone := c.watchDone
 	c.mu.Unlock()
-	if watching {
+	if watching && dispatchCh != nil {
 		select {
-		case c.dispatchCh <- task:
+		case dispatchCh <- task:
 			c.stopWatchLoop()
-			return <-done
+			select {
+			case err := <-done:
+				return err
+			case <-watchDone:
+				select {
+				case err := <-done:
+					return err
+				default:
+				}
+			}
 		default:
 		}
 	}
@@ -647,11 +692,29 @@ func (c *darwinClipboard) WriteDeferredFile(_ PendingIncoming, fetch func(contex
 	return c.registerDeferredOnThread(api, fetch)
 }
 
+func (c *darwinClipboard) clearDeferredProviderOnThread(api *darwinPasteboardAPI, expected objc.ID) {
+	c.mu.Lock()
+	prev := c.deferredProvider
+	if expected != 0 && prev != expected {
+		c.mu.Unlock()
+		return
+	}
+	c.deferredProvider = 0
+	c.mu.Unlock()
+	if prev == 0 {
+		return
+	}
+	darwinProviderMu.Lock()
+	delete(darwinProviders, prev)
+	darwinProviderMu.Unlock()
+	prev.Send(api.selRelease)
+}
+
 func (c *darwinClipboard) registerDeferredOnThread(api *darwinPasteboardAPI, fetch func(context.Context) (string, error)) error {
 	pool := api.poolPush()
 	defer api.poolPop(pool)
 
-	pb := objc.ID(api.clsPasteboard).Send(api.selGeneralPasteboard)
+	pb := c.pasteboard(api)
 	if pb == 0 {
 		return errors.New("NSPasteboard unavailable")
 	}
@@ -660,20 +723,25 @@ func (c *darwinClipboard) registerDeferredOnThread(api *darwinPasteboardAPI, fet
 		return errors.New("NSPasteboardItemDataProvider allocation failed")
 	}
 
-	darwinProviderMu.Lock()
 	c.mu.Lock()
-	if c.deferredProvider != 0 {
-		delete(darwinProviders, c.deferredProvider)
-		c.deferredProvider.Send(api.selRelease)
-		c.deferredProvider = 0
-	}
+	prev := c.deferredProvider
 	c.deferredProvider = provider
 	c.mu.Unlock()
+
+	darwinProviderMu.Lock()
+	if prev != 0 {
+		delete(darwinProviders, prev)
+	}
 	darwinProviders[provider] = fetch
 	darwinProviderMu.Unlock()
 
+	if prev != 0 {
+		prev.Send(api.selRelease)
+	}
+
 	item := objc.ID(api.clsPasteboardItem).Send(api.selNew)
 	if item == 0 {
+		c.clearDeferredProviderOnThread(api, provider)
 		return errors.New("NSPasteboardItem allocation failed")
 	}
 	defer item.Send(api.selRelease)
@@ -683,12 +751,14 @@ func (c *darwinClipboard) registerDeferredOnThread(api *darwinPasteboardAPI, fet
 	nsType.Send(api.selRelease)
 	ok := objc.Send[bool](item, api.selSetDataProvider, provider, types)
 	if !ok {
+		c.clearDeferredProviderOnThread(api, provider)
 		return errors.New("NSPasteboardItem setDataProvider failed")
 	}
 	pb.Send(api.selClearContents)
 	items := objc.ID(api.clsNSArray).Send(api.selArrayWithObject, item)
 	wrote := objc.Send[bool](pb, api.selWriteObjects, items)
 	if !wrote {
+		c.clearDeferredProviderOnThread(api, provider)
 		return errors.New("NSPasteboard writeObjects failed")
 	}
 	count := objc.Send[int64](pb, api.selChangeCount)
@@ -704,9 +774,20 @@ func (c *darwinClipboard) ClearDeferredFile() {
 	prev := c.deferredProvider
 	c.deferredProvider = 0
 	c.mu.Unlock()
-	if prev != 0 {
-		darwinProviderMu.Lock()
-		delete(darwinProviders, prev)
-		darwinProviderMu.Unlock()
+	if prev == 0 {
+		return
 	}
+	darwinProviderMu.Lock()
+	delete(darwinProviders, prev)
+	darwinProviderMu.Unlock()
+
+	api, err := loadDarwinPasteboard()
+	if err != nil {
+		return
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.poolPush()
+	prev.Send(api.selRelease)
+	api.poolPop(pool)
 }

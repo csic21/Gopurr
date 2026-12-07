@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,11 +42,14 @@ type localFileOffer struct {
 }
 
 type pendingFileOffer struct {
-	meta       PendingIncoming
-	offerID    string
-	stagedPath string
-	timer      *time.Timer
-	seq        uint64
+	meta         PendingIncoming
+	offerID      string
+	stagedPath   string
+	timer        *time.Timer
+	seq          uint64
+	bgWG         sync.WaitGroup
+	materialized bool
+	saving       bool
 }
 
 type Service struct {
@@ -53,10 +57,12 @@ type Service struct {
 	opMu         sync.Mutex
 	fetchMu      sync.Mutex
 	dir          string
+	downloadsDir string
 	transport    Transport
 	sys          SystemClipboard
 	wake         func()
 	now          func() time.Time
+	logFn        func(string, ...any)
 	id           *identity
 	enabled      bool
 	autoSend     bool
@@ -68,16 +74,20 @@ type Service struct {
 	lastActivity    string
 	initErr         string
 
-	nextSeq        uint64
-	tokenSeq       map[string]uint64
-	pending        *pendingBuffer
-	pendingTimer   *time.Timer
-	localOffer     *localFileOffer
-	pendingFile    *pendingFileOffer
-	transferCancel context.CancelFunc
-	fileProgress   FileProgress
-	pollWake       chan struct{}
+	nextSeq           uint64
+	tokenSeq          map[string]uint64
+	pending           *pendingBuffer
+	pendingTimer      *time.Timer
+	localOffer        *localFileOffer
+	pendingFile       *pendingFileOffer
+	transferCancel    context.CancelFunc
+	autoStageCancel   context.CancelFunc
+	autoStageMaxBytes int64
+	fileProgress      FileProgress
+	pollWake          chan struct{}
 
+	bgWG        sync.WaitGroup
+	bgStop      bool
 	watchCancel context.CancelFunc
 	closed      bool
 }
@@ -120,6 +130,34 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		transport.SetClipboardCallbacks(s.handleInboundConn, s.onPeerRevoked)
 	}
 	return s
+}
+
+func (s *Service) autoStageLimit() int64 {
+	if s.autoStageMaxBytes > 0 {
+		return s.autoStageMaxBytes
+	}
+	return AutoStageFileBytes
+}
+
+// startBackgroundLocked must be called with s.mu held. It refuses new work once
+// Close has begun, so bgWG.Add can never race with the WaitGroup Wait in Close.
+func (s *Service) startBackgroundLocked(entry *pendingFileOffer) bool {
+	if s.bgStop {
+		return false
+	}
+	s.bgWG.Add(1)
+	if entry != nil {
+		entry.bgWG.Add(1)
+	}
+	return true
+}
+
+func (s *Service) logf(format string, args ...any) {
+	if s.logFn != nil {
+		s.logFn(format, args...)
+		return
+	}
+	log.Printf("clipboard: "+format, args...)
 }
 
 func (s *Service) notify() {
@@ -280,18 +318,15 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 	if !enabled {
 		s.clearPendingLocked()
 		s.clearLocalOfferLocked()
-		s.clearPendingFileLocked()
-		cancelTransfer := s.transferCancel
-		s.transferCancel = nil
+		detached := s.detachPendingFileLocked()
 		s.fileProgress = FileProgress{}
 		s.lastActivity = ""
 		clear(s.lastAppliedHash[:])
 		s.lastAppliedAt = time.Time{}
 		s.mu.Unlock()
-		if cancelTransfer != nil {
-			cancelTransfer()
-		}
-		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+		if detached != nil {
+			s.finishDetachPendingFile(detached, true)
+		} else if dfc, ok := s.sys.(DeferredFileClipboard); ok {
 			dfc.ClearDeferredFile()
 		}
 	} else {
@@ -335,52 +370,52 @@ func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) err
 }
 
 func (s *Service) onPeerRevoked(deviceID string) {
-	var cancelTransfer context.CancelFunc
-	var clearDeferred bool
+	var detached *detachedPendingFile
 	s.mu.Lock()
 	if s.pending != nil && (deviceID == "" || s.pending.meta.FromDeviceID == deviceID) {
 		s.clearPendingLocked()
 	}
 	if s.pendingFile != nil && (deviceID == "" || s.pendingFile.meta.FromDeviceID == deviceID) {
-		cancelTransfer = s.transferCancel
-		s.transferCancel = nil
-		s.clearPendingFileLocked()
-		clearDeferred = true
+		detached = s.detachPendingFileLocked()
 	}
 	s.mu.Unlock()
-	if cancelTransfer != nil {
-		cancelTransfer()
-	}
-	if clearDeferred {
-		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-			dfc.ClearDeferredFile()
-		}
-	}
+	s.finishDetachPendingFile(detached, true)
 	s.notify()
 }
 
 func (s *Service) syncWatcher() {
 	s.mu.Lock()
-	want := s.enabled && s.autoSend && s.meshRunning && s.sys.SupportsAutoWatch() && !s.closed
+	cancel := s.syncWatcherLocked()
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Service) syncWatcherLocked() context.CancelFunc {
+	want := s.enabled && s.meshRunning && s.sys.SupportsAutoWatch() && !s.closed
 	if want && s.watchCancel == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		s.watchCancel = cancel
-		s.mu.Unlock()
 		go s.sys.Watch(ctx, func() {
+			s.mu.Lock()
+			autoSend := s.enabled && s.autoSend && !s.closed
+			s.mu.Unlock()
+			if !autoSend {
+				return
+			}
 			sendCtx, sendCancel := context.WithTimeout(ctx, 60*time.Second)
 			defer sendCancel()
 			_ = s.SendFromSystem(sendCtx, true)
 		})
-		return
+		return nil
 	}
 	if !want && s.watchCancel != nil {
 		cancel := s.watchCancel
 		s.watchCancel = nil
-		s.mu.Unlock()
-		cancel()
-		return
+		return cancel
 	}
-	s.mu.Unlock()
+	return nil
 }
 
 // SendFromSystem reads the local OS clipboard, enforces sensitivity filters and
@@ -871,7 +906,7 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 
 	s.mu.Lock()
 	_, allowRecv := s.peerPermissionsLocked(peer.ID)
-	if !s.enabled {
+	if !s.enabled || s.closed {
 		s.mu.Unlock()
 		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "disabled"))
 		return
@@ -881,9 +916,8 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 		_ = ac.WritePlain(encodeAck(false, [32]byte{}, "receive_denied"))
 		return
 	}
-	cancelTransfer := s.transferCancel
-	s.transferCancel = nil
-	s.clearPendingFileLocked()
+	detached := s.detachPendingFileLocked()
+	s.fileProgress = FileProgress{}
 	s.nextSeq++
 	entry.seq = s.nextSeq
 	s.recordTokenSeqLocked(tok, entry.seq)
@@ -894,21 +928,129 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 	entry.timer = time.AfterFunc(ttl, func() {
 		s.DismissPending(tok)
 	})
+	limit := s.autoStageLimit()
+	stageCtx, stageCancel := context.WithCancel(context.Background())
+	s.autoStageCancel = stageCancel
 	s.pendingFile = entry
 	s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的文件 %s（%s，待保存）"), peer.Name, safeName, formatBytes64(offer.Size))
 	s.mu.Unlock()
 
-	if cancelTransfer != nil {
-		cancelTransfer()
-	}
+	s.finishDetachPendingFile(detached, false)
 	_ = ac.WritePlain(encodeAck(true, [32]byte{}, ""))
+
+	var deferredErr error
+	var hasDeferred bool
 	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-		_ = dfc.WriteDeferredFile(meta, func(fetchCtx context.Context) (string, error) {
-			p, _, _, _, fetchErr := s.FetchPendingFile(fetchCtx, tok)
+		hasDeferred = true
+		deferredErr = dfc.WriteDeferredFile(meta, func(fetchCtx context.Context) (string, error) {
+			p, _, mime, sz, fetchErr := s.FetchPendingFile(fetchCtx, tok)
+			if fetchErr == nil && p != "" && s.sys.SupportsAutoWatch() {
+				s.scheduleMaterializeFile(stageCtx, entry, p, safeName, mime, sz)
+			}
 			return p, fetchErr
 		})
+		if deferredErr != nil {
+			s.logf("deferred file clipboard write failed for %q: %v", safeName, deferredErr)
+		}
+	}
+
+	if s.sys.SupportsAutoWatch() && (offer.Size <= limit || (hasDeferred && deferredErr != nil)) {
+		s.mu.Lock()
+		shouldStage := !s.closed && s.enabled && s.pendingFile == entry && !entry.saving && stageCtx.Err() == nil
+		if shouldStage {
+			shouldStage = s.startBackgroundLocked(entry)
+		}
+		s.mu.Unlock()
+		if shouldStage {
+			go func() {
+				defer entry.bgWG.Done()
+				defer s.bgWG.Done()
+				p, _, mime, sz, fetchErr := s.FetchPendingFile(stageCtx, tok)
+				if fetchErr != nil {
+					if stageCtx.Err() == nil {
+						s.logf("auto-stage file %q failed: %v", safeName, fetchErr)
+					}
+					return
+				}
+				s.materializeStagedFile(stageCtx, entry, p, safeName, mime, sz)
+			}()
+		} else if hasDeferred && deferredErr == nil {
+			if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+				dfc.ClearDeferredFile()
+			}
+		}
+	} else if hasDeferred && deferredErr == nil {
+		s.mu.Lock()
+		stale := s.closed || !s.enabled || s.pendingFile != entry || stageCtx.Err() != nil
+		s.mu.Unlock()
+		if stale {
+			if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+				dfc.ClearDeferredFile()
+			}
+		}
 	}
 	s.notify()
+}
+
+func (s *Service) scheduleMaterializeFile(ctx context.Context, entry *pendingFileOffer, stagePath, safeName, mimeType string, size int64) {
+	if ctx.Err() != nil || stagePath == "" {
+		return
+	}
+	s.mu.Lock()
+	shouldRun := !s.closed && s.enabled && s.pendingFile == entry && !entry.saving && !entry.materialized && ctx.Err() == nil
+	if shouldRun {
+		shouldRun = s.startBackgroundLocked(entry)
+	}
+	s.mu.Unlock()
+	if !shouldRun {
+		return
+	}
+	go func() {
+		defer entry.bgWG.Done()
+		defer s.bgWG.Done()
+		s.materializeStagedFile(ctx, entry, stagePath, safeName, mimeType, size)
+	}()
+}
+
+func (s *Service) materializeStagedFile(ctx context.Context, entry *pendingFileOffer, stagePath, safeName, mimeType string, size int64) {
+	if ctx.Err() != nil || stagePath == "" {
+		return
+	}
+	st, err := os.Lstat(stagePath)
+	if err != nil {
+		return
+	}
+	fp := offerFingerprint(stagePath, st.Size(), st.ModTime())
+	if mimeType == "" {
+		mimeType = detectFileMIME(stagePath)
+	}
+	if size <= 0 {
+		size = st.Size()
+	}
+
+	s.mu.Lock()
+	if ctx.Err() != nil || s.closed || !s.enabled || s.pendingFile != entry || entry.saving || entry.materialized || s.now().After(entry.meta.ExpiresAt) {
+		s.mu.Unlock()
+		return
+	}
+	entry.materialized = true
+	s.lastAppliedHash = fp
+	s.lastAppliedAt = s.now()
+	s.mu.Unlock()
+
+	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+		dfc.ClearDeferredFile()
+	}
+	if writeErr := s.sys.Write(Payload{
+		Kind:     KindFile,
+		MIME:     mimeType,
+		FilePath: stagePath,
+		FileName: safeName,
+		FileSize: size,
+		SHA256:   fp,
+	}); writeErr != nil {
+		s.logf("write staged file %q to clipboard failed: %v", safeName, writeErr)
+	}
 }
 
 func (s *Service) handleInboundFilePull(peer mesh.Device, conn net.Conn, ac *AEADConn, raw []byte) {
@@ -994,7 +1136,18 @@ func (s *Service) FetchPendingFile(ctx context.Context, token string) (localPath
 		return "", "", "", 0, errors.New("clipboard service closed")
 	}
 	if s.pendingFile != nil && s.now().After(s.pendingFile.meta.ExpiresAt) {
-		s.clearPendingFileLocked()
+		detached := s.detachPendingFileLocked()
+		// Cleanup waits for bgWG workers; running it here would deadlock when the
+		// expired fetch is itself the auto-stage worker (or while it is queued on
+		// fetchMu). Schedule it so the worker can observe the detach and exit.
+		if detached != nil && s.startBackgroundLocked(nil) {
+			go func() {
+				defer s.bgWG.Done()
+				s.finishDetachPendingFile(detached, true)
+			}()
+		}
+		s.mu.Unlock()
+		return "", "", "", 0, errors.New(localize.Text("文件分享已过期或已清除"))
 	}
 	if s.pendingFile == nil || s.pendingFile.meta.Token != token {
 		s.mu.Unlock()
@@ -1132,9 +1285,36 @@ func (s *Service) SavePendingFileToDownloads(ctx context.Context, token string) 
 	if err != nil {
 		return "", "", 0, err
 	}
-	dlDir, err := defaultDownloadsDir()
-	if err != nil {
-		return "", "", 0, err
+
+	s.mu.Lock()
+	pf := s.pendingFile
+	if s.closed || pf == nil || pf.meta.Token != token {
+		s.mu.Unlock()
+		return "", "", 0, errors.New(localize.Text("文件分享已被取消或过期"))
+	}
+	pf.saving = true
+	cancelAuto := s.autoStageCancel
+	s.autoStageCancel = nil
+	dlDir := s.downloadsDir
+	s.mu.Unlock()
+
+	if cancelAuto != nil {
+		cancelAuto()
+	}
+	pf.bgWG.Wait()
+
+	s.mu.Lock()
+	stillActive := !s.closed && s.pendingFile == pf
+	s.mu.Unlock()
+	if !stillActive {
+		return "", "", 0, errors.New(localize.Text("文件分享已被取消或过期"))
+	}
+
+	if dlDir == "" {
+		dlDir, err = defaultDownloadsDir()
+		if err != nil {
+			return "", "", 0, err
+		}
 	}
 	if err := os.MkdirAll(dlDir, 0o755); err != nil {
 		return "", "", 0, err
@@ -1149,7 +1329,7 @@ func (s *Service) SavePendingFileToDownloads(ctx context.Context, token string) 
 	_ = os.Remove(filepath.Dir(stagePath))
 
 	s.mu.Lock()
-	if s.pendingFile != nil && s.pendingFile.meta.Token == token {
+	if s.pendingFile == pf {
 		s.pendingFile.stagedPath = ""
 		s.clearPendingFileLocked()
 	}
@@ -1157,6 +1337,22 @@ func (s *Service) SavePendingFileToDownloads(ctx context.Context, token string) 
 	s.mu.Unlock()
 	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
 		dfc.ClearDeferredFile()
+	}
+	if s.sys.SupportsAutoWatch() {
+		if st, stErr := os.Lstat(dest); stErr == nil {
+			fp := offerFingerprint(dest, st.Size(), st.ModTime())
+			s.recordEcho(fp)
+			if writeErr := s.sys.Write(Payload{
+				Kind:     KindFile,
+				MIME:     detectFileMIME(dest),
+				FilePath: dest,
+				FileName: filepath.Base(dest),
+				FileSize: size,
+				SHA256:   fp,
+			}); writeErr != nil {
+				s.logf("write saved file %q to clipboard failed: %v", filepath.Base(dest), writeErr)
+			}
+		}
 	}
 	s.notify()
 	return dest, filepath.Base(dest), size, nil
@@ -1195,7 +1391,10 @@ func (s *Service) PollIncoming(ctx context.Context, afterToken string, wait time
 			s.clearPendingLocked()
 		}
 		if s.pendingFile != nil && s.now().After(s.pendingFile.meta.ExpiresAt) {
-			s.clearPendingFileLocked()
+			expired := s.detachPendingFileLocked()
+			s.mu.Unlock()
+			s.finishDetachPendingFile(expired, true)
+			continue
 		}
 		minSeq := s.tokenSeq[afterToken]
 		var best PendingIncoming
@@ -1263,28 +1462,17 @@ func (s *Service) readPending(token string, consume bool) (Payload, bool) {
 }
 
 func (s *Service) DismissPending(token string) {
-	var cancelTransfer context.CancelFunc
-	var clearDeferred bool
+	var detached *detachedPendingFile
 	s.mu.Lock()
 	if s.pending != nil && (token == "" || s.pending.meta.Token == token) {
 		s.clearPendingLocked()
 	}
 	if s.pendingFile != nil && (token == "" || s.pendingFile.meta.Token == token) {
-		cancelTransfer = s.transferCancel
-		s.transferCancel = nil
 		s.fileProgress = FileProgress{}
-		s.clearPendingFileLocked()
-		clearDeferred = true
+		detached = s.detachPendingFileLocked()
 	}
 	s.mu.Unlock()
-	if cancelTransfer != nil {
-		cancelTransfer()
-	}
-	if clearDeferred {
-		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-			dfc.ClearDeferredFile()
-		}
-	}
+	s.finishDetachPendingFile(detached, true)
 	s.notify()
 }
 
@@ -1328,6 +1516,64 @@ func (s *Service) clearLocalOfferLocked() {
 	}
 }
 
+type detachedPendingFile struct {
+	pf             *pendingFileOffer
+	cancelTransfer context.CancelFunc
+	cancelAuto     context.CancelFunc
+}
+
+func (s *Service) detachPendingFileLocked() *detachedPendingFile {
+	pf := s.pendingFile
+	if pf != nil {
+		if pf.timer != nil {
+			pf.timer.Stop()
+			pf.timer = nil
+		}
+		s.pendingFile = nil
+	}
+	cancelTransfer := s.transferCancel
+	s.transferCancel = nil
+	cancelAuto := s.autoStageCancel
+	s.autoStageCancel = nil
+	if pf == nil && cancelTransfer == nil && cancelAuto == nil {
+		return nil
+	}
+	return &detachedPendingFile{
+		pf:             pf,
+		cancelTransfer: cancelTransfer,
+		cancelAuto:     cancelAuto,
+	}
+}
+
+func (s *Service) finishDetachPendingFile(d *detachedPendingFile, clearDeferred bool) {
+	if d == nil {
+		return
+	}
+	if d.cancelAuto != nil {
+		d.cancelAuto()
+	}
+	if d.cancelTransfer != nil {
+		d.cancelTransfer()
+	}
+	if d.pf != nil {
+		d.pf.bgWG.Wait()
+	}
+	if d.cancelTransfer != nil {
+		s.fetchMu.Lock()
+		s.fetchMu.Unlock()
+	}
+	if d.pf != nil && d.pf.stagedPath != "" {
+		_ = os.Remove(d.pf.stagedPath)
+		_ = os.Remove(filepath.Dir(d.pf.stagedPath))
+		d.pf.stagedPath = ""
+	}
+	if clearDeferred {
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
+		}
+	}
+}
+
 func (s *Service) clearPendingFileLocked() {
 	if s.pendingFile != nil {
 		if s.pendingFile.timer != nil {
@@ -1368,13 +1614,12 @@ func (s *Service) Close() {
 		return
 	}
 	s.closed = true
+	s.bgStop = true
 	cancel := s.watchCancel
 	s.watchCancel = nil
-	cancelTransfer := s.transferCancel
-	s.transferCancel = nil
+	detached := s.detachPendingFileLocked()
 	s.clearPendingLocked()
 	s.clearLocalOfferLocked()
-	s.clearPendingFileLocked()
 	s.fileProgress = FileProgress{}
 	s.lastActivity = ""
 	clear(s.lastAppliedHash[:])
@@ -1384,14 +1629,15 @@ func (s *Service) Close() {
 	}
 	s.mu.Unlock()
 
-	if cancelTransfer != nil {
-		cancelTransfer()
-	}
 	if cancel != nil {
 		cancel()
 	}
-	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-		dfc.ClearDeferredFile()
+	s.finishDetachPendingFile(detached, true)
+	s.bgWG.Wait()
+	if detached == nil {
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
+		}
 	}
 	if s.transport != nil {
 		_ = s.transport.SetClipboardAccess(context.Background(), false)
@@ -1419,7 +1665,7 @@ func formatBytes(n int) string {
 
 type noopSystem struct{}
 
-func (noopSystem) SupportsAutoWatch() bool             { return false }
-func (noopSystem) Watch(context.Context, func())       {}
-func (noopSystem) Read() (Payload, error)              { return Payload{}, ErrUnsupported }
-func (noopSystem) Write(Payload) error                 { return ErrUnsupported }
+func (noopSystem) SupportsAutoWatch() bool       { return false }
+func (noopSystem) Watch(context.Context, func()) {}
+func (noopSystem) Read() (Payload, error)        { return Payload{}, ErrUnsupported }
+func (noopSystem) Write(Payload) error           { return ErrUnsupported }
