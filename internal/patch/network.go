@@ -11,6 +11,7 @@ import (
 	"github.com/metacubex/mihomo/component/trie"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/dns"
+	"go.yaml.in/yaml/v3"
 
 	"gopurr/internal/localize"
 )
@@ -53,7 +54,7 @@ func DefaultSnifferSettings() SnifferSettings {
 // a custom draft. Defaults fill omitted form fields, without enabling a feature
 // absent from the configuration. No resolver, socket or external source is used.
 func FeatureSettings(raw []byte) (DNSSettings, SnifferSettings, error) {
-	cfg, err := config.UnmarshalRawConfig(raw)
+	cfg, err := unmarshalFeatureConfig(raw)
 	if err != nil {
 		return DefaultDNSSettings(), DefaultSnifferSettings(), fmt.Errorf(localize.Text("读取 DNS 与嗅探配置失败：%w"), err)
 	}
@@ -91,6 +92,67 @@ func FeatureSettings(raw []byte) (DNSSettings, SnifferSettings, error) {
 		sniffer.HTTPPorts, sniffer.TLSPorts, sniffer.QUICPorts = defaults.HTTPPorts, defaults.TLSPorts, defaults.QUICPorts
 	}
 	return dnsSettings, sniffer, nil
+}
+
+func unmarshalFeatureConfig(raw []byte) (*config.RawConfig, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil || doc.Kind == 0 || len(doc.Content) == 0 {
+		return config.UnmarshalRawConfig(raw)
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return config.UnmarshalRawConfig(raw)
+	}
+	var subset []*yaml.Node
+	seenDNS, seenSniffer := false, false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, val := root.Content[i], root.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.ShortTag() == "!!merge" {
+			return config.UnmarshalRawConfig(raw)
+		}
+		switch key.Value {
+		case "dns":
+			if seenDNS || nodeHasAliasOrMerge(val) {
+				return config.UnmarshalRawConfig(raw)
+			}
+			seenDNS = true
+			subset = append(subset, key, val)
+		case "sniffer":
+			if seenSniffer || nodeHasAliasOrMerge(val) {
+				return config.UnmarshalRawConfig(raw)
+			}
+			seenSniffer = true
+			subset = append(subset, key, val)
+		}
+	}
+	if len(subset) == 0 {
+		return config.UnmarshalRawConfig(nil)
+	}
+	subsetNode := &yaml.Node{
+		Kind:    yaml.MappingNode,
+		Tag:     "!!map",
+		Content: subset,
+	}
+	encoded, err := yaml.Marshal(subsetNode)
+	if err != nil {
+		return config.UnmarshalRawConfig(raw)
+	}
+	return config.UnmarshalRawConfig(encoded)
+}
+
+func nodeHasAliasOrMerge(n *yaml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == yaml.AliasNode || n.ShortTag() == "!!merge" {
+		return true
+	}
+	for _, child := range n.Content {
+		if nodeHasAliasOrMerge(child) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyNetworkFeatures(doc map[string]any, ov Overrides) error {

@@ -3,6 +3,7 @@ package profile
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -194,4 +195,98 @@ func TestCreateLocalUpdateContentAndAddWithOptions(t *testing.T) {
 	if inspect.NodeCount != 1 || inspect.LocalNodeCount != 0 {
 		t.Fatalf("unexpected inspect: %+v", inspect)
 	}
+}
+
+func TestParseProxyInputsManyDuplicateNamesWithGaps(t *testing.T) {
+	// URI lines with pre-existing suffixed names and colliding base names.
+	var uriLines strings.Builder
+	uriLines.WriteString("socks5://10.0.0.1:1080#Same%20(2)\n")
+	uriLines.WriteString("socks5://10.0.0.2:1080#Same\n")
+	for i := range 200 {
+		fmt.Fprintf(&uriLines, "socks5://10.0.%d.%d:1080#Same\n", i/250+1, i%250+1)
+	}
+	res := ParseProxyInputs(uriLines.String())
+	if len(res.Nodes) != 202 {
+		t.Fatalf("uri nodes = %d, want 202", len(res.Nodes))
+	}
+	if res.Nodes[0].Name != "Same (2)" || res.Nodes[1].Name != "Same" || res.Nodes[2].Name != "Same (3)" || res.Nodes[201].Name != "Same (202)" {
+		t.Fatalf("unexpected uri names: first4=%s,%s,%s,%s last=%s",
+			res.Nodes[0].Name, res.Nodes[1].Name, res.Nodes[2].Name, res.Nodes[3].Name, res.Nodes[201].Name)
+	}
+
+	// YAML proxy list with duplicate names.
+	var yamlList strings.Builder
+	yamlList.WriteString("proxies:\n")
+	yamlList.WriteString("  - {name: Dup (3), type: direct, server: 1.1.1.1, port: 443}\n")
+	for i := range 200 {
+		fmt.Fprintf(&yamlList, "  - {name: Dup, type: direct, server: 10.0.%d.%d, port: 443}\n", i/250+1, i%250+1)
+	}
+	yamlRes := ParseProxyInputs(yamlList.String())
+	if len(yamlRes.Nodes) != 201 {
+		t.Fatalf("yaml nodes = %d, want 201", len(yamlRes.Nodes))
+	}
+	if yamlRes.Nodes[0].Name != "Dup (3)" || yamlRes.Nodes[1].Name != "Dup" || yamlRes.Nodes[2].Name != "Dup (2)" || yamlRes.Nodes[3].Name != "Dup (4)" {
+		t.Fatalf("unexpected yaml names: %s, %s, %s, %s",
+			yamlRes.Nodes[0].Name, yamlRes.Nodes[1].Name, yamlRes.Nodes[2].Name, yamlRes.Nodes[3].Name)
+	}
+}
+
+func BenchmarkDuplicateNameSuffix5000(b *testing.B) {
+	const count = 5000
+
+	b.Run("convert_uri_lines", func(b *testing.B) {
+		var sb strings.Builder
+		sb.Grow(count * 40)
+		for i := range count {
+			fmt.Fprintf(&sb, "socks5://10.%d.%d.%d:1080#Same\n", (i/62500)%250, (i/250)%250, (i%250)+1)
+		}
+		payload := sb.String()
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := ParseProxyInputs(payload)
+			if len(res.Nodes) != count {
+				b.Fatalf("got %d nodes, want %d", len(res.Nodes), count)
+			}
+		}
+	})
+
+	b.Run("convert_yaml_proxies", func(b *testing.B) {
+		var sb strings.Builder
+		sb.Grow(count*64 + 16)
+		sb.WriteString("proxies:\n")
+		for i := range count {
+			fmt.Fprintf(&sb, "  - {name: Same, type: direct, server: 10.%d.%d.%d, port: 443}\n", (i/62500)%250, (i/250)%250, (i%250)+1)
+		}
+		payload := sb.String()
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := ParseProxyInputs(payload)
+			if len(res.Nodes) != count {
+				b.Fatalf("got %d nodes, want %d", len(res.Nodes), count)
+			}
+		}
+	})
+
+	b.Run("aggregate", func(b *testing.B) {
+		inputs := make([]aggregateInput, count)
+		for i := range count {
+			raw := fmt.Sprintf("proxies:\n  - {name: Same, type: ss, server: 10.%d.%d.%d, port: 443, cipher: aes-128-gcm, password: p}\n", (i/62500)%250, (i/250)%250, (i%250)+1)
+			id := fmt.Sprintf("src-%d", i)
+			inputs[i] = aggregateInput{
+				source:  AggregateSource{ID: id},
+				profile: Profile{ID: id, Name: id},
+				raw:     []byte(raw),
+			}
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			_, stats, err := buildAggregate(AggregateSpec{Dedupe: false}, inputs)
+			if err != nil || stats.Output != count {
+				b.Fatalf("buildAggregate failed: output=%d err=%v", stats.Output, err)
+			}
+		}
+	})
 }

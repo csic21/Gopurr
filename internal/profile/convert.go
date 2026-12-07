@@ -199,6 +199,7 @@ func parseURILines(lines []numberedLine, allowHTTPProxy bool) ParseResult {
 		"DIRECT": true, "REJECT": true, "REJECT-DROP": true,
 		"PASS": true, "COMPATIBLE": true, "PASS-RULE": true, "GLOBAL": true,
 	}
+	nextSuffix := map[string]int{}
 	for _, entry := range lines {
 		if strings.HasPrefix(entry.text, "#") {
 			continue
@@ -213,7 +214,7 @@ func parseURILines(lines []numberedLine, allowHTTPProxy bool) ParseResult {
 			continue
 		}
 		for _, node := range nodes {
-			node.Name = uniqueProxyNodeName(usedNames, node.Name, node.Type, node.Server, node.Port)
+			node.Name = uniqueProxyNodeNameWithSuffix(usedNames, nextSuffix, node.Name, node.Type, node.Server, node.Port)
 			res.Nodes = append(res.Nodes, node)
 		}
 	}
@@ -487,6 +488,7 @@ func tryParseProxyYAML(trimmed string) (ParseResult, bool) {
 		"DIRECT": true, "REJECT": true, "REJECT-DROP": true,
 		"PASS": true, "COMPATIBLE": true, "PASS-RULE": true, "GLOBAL": true,
 	}
+	nextSuffix := map[string]int{}
 
 	switch v := root.(type) {
 	case map[string]any:
@@ -507,7 +509,7 @@ func tryParseProxyYAML(trimmed string) (ParseResult, bool) {
 							Failures: []ParseFailure{{Line: 1, Raw: truncateLine(trimmed), Reason: err.Error()}},
 						}, true
 					}
-					node.Name = uniqueProxyNodeName(usedNames, node.Name, node.Type, node.Server, node.Port)
+					node.Name = uniqueProxyNodeNameWithSuffix(usedNames, nextSuffix, node.Name, node.Type, node.Server, node.Port)
 					return ParseResult{
 						Kind:     "nodes",
 						Nodes:    []patch.ProxyNode{node},
@@ -547,7 +549,7 @@ func tryParseProxyYAML(trimmed string) (ParseResult, bool) {
 					})
 					continue
 				}
-				node.Name = uniqueProxyNodeName(usedNames, node.Name, node.Type, node.Server, node.Port)
+				node.Name = uniqueProxyNodeNameWithSuffix(usedNames, nextSuffix, node.Name, node.Type, node.Server, node.Port)
 				res.Nodes = append(res.Nodes, node)
 			}
 		}
@@ -593,7 +595,7 @@ func tryParseProxyYAML(trimmed string) (ParseResult, bool) {
 				})
 				continue
 			}
-			node.Name = uniqueProxyNodeName(usedNames, node.Name, node.Type, node.Server, node.Port)
+			node.Name = uniqueProxyNodeNameWithSuffix(usedNames, nextSuffix, node.Name, node.Type, node.Server, node.Port)
 			res.Nodes = append(res.Nodes, node)
 		}
 		if len(res.Nodes) == 0 && len(res.Failures) > 0 {
@@ -689,13 +691,31 @@ func sanitizeNodeName(raw string) string {
 }
 
 func uniqueProxyNodeName(used map[string]bool, name, typ, server string, port int) string {
+	return uniqueProxyNodeNameWithSuffix(used, nil, name, typ, server, port)
+}
+
+func uniqueProxyNodeNameWithSuffix(used map[string]bool, nextSuffix map[string]int, name, typ, server string, port int) string {
 	base := sanitizeNodeName(name)
 	if base == "" {
 		base = fmt.Sprintf("%s-%s:%d", typ, server, port)
 	}
+	return allocateUniqueName(used, nextSuffix, base)
+}
+
+func allocateUniqueName(used map[string]bool, nextSuffix map[string]int, base string) string {
 	candidate := base
-	for suffix := 2; used[candidate]; suffix++ {
-		candidate = fmt.Sprintf("%s (%d)", base, suffix)
+	if used[candidate] {
+		suffix := 2
+		if nextSuffix != nil {
+			suffix = max(2, nextSuffix[base])
+		}
+		for used[candidate] {
+			candidate = fmt.Sprintf("%s (%d)", base, suffix)
+			suffix++
+		}
+		if nextSuffix != nil {
+			nextSuffix[base] = suffix
+		}
 	}
 	used[candidate] = true
 	return candidate

@@ -3,6 +3,7 @@ package profile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,5 +191,44 @@ func TestAggregateStoreSaveRefreshRollbackAndSourceDeletion(t *testing.T) {
 	stored, _ = s.Get(p.ID)
 	if stored.Name != "merged" || stored.Aggregate.Sources[0].Prefix != "" {
 		t.Fatal("index failure changed metadata")
+	}
+}
+
+func TestAggregateManyDuplicateNamesWithGaps(t *testing.T) {
+	var inputs []aggregateInput
+	var source1Proxies strings.Builder
+	source1Proxies.WriteString("proxies:\n  - {name: Same, type: ss, server: s0.example, port: 443, cipher: aes-128-gcm, password: p}\n")
+	source1Proxies.WriteString("  - {name: Same (2), type: ss, server: s2.example, port: 443, cipher: aes-128-gcm, password: p}\n")
+	source1Proxies.WriteString("  - {name: Same (4), type: ss, server: s4.example, port: 443, cipher: aes-128-gcm, password: p}\n")
+	inputs = append(inputs, aggregateInput{
+		source:  AggregateSource{ID: "src-0"},
+		profile: Profile{ID: "src-0", Name: "src-0"},
+		raw:     []byte(source1Proxies.String()),
+	})
+	for i := 1; i <= 200; i++ {
+		raw := fmt.Sprintf("proxies:\n  - {name: Same, type: ss, server: dup-%d.example, port: 443, cipher: aes-128-gcm, password: p}\n", i)
+		inputs = append(inputs, aggregateInput{
+			source:  AggregateSource{ID: fmt.Sprintf("src-%d", i)},
+			profile: Profile{ID: fmt.Sprintf("src-%d", i), Name: fmt.Sprintf("src-%d", i)},
+			raw:     []byte(raw),
+		})
+	}
+	_, stats, err := buildAggregate(AggregateSpec{Dedupe: false}, inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.Names) != 203 {
+		t.Fatalf("output len = %d, want 203", len(stats.Names))
+	}
+	if stats.Names[0] != "Same" || stats.Names[1] != "Same (2)" || stats.Names[2] != "Same (4)" ||
+		stats.Names[3] != "Same (3)" || stats.Names[4] != "Same (5)" || stats.Names[202] != "Same (203)" {
+		t.Fatalf("unexpected collision sequence: first6=%v last=%s", stats.Names[:6], stats.Names[202])
+	}
+	seen := make(map[string]bool, len(stats.Names))
+	for _, n := range stats.Names {
+		if seen[n] {
+			t.Fatalf("duplicate generated name: %s", n)
+		}
+		seen[n] = true
 	}
 }

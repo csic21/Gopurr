@@ -205,6 +205,141 @@ func (edits *ProxyEdits) aliasTarget(name string) string {
 	return name
 }
 
+// ProxyTargetIndex provides O(1) lookups for policy target rewrites and
+// historical alias resolution across a ProxyEdits value.
+type ProxyTargetIndex struct {
+	targets     map[string]string
+	aliases     map[string]string
+	hasRewrites bool
+}
+
+// TargetIndex builds a lookup index equivalent to repeated Target and
+// aliasTarget calls without scanning Nodes and Groups per lookup.
+func (edits *ProxyEdits) TargetIndex() *ProxyTargetIndex {
+	if edits == nil {
+		return nil
+	}
+	needsIndex := false
+	for _, e := range edits.Nodes {
+		if e.Delete {
+			continue
+		}
+		if len(e.Aliases) > 0 || (e.Source != "" && e.Name != nil && *e.Name != e.Source) {
+			needsIndex = true
+			break
+		}
+	}
+	if !needsIndex {
+		for _, e := range edits.Groups {
+			if e.Delete {
+				continue
+			}
+			if len(e.Aliases) > 0 || (e.Name != nil && *e.Name != e.Source) {
+				needsIndex = true
+				break
+			}
+		}
+	}
+	if !needsIndex {
+		return &ProxyTargetIndex{}
+	}
+	idx := &ProxyTargetIndex{
+		targets: make(map[string]string, len(edits.Nodes)+len(edits.Groups)),
+	}
+	for _, e := range edits.Nodes {
+		if e.Delete || e.Source == "" {
+			continue
+		}
+		target := e.Source
+		if e.Name != nil {
+			target = *e.Name
+		}
+		if _, exists := idx.targets[e.Source]; !exists {
+			idx.targets[e.Source] = target
+			if target != e.Source {
+				idx.hasRewrites = true
+			}
+		}
+	}
+	for _, e := range edits.Groups {
+		if e.Delete {
+			continue
+		}
+		target := e.Source
+		if e.Name != nil {
+			target = *e.Name
+		}
+		if _, exists := idx.targets[e.Source]; !exists {
+			idx.targets[e.Source] = target
+			if e.Source != "" && target != e.Source {
+				idx.hasRewrites = true
+			}
+		}
+	}
+	addAliases := func(source string, name *string, aliases []string) {
+		if len(aliases) == 0 {
+			return
+		}
+		if idx.aliases == nil {
+			idx.aliases = make(map[string]string, len(aliases))
+		}
+		target := source
+		if name != nil {
+			target = *name
+		}
+		for _, alias := range aliases {
+			if _, exists := idx.aliases[alias]; !exists {
+				idx.aliases[alias] = target
+			}
+			if _, exists := idx.targets[alias]; !exists {
+				idx.targets[alias] = target
+				if alias != "" && target != alias {
+					idx.hasRewrites = true
+				}
+			}
+		}
+	}
+	for _, e := range edits.Nodes {
+		if !e.Delete {
+			addAliases(e.Source, e.Name, e.Aliases)
+		}
+	}
+	for _, e := range edits.Groups {
+		if !e.Delete {
+			addAliases(e.Source, e.Name, e.Aliases)
+		}
+	}
+	return idx
+}
+
+// Target resolves a source name or alias to its current target name in O(1).
+func (idx *ProxyTargetIndex) Target(name string) string {
+	if idx == nil || len(idx.targets) == 0 {
+		return name
+	}
+	if next, ok := idx.targets[name]; ok {
+		return next
+	}
+	return name
+}
+
+// AliasTarget resolves historical aliases to their current target name in O(1).
+func (idx *ProxyTargetIndex) AliasTarget(name string) string {
+	if idx == nil || len(idx.aliases) == 0 {
+		return name
+	}
+	if next, ok := idx.aliases[name]; ok {
+		return next
+	}
+	return name
+}
+
+// HasRewrites reports whether Target can map any non-empty policy name to a
+// different name.
+func (idx *ProxyTargetIndex) HasRewrites() bool {
+	return idx != nil && idx.hasRewrites
+}
+
 // PruneDeletedLocalNodeRefs cleans references to removed local nodes (Source == "")
 // out of GroupEdit.Members and GroupEdit.AppendMembers, returning the pruned
 // ProxyEdits along with the list of deleted local node names so callers can
@@ -390,26 +525,35 @@ func ValidateDeletedNodeRefs(raw []byte, deletedNames []string) error {
 
 func RewriteProxyRuleTargets(rules []string, edits *ProxyEdits) []string {
 	out := slices.Clone(rules)
+	idx := edits.TargetIndex()
+	if !idx.HasRewrites() {
+		return out
+	}
 	for i, rule := range out {
-		out[i] = rewriteProxyRule(rule, edits)
+		out[i] = rewriteProxyRuleWithIndex(rule, idx)
 	}
 	return out
 }
 
-func rewriteProxyRule(rule string, edits *ProxyEdits) string {
+func rewriteProxyRuleWithIndex(rule string, idx *ProxyTargetIndex) string {
 	kind, payload, target, params := RC.ParseRulePayload(rule, true)
 	if target == "" || kind == "SUB-RULE" {
 		return rule
 	}
-	next := edits.Target(target)
+	next := idx.Target(target)
 	if next == target {
 		return rule
 	}
+	return formatRewrittenRule(kind, payload, next, params)
+}
+
+func formatRewrittenRule(kind, payload, target string, params []string) string {
 	if kind == "MATCH" {
-		return "MATCH," + next
+		return "MATCH," + target
 	}
-	parts := []string{kind, payload, next}
-	parts = append(parts, params...)
+	parts := make([]string, 3+len(params))
+	parts[0], parts[1], parts[2] = kind, payload, target
+	copy(parts[3:], params)
 	return strings.Join(parts, ",")
 }
 
@@ -658,6 +802,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			return err
 		}
 	}
+	idx := edits.TargetIndex()
 	// dialer-proxy is also a policy reference: inline proxy chains, provider
 	// overrides and NTP may use it. Keep those references aligned with the
 	// renamed identity, including historical local names.
@@ -668,7 +813,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			for key, item := range v {
 				if key == "dialer-proxy" {
 					if target, ok := item.(string); ok {
-						next := edits.Target(target)
+						next := idx.Target(target)
 						if deleted[next] {
 							return fmt.Errorf(localize.Text("策略组 %q 仍被 dialer-proxy 使用，请先修改链式代理"), next)
 						}
@@ -704,7 +849,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			switch item := entry.(type) {
 			case map[string]any:
 				if target, ok := item["proxy"].(string); ok {
-					next := edits.Target(target)
+					next := idx.Target(target)
 					if deleted[next] {
 						return fmt.Errorf(localize.Text("策略组 %q 仍被入站或端口转发使用，请先修改对应出口"), next)
 					}
@@ -723,7 +868,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 					continue
 				}
 				target := strings.TrimSpace(parts[3])
-				next := edits.Target(target)
+				next := idx.Target(target)
 				if deleted[next] {
 					return fmt.Errorf(localize.Text("策略组 %q 仍被入站或端口转发使用，请先修改对应出口"), next)
 				}
@@ -749,7 +894,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 		if !explicitMembers[name] {
 			seenInherited := map[string]bool{}
 			for _, member := range rawInherited {
-				resolved := edits.Target(member)
+				resolved := idx.Target(member)
 				if deletedNodes[resolved] {
 					nodeDeletedFromGroup = true
 					continue
@@ -768,7 +913,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			}
 			seenAppended := map[string]bool{}
 			for _, member := range rawAppended {
-				resolved := edits.aliasTarget(member)
+				resolved := idx.AliasTarget(member)
 				if deletedNodes[resolved] {
 					nodeDeletedFromGroup = true
 					continue
@@ -796,7 +941,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			combined = append(combined, rawInherited...)
 			combined = append(combined, rawAppended...)
 			for _, member := range combined {
-				resolved := edits.aliasTarget(member)
+				resolved := idx.AliasTarget(member)
 				if deletedNodes[resolved] {
 					nodeDeletedFromGroup = true
 					continue
@@ -849,36 +994,38 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 			return err
 		}
 	}
-	for _, section := range []string{"rules"} {
-		if rules, ok := doc[section].([]any); ok {
+	if len(deleted) > 0 || len(deletedNodes) > 0 || idx.HasRewrites() {
+		rewriteRules := func(rules []any) error {
 			for i, v := range rules {
 				rule, _ := v.(string)
-				next := rewriteProxyRule(rule, edits)
-				kind, _, target, _ := RC.ParseRulePayload(next, true)
-				if kind != "SUB-RULE" && deleted[target] {
-					return fmt.Errorf(localize.Text("策略组 %q 仍被规则使用，请先修改规则"), target)
+				kind, payload, target, params := RC.ParseRulePayload(rule, true)
+				if kind == "SUB-RULE" || target == "" {
+					continue
 				}
-				if kind != "SUB-RULE" && deletedNodes[target] {
-					return fmt.Errorf(localize.Text("节点 %q 仍被规则使用，请先修改规则"), target)
+				nextTarget := idx.Target(target)
+				if deleted[nextTarget] {
+					return fmt.Errorf(localize.Text("策略组 %q 仍被规则使用，请先修改规则"), nextTarget)
 				}
-				rules[i] = next
+				if deletedNodes[nextTarget] {
+					return fmt.Errorf(localize.Text("节点 %q 仍被规则使用，请先修改规则"), nextTarget)
+				}
+				if nextTarget != target {
+					rules[i] = formatRewrittenRule(kind, payload, nextTarget, params)
+				}
+			}
+			return nil
+		}
+		if rules, ok := doc["rules"].([]any); ok {
+			if err := rewriteRules(rules); err != nil {
+				return err
 			}
 		}
-	}
-	if subs, ok := doc["sub-rules"].(map[string]any); ok {
-		for _, v := range subs {
-			if rules, ok := v.([]any); ok {
-				for i, item := range rules {
-					rule, _ := item.(string)
-					next := rewriteProxyRule(rule, edits)
-					kind, _, target, _ := RC.ParseRulePayload(next, true)
-					if kind != "SUB-RULE" && deleted[target] {
-						return fmt.Errorf(localize.Text("策略组 %q 仍被规则使用，请先修改规则"), target)
+		if subs, ok := doc["sub-rules"].(map[string]any); ok {
+			for _, v := range subs {
+				if rules, ok := v.([]any); ok {
+					if err := rewriteRules(rules); err != nil {
+						return err
 					}
-					if kind != "SUB-RULE" && deletedNodes[target] {
-						return fmt.Errorf(localize.Text("节点 %q 仍被规则使用，请先修改规则"), target)
-					}
-					rules[i] = next
 				}
 			}
 		}

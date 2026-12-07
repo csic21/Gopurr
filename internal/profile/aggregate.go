@@ -147,6 +147,7 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 	exclude, _ := regexp.Compile(spec.Exclude)
 	var nodes []aggregateNode
 	usedNames := map[string]bool{AggregateSelect: true, AggregateAuto: true, "DIRECT": true, "REJECT": true, "GLOBAL": true, "PASS": true, "COMPATIBLE": true, "REJECT-DROP": true}
+	nextSuffix := map[string]int{}
 	byOrigin := map[string]string{}
 	identities := map[[32]byte]string{}
 	for _, input := range inputs {
@@ -202,11 +203,8 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 				continue
 			}
 			base := input.source.Prefix + name
-			unique := base
-			for suffix := 2; usedNames[unique]; suffix++ {
-				unique = fmt.Sprintf("%s (%d)", base, suffix)
-			}
-			usedNames[unique], byOrigin[origin] = true, unique
+			unique := allocateUniqueName(usedNames, nextSuffix, base)
+			byOrigin[origin] = unique
 			if !dependent {
 				identities[identity] = unique
 			}

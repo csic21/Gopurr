@@ -225,3 +225,83 @@ func TestQuickFeaturePolicySuppliesDefaultsWithoutPersistingThem(t *testing.T) {
 		t.Fatal("runtime defaults leaked into saved overrides")
 	}
 }
+
+func TestFeatureSettingsAnchorsMergeKeysAndErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "top-level merge key",
+			raw:  "defaults: &defs\n  dns:\n    enable: true\n    enhanced-mode: redir-host\n    nameserver: [9.9.9.9]\n  sniffer:\n    enable: true\n    sniff:\n      TLS:\n        ports: [443]\n<<: *defs\nrules: [MATCH,DIRECT]\n",
+		},
+		{
+			name: "dns alias node",
+			raw:  "shared-dns: &dns\n  enable: true\n  nameserver: [1.1.1.1]\ndns: *dns\nsniffer:\n  enable: true\n",
+		},
+		{
+			name: "dns nested merge and internal alias",
+			raw:  "base: &b\n  enable: true\ndns:\n  <<: *b\n  nameserver: &ns [8.8.8.8]\n  fallback: *ns\n",
+		},
+		{
+			name: "sniffer alias from external anchor",
+			raw:  "proto: &p\n  ports: [80, 8080]\nsniffer:\n  enable: true\n  sniff:\n    HTTP: *p\n",
+		},
+		{
+			name: "unrelated anchors in proxies and rules",
+			raw:  "dns:\n  enable: true\n  nameserver: [8.8.8.8]\nsniffer:\n  enable: true\nproxies:\n  - &p {name: n1, type: direct}\n  - *p\nrules: [MATCH,DIRECT]\n",
+		},
+		{
+			name: "missing dns and sniffer",
+			raw:  "rules:\n  - DOMAIN,example.com,DIRECT\n  - MATCH,DIRECT\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotDNS, gotSniffer, gotErr := FeatureSettings([]byte(tc.raw))
+			if gotErr != nil {
+				t.Fatalf("FeatureSettings(%s) unexpected error: %v", tc.name, gotErr)
+			}
+			cfg, err := config.UnmarshalRawConfig([]byte(tc.raw))
+			if err != nil {
+				t.Fatalf("UnmarshalRawConfig(%s) unexpected error: %v", tc.name, err)
+			}
+			if gotDNS.Enable != cfg.DNS.Enable || gotDNS.EnhancedMode != cfg.DNS.EnhancedMode.String() || !reflect.DeepEqual(gotDNS.Nameserver, cfg.DNS.NameServer) || !reflect.DeepEqual(gotDNS.Fallback, cfg.DNS.Fallback) {
+				t.Fatalf("DNS mismatch: got=%+v cfg=%+v", gotDNS, cfg.DNS)
+			}
+			if gotSniffer.Enable != cfg.Sniffer.Enable {
+				t.Fatalf("Sniffer enable mismatch: got=%v want=%v", gotSniffer.Enable, cfg.Sniffer.Enable)
+			}
+		})
+	}
+
+	for _, bad := range []string{
+		"dns: [unclosed",
+		"[]",
+		"dns:\n  enable: not-a-bool\n",
+		"dns: {enable: true}\ndns: {enable: false}\n",
+		"dns:\n  enable: true\n  enable: false\n",
+	} {
+		if _, _, err := FeatureSettings([]byte(bad)); err == nil {
+			t.Errorf("expected error for invalid YAML %q", bad)
+		}
+	}
+}
+
+func BenchmarkFeatureSettingsLargeConfig(b *testing.B) {
+	largeBody := buildLargeConfigBytes(100, 20000)
+	raw := append([]byte(networkProfile), '\n')
+	// networkProfile already ends with rules: ["MATCH,DIRECT"]; replace with 20k rules.
+	idx := strings.Index(string(raw), "rules:")
+	raw = append(raw[:idx], largeBody...)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		d, s, err := FeatureSettings(raw)
+		if err != nil || !d.Enable || !s.Enable {
+			b.Fatalf("FeatureSettings failed: d=%+v s=%+v err=%v", d, s, err)
+		}
+	}
+}

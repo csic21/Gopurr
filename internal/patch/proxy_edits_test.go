@@ -1,7 +1,9 @@
 package patch
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -531,4 +533,205 @@ rules:
 	}); err == nil {
 		t.Fatal("deleting node referenced by dialer-proxy was accepted")
 	}
+}
+
+func TestProxyTargetIndexParityAndNilSafety(t *testing.T) {
+	var nilEdits *ProxyEdits
+	if nilEdits.TargetIndex() != nil {
+		t.Fatal("expected nil TargetIndex for nil edits")
+	}
+	var nilIdx *ProxyTargetIndex
+	if nilIdx.Target("DIRECT") != "DIRECT" || nilIdx.AliasTarget("DIRECT") != "DIRECT" || nilIdx.HasRewrites() {
+		t.Fatal("nil ProxyTargetIndex did not behave as no-op")
+	}
+
+	// Non-renaming edits and new local group must not advertise rewrites.
+	noRewrite := &ProxyEdits{
+		Nodes: []NodeEdit{
+			{Source: "One", Server: proxyString("1.2.3.4")},
+			{Source: "Two", Delete: true},
+		},
+		Groups: []GroupEdit{
+			{Source: "", Name: proxyString("LocalGroup"), Members: proxyStrings("One")},
+		},
+	}
+	noRewriteIdx := noRewrite.TargetIndex()
+	if noRewriteIdx.HasRewrites() {
+		t.Fatal("non-renaming edits reported HasRewrites=true")
+	}
+	if noRewriteIdx.Target("One") != "One" || noRewriteIdx.Target("") != "LocalGroup" {
+		t.Fatalf("unexpected non-rewrite targets: One=%q empty=%q", noRewriteIdx.Target("One"), noRewriteIdx.Target(""))
+	}
+
+	// Verify 100% parity between TargetIndex and linear Target/aliasTarget across
+	// renames, deletions, local nodes, aliases, and source-precedence collisions.
+	edits := &ProxyEdits{
+		Nodes: []NodeEdit{
+			{Source: "One", Name: proxyString("OneRenamed"), Aliases: []string{"OldOne"}},
+			{Source: "SameName", Server: proxyString("2.3.4.5")},
+			{Source: "DeletedNode", Delete: true, Aliases: []string{"OldDeletedNode"}},
+			{Source: "", LocalID: "loc-1", Name: proxyString("LocalA"), Aliases: []string{"PrevLocalA"}},
+		},
+		Groups: []GroupEdit{
+			{Source: "Choice", Name: proxyString("Work"), Aliases: []string{"OldWork", "SameName"}},
+			{Source: "DeletedGroup", Delete: true, Aliases: []string{"OldDeletedGroup"}},
+		},
+	}
+	idx := edits.TargetIndex()
+	if !idx.HasRewrites() {
+		t.Fatal("expected HasRewrites=true")
+	}
+	probes := []string{
+		"One", "OldOne", "SameName", "DeletedNode", "OldDeletedNode",
+		"PrevLocalA", "Choice", "OldWork", "DeletedGroup", "OldDeletedGroup",
+		"Unknown", "DIRECT", "",
+	}
+	for _, probe := range probes {
+		if got, want := idx.Target(probe), edits.Target(probe); got != want {
+			t.Errorf("Target(%q) = %q, want %q", probe, got, want)
+		}
+		if got, want := idx.AliasTarget(probe), edits.aliasTarget(probe); got != want {
+			t.Errorf("AliasTarget(%q) = %q, want %q", probe, got, want)
+		}
+	}
+}
+
+func TestApplyProxyEditsSkipAndSubRuleDeletionChecks(t *testing.T) {
+	// Edits with no renames and no deletes preserve rules and sub-rules untouched.
+	noRewriteEdits := &ProxyEdits{
+		Nodes: []NodeEdit{
+			{Source: "", LocalID: "local-1", Name: proxyString("LocalNode"), Server: proxyString("1.2.3.4"), Port: proxyInt(443), Options: map[string]any{"type": "direct"}},
+		},
+		Groups: []GroupEdit{
+			{Source: "Choice", AppendMembers: []string{"LocalNode"}},
+		},
+	}
+	raw, err := PreviewProxyEdits([]byte(proxyEditFixture), noRewriteEdits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := proxyDocument(t, raw)
+	if got := proxyEntries(doc, "rules"); len(got) != 3 || got[0] != "DOMAIN-SUFFIX,example.com,Choice" {
+		t.Fatalf("rules unexpectedly changed: %v", got)
+	}
+	if sub := doc["sub-rules"].(map[string]any)["work"].([]any); len(sub) != 1 || sub[0] != "DOMAIN,work.example.com,Choice" {
+		t.Fatalf("sub-rules unexpectedly changed: %v", sub)
+	}
+
+	// Deleting a group still referenced in sub-rules (via alias or direct name) must fail.
+	sourceNoMainRef := strings.Replace(proxyEditFixture, "DOMAIN-SUFFIX,example.com,Choice", "DOMAIN-SUFFIX,example.com,DIRECT", 1)
+	sourceNoMainRef = strings.Replace(sourceNoMainRef, "proxies: [Choice, DIRECT]", "proxies: [DIRECT]", 1)
+	if _, err := PreviewProxyEdits([]byte(sourceNoMainRef), &ProxyEdits{
+		Groups: []GroupEdit{{Source: "Choice", Delete: true}},
+	}); err == nil {
+		t.Fatal("deleting group referenced by sub-rules was accepted")
+	}
+
+	// RewriteProxyRuleTargets fast path when no renames exist returns an independent clone.
+	orig := []string{"DOMAIN,a.example,Choice", "MATCH,DIRECT"}
+	cloned := RewriteProxyRuleTargets(orig, noRewriteEdits)
+	if !reflect.DeepEqual(cloned, orig) {
+		t.Fatalf("cloned = %v, want %v", cloned, orig)
+	}
+	cloned[0] = "mutated"
+	if orig[0] == "mutated" {
+		t.Fatal("RewriteProxyRuleTargets aliased input slice")
+	}
+}
+
+func cloneProxyBenchDoc(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		switch k {
+		case "proxies", "proxy-groups":
+			if list, ok := v.([]any); ok {
+				copied := make([]any, len(list))
+				for i, entry := range list {
+					if m, ok := entry.(map[string]any); ok {
+						cm := maps.Clone(m)
+						if p, ok := cm["proxies"].([]any); ok {
+							cm["proxies"] = slices.Clone(p)
+						}
+						copied[i] = cm
+					} else {
+						copied[i] = entry
+					}
+				}
+				dst[k] = copied
+				continue
+			}
+		case "rules":
+			if list, ok := v.([]any); ok {
+				dst[k] = slices.Clone(list)
+				continue
+			}
+		case "sub-rules":
+			if subs, ok := v.(map[string]any); ok {
+				copiedSubs := make(map[string]any, len(subs))
+				for sk, sv := range subs {
+					if list, ok := sv.([]any); ok {
+						copiedSubs[sk] = slices.Clone(list)
+					} else {
+						copiedSubs[sk] = sv
+					}
+				}
+				dst[k] = copiedSubs
+				continue
+			}
+		}
+		dst[k] = v
+	}
+	return dst
+}
+
+func BenchmarkApplyProxyEditsLargeRules(b *testing.B) {
+	const proxyCount = 50
+	const ruleCount = 50000
+	baseDoc, err := readConfigMap(buildLargeConfigBytes(proxyCount, ruleCount), "bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("0_renames", func(b *testing.B) {
+		edits := &ProxyEdits{
+			Nodes: []NodeEdit{
+				{Source: "", LocalID: "local-1", Name: proxyString("local-node"), Server: proxyString("1.2.3.4"), Port: proxyInt(443), Options: map[string]any{"type": "direct"}},
+			},
+			Groups: []GroupEdit{
+				{Source: "Route", AppendMembers: []string{"local-node"}},
+			},
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			doc := cloneProxyBenchDoc(baseDoc)
+			b.StartTimer()
+			if err := applyProxyEdits(doc, edits); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("with_renames", func(b *testing.B) {
+		edits := &ProxyEdits{
+			Nodes: []NodeEdit{
+				{Source: "node-0", Name: proxyString("node-0-renamed")},
+				{Source: "node-1", Name: proxyString("node-1-renamed")},
+			},
+			Groups: []GroupEdit{
+				{Source: "Route", Name: proxyString("Work")},
+			},
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			doc := cloneProxyBenchDoc(baseDoc)
+			b.StartTimer()
+			if err := applyProxyEdits(doc, edits); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
