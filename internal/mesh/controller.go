@@ -3,6 +3,7 @@ package mesh
 import "gopurr/internal/localize"
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,10 @@ type Controller struct {
 	lastRefresh      time.Time // guarded by mu
 	pollTickInterval time.Duration
 	refreshInterval  time.Duration
+	lastSaved        []byte
+	savedGen         uint64
+	saveGen          uint64
+	saveMu           sync.Mutex
 }
 
 type networkChangeHandler interface {
@@ -58,6 +63,7 @@ type networkChangeHandler interface {
 
 func New(backend Backend, path string, wake func()) *Controller {
 	c := &Controller{backend: backend, path: path, wake: wake, stop: make(chan struct{})}
+	var loaded bool
 	if path != "" {
 		if err := securefs.PrivateFile(path); err == nil {
 			// An existing unreadable/corrupt safety journal is not evidence of
@@ -69,6 +75,7 @@ func New(backend Backend, path string, wake func()) *Controller {
 				if json.Unmarshal(b, &d) == nil {
 					c.s.Managed, c.s.Visits, c.s.AutoConnect = d.Managed, d.Visits, d.AutoConnect
 					c.allowIncoming = d.AllowIncoming
+					loaded = true
 				} else {
 					c.s.Error = localize.Text("本地组网记录损坏，启动后将重新关闭入站访问")
 				}
@@ -83,6 +90,11 @@ func New(backend Backend, path string, wake func()) *Controller {
 	}
 	for i := range c.s.Visits {
 		c.s.Visits[i].Active = false
+	}
+	if loaded {
+		if b, err := json.Marshal(c.diskStateLocked()); err == nil {
+			c.lastSaved = b
+		}
 	}
 	return c
 }
@@ -179,11 +191,19 @@ func (c *Controller) SetAutoConnect(enabled bool) {
 	c.mu.Lock()
 	previous := c.s.AutoConnect
 	c.s.AutoConnect = enabled
-	if err := c.saveLocked(); err != nil {
-		c.s.AutoConnect = previous
-		c.s.Error = localize.Text("自动连接设置保存失败，请重试")
-	}
+	data, gen, skip, err := c.marshalStateLocked(false)
 	c.mu.Unlock()
+	if err == nil && !skip {
+		err = c.writeState(data, gen)
+	}
+	if err != nil {
+		c.mu.Lock()
+		if c.savedGen < gen && c.s.AutoConnect == enabled {
+			c.s.AutoConnect = previous
+		}
+		c.s.Error = localize.Text("自动连接设置保存失败，请重试")
+		c.mu.Unlock()
+	}
 	c.notify()
 }
 
@@ -369,25 +389,93 @@ type policyBackend interface {
 	SetDeviceBlocked(context.Context, string, bool) error
 }
 
-func (c *Controller) saveLocked() error {
+func (c *Controller) diskStateLocked() diskState {
+	visits := c.s.Visits
+	if len(visits) == 0 {
+		visits = nil
+	}
+	return diskState{
+		Managed:       c.s.Managed,
+		Visits:        visits,
+		AutoConnect:   c.s.AutoConnect,
+		AllowIncoming: c.allowIncoming,
+	}
+}
+
+// marshalStateLocked marshals diskState under c.mu. When skipIfClean is true
+// and the bytes match lastSaved with no pending generation ahead of savedGen,
+// skip is returned as true without incrementing saveGen.
+func (c *Controller) marshalStateLocked(skipIfClean bool) (data []byte, gen uint64, skip bool, err error) {
+	if c.path == "" {
+		return nil, 0, true, nil
+	}
+	data, err = json.Marshal(c.diskStateLocked())
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if skipIfClean && c.lastSaved != nil && c.saveGen == c.savedGen && bytes.Equal(data, c.lastSaved) {
+		return nil, 0, true, nil
+	}
+	c.saveGen++
+	return data, c.saveGen, false, nil
+}
+
+func (c *Controller) writeState(data []byte, gen uint64) error {
 	if c.path == "" {
 		return nil
 	}
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+
+	c.mu.Lock()
+	if c.savedGen >= gen {
+		c.mu.Unlock()
+		return nil
+	}
+	if gen < c.saveGen {
+		var err error
+		data, err = json.Marshal(c.diskStateLocked())
+		if err != nil {
+			c.mu.Unlock()
+			return err
+		}
+		gen = c.saveGen
+	}
+	path := c.path
+	c.mu.Unlock()
+
 	// Atomic replacements inherit their directory's Windows DACL. Tighten it
 	// before creating the first journal, including when used without App.New.
 	// Preserve the fail-closed behavior when the data directory is unavailable.
-	dir := filepath.Dir(c.path)
+	dir := filepath.Dir(path)
 	if _, err := os.Stat(dir); err != nil {
 		return err
 	}
 	if err := securefs.PrivateDir(dir); err != nil {
 		return err
 	}
-	b, err := json.Marshal(diskState{Managed: c.s.Managed, Visits: c.s.Visits, AutoConnect: c.s.AutoConnect, AllowIncoming: c.allowIncoming})
-	if err != nil {
+	if err := securefs.WriteFile(path, data, 0600); err != nil {
 		return err
 	}
-	return securefs.WriteFile(c.path, b, 0600)
+
+	c.mu.Lock()
+	if gen > c.savedGen {
+		c.savedGen = gen
+		c.lastSaved = data
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+// saveLocked persists the current state; kept for tests calling it without c.mu held.
+func (c *Controller) saveLocked() error {
+	c.mu.Lock()
+	data, gen, skip, err := c.marshalStateLocked(false)
+	c.mu.Unlock()
+	if err != nil || skip {
+		return err
+	}
+	return c.writeState(data, gen)
 }
 
 func (c *Controller) perform(ctx context.Context, action string) error {
@@ -419,8 +507,11 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 		default:
 			c.restoreIncoming = false
 		}
-		err := c.saveLocked()
+		data, gen, skip, err := c.marshalStateLocked(false)
 		c.mu.Unlock()
+		if err == nil && !skip {
+			err = c.writeState(data, gen)
+		}
 		if err != nil {
 			if action != "block" && action != "disconnect" && action != "protect" {
 				return errors.New(localize.Text("无法保存组网安全状态，未执行操作"))
@@ -505,9 +596,9 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 		return ctx.Err()
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err != nil {
 		c.s.MonitorError = err.Error()
+		c.mu.Unlock()
 		return actionErr
 	}
 	c.s.MonitorError = ""
@@ -531,10 +622,22 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 		visits = visits[:100]
 	}
 	c.s.Visits = visits
+	var (
+		data []byte
+		gen  uint64
+		skip = true
+	)
 	if c.s.Managed {
-		if err := c.saveLocked(); err != nil {
-			c.s.MonitorError = localize.Text("访问记录无法保存，当前仅显示内存中的记录")
-		}
+		data, gen, skip, err = c.marshalStateLocked(true)
+	}
+	c.mu.Unlock()
+	if err == nil && !skip {
+		err = c.writeState(data, gen)
+	}
+	if err != nil {
+		c.mu.Lock()
+		c.s.MonitorError = localize.Text("访问记录无法保存，当前仅显示内存中的记录")
+		c.mu.Unlock()
 	}
 	return actionErr
 }
@@ -547,14 +650,31 @@ func (c *Controller) enableIncoming(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	err := ctx.Err()
+	var (
+		data []byte
+		gen  uint64
+		skip = true
+	)
 	if err == nil {
 		c.allowIncoming = true
-		err = c.saveLocked()
+		data, gen, skip, err = c.marshalStateLocked(false)
 	}
 	if err != nil {
 		c.allowIncoming = false
+		c.mu.Unlock()
+	} else {
+		c.mu.Unlock()
+		if !skip {
+			err = c.writeState(data, gen)
+			if err != nil {
+				c.mu.Lock()
+				if c.savedGen < gen {
+					c.allowIncoming = false
+				}
+				c.mu.Unlock()
+			}
+		}
 	}
-	c.mu.Unlock()
 	if err != nil {
 		_ = c.backend.SetIncoming(ctx, false)
 		return errors.New(localize.Text("组网访问设置保存失败"))
@@ -604,15 +724,21 @@ func (c *Controller) ClearHistory() {
 		b.ClearHistory()
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	kept := c.s.Visits[:0]
+	var kept []Visit
 	for _, v := range c.s.Visits {
 		if v.Active {
 			kept = append(kept, v)
 		}
 	}
 	c.s.Visits = kept
-	if err := c.saveLocked(); err != nil {
+	data, gen, skip, err := c.marshalStateLocked(false)
+	c.mu.Unlock()
+	if err == nil && !skip {
+		err = c.writeState(data, gen)
+	}
+	if err != nil {
+		c.mu.Lock()
 		c.s.Error = localize.Text("历史记录清理未能保存")
+		c.mu.Unlock()
 	}
 }

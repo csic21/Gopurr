@@ -75,7 +75,7 @@ func restrict(path string, directory bool) error {
 	if !directory && info.NumberOfLinks != 1 {
 		return fmt.Errorf(localize.Text("拒绝访问硬链接文件: %s"), path)
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -90,6 +90,13 @@ func restrict(path string, directory bool) error {
 	daclSD, err := windows.SecurityDescriptorFromString("D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";FA;;;BA)(A;" + inherit + ";FA;;;" + owner.String() + ")")
 	if err != nil {
 		return err
+	}
+	if control, _, ctrlErr := sd.Control(); ctrlErr == nil && control&windows.SE_DACL_PROTECTED != 0 {
+		if existingDacl, _, daclErr := sd.DACL(); daclErr == nil && existingDacl != nil {
+			if daclSectionMatches(sd.String(), daclSD.String(), true) {
+				return nil
+			}
+		}
 	}
 	dacl, _, err := daclSD.DACL()
 	if err != nil {

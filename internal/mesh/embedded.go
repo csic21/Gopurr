@@ -24,6 +24,8 @@ import (
 	"github.com/metacubex/tailscale/client/local"
 	"github.com/metacubex/tailscale/envknob"
 	"github.com/metacubex/tailscale/ipn"
+	"github.com/metacubex/tailscale/ipn/ipnstate"
+	"github.com/metacubex/tailscale/tailcfg"
 	"github.com/metacubex/tailscale/tsnet"
 	"github.com/metacubex/tailscale/types/nettype"
 	"gopurr/internal/securefs"
@@ -138,41 +140,7 @@ func (b *Embedded) Read(ctx context.Context) (Status, error) {
 		b.mu.Unlock()
 		return s, errors.New(localize.Text("无法读取内置组网内核状态"))
 	}
-	encoded, _ := json.Marshal(rawStatus)
-	var raw wireStatus
-	if err := json.Unmarshal(encoded, &raw); err != nil {
-		return s, err
-	}
-	s.State, s.Version, s.Running = raw.BackendState, clean(raw.Version), raw.BackendState == "Running"
-	s.Self, s.Health = device(raw.Self, raw.User), raw.Health
-	if raw.CurrentTailnet != nil {
-		s.Tailnet = clean(raw.CurrentTailnet.Name)
-	}
-	if ValidAuthURL(raw.AuthURL) {
-		s.AuthURL = raw.AuthURL
-	}
-	peers, self := map[netip.Addr]bool{}, map[netip.Addr]bool{}
-	devices := map[string]Device{}
-	for _, ip := range s.Self.IPs {
-		self[ip] = true
-	}
-	for _, p := range raw.Peer {
-		if p == nil {
-			continue
-		}
-		d := device(p, raw.User)
-		devices[d.ID] = d
-		s.Peers = append(s.Peers, d)
-		for _, ip := range d.IPs {
-			peers[ip] = true
-		}
-	}
-	sort.Slice(s.Peers, func(i, j int) bool {
-		if s.Peers[i].Online != s.Peers[j].Online {
-			return s.Peers[i].Online
-		}
-		return s.Peers[i].Name < s.Peers[j].Name
-	})
+	s, peers, self, devices := statusFromIPN(s, rawStatus)
 	b.mu.Lock()
 	if b.node == n {
 		if n.routeIPs == nil {
@@ -194,6 +162,142 @@ func (b *Embedded) Read(ctx context.Context) (Status, error) {
 	}
 	b.mu.Unlock()
 	return s, nil
+}
+
+func statusFromIPN(base Status, rawStatus *ipnstate.Status) (Status, map[netip.Addr]bool, map[netip.Addr]bool, map[string]Device) {
+	s := base
+	peers, self := map[netip.Addr]bool{}, map[netip.Addr]bool{}
+	devices := map[string]Device{}
+	if rawStatus == nil {
+		return s, peers, self, devices
+	}
+	labels := peerLabels{
+		tagged:    localize.Text("带标签的设备"),
+		direct:    localize.Text("直连"),
+		peerRelay: localize.Text("设备中继"),
+		relay:     localize.Text("加密中继"),
+	}
+	s.State, s.Version, s.Running = rawStatus.BackendState, cleanText(rawStatus.Version), rawStatus.BackendState == "Running"
+	s.Self, s.Health = deviceFromPeer(rawStatus.Self, rawStatus.User, labels), slices.Clone(rawStatus.Health)
+	if rawStatus.CurrentTailnet != nil {
+		s.Tailnet = cleanText(rawStatus.CurrentTailnet.Name)
+	}
+	if rawStatus.AuthURL != "" && ValidAuthURL(rawStatus.AuthURL) {
+		s.AuthURL = rawStatus.AuthURL
+	}
+	if len(s.Self.IPs) > 0 {
+		self = make(map[netip.Addr]bool, len(s.Self.IPs))
+		for _, ip := range s.Self.IPs {
+			self[ip] = true
+		}
+	}
+	if len(rawStatus.Peer) > 0 {
+		peers = make(map[netip.Addr]bool, len(rawStatus.Peer)*2)
+		devices = make(map[string]Device, len(rawStatus.Peer))
+		s.Peers = make([]Device, 0, len(rawStatus.Peer))
+		for _, p := range rawStatus.Peer {
+			if p == nil {
+				continue
+			}
+			d := deviceFromPeer(p, rawStatus.User, labels)
+			devices[d.ID] = d
+			s.Peers = append(s.Peers, d)
+			for _, ip := range d.IPs {
+				peers[ip] = true
+			}
+		}
+		if len(s.Peers) == 0 {
+			s.Peers = nil
+		} else {
+			slices.SortFunc(s.Peers, func(a, b Device) int {
+				if a.Online != b.Online {
+					if a.Online {
+						return -1
+					}
+					return 1
+				}
+				return strings.Compare(a.Name, b.Name)
+			})
+		}
+	}
+	return s, peers, self, devices
+}
+
+type peerLabels struct {
+	tagged, direct, peerRelay, relay string
+}
+
+func deviceFromPeer(p *ipnstate.PeerStatus, users map[tailcfg.UserID]tailcfg.UserProfile, labels peerLabels) Device {
+	if p == nil {
+		return Device{}
+	}
+	var tags []string
+	if p.Tags != nil && p.Tags.Len() > 0 {
+		tags = p.Tags.AsSlice()
+	}
+	var owner, login string
+	if len(tags) > 0 {
+		owner = labels.tagged
+	} else {
+		u := users[p.UserID]
+		owner = cleanText(u.DisplayName)
+		login = cleanText(u.LoginName)
+	}
+	dnsName := strings.TrimSuffix(p.DNSName, ".")
+	d := Device{
+		ID:       string(p.ID),
+		Name:     cleanText(p.HostName),
+		DNSName:  cleanText(dnsName),
+		OS:       cleanText(p.OS),
+		Owner:    owner,
+		Login:    login,
+		IPs:      p.TailscaleIPs,
+		Tags:     tags,
+		Online:   p.Online,
+		Active:   p.Active,
+		LastSeen: p.LastSeen,
+	}
+	if d.Name == "" {
+		d.Name = d.DNSName
+	}
+	if d.Name == "" {
+		d.Name = d.IP()
+	}
+	if p.Active {
+		switch {
+		case p.CurAddr != "":
+			d.Path = labels.direct
+		case p.PeerRelay != "":
+			d.Path = labels.peerRelay
+		case p.Relay != "":
+			d.Path = labels.relay
+			if relay := cleanText(p.Relay); relay != "" {
+				d.Path += " (" + relay + ")"
+			}
+		}
+	}
+	return d
+}
+
+// cleanText avoids clean's strings.Map and []rune allocations for already-safe
+// printable ASCII strings while delegating all other inputs to clean.
+func cleanText(s string) string {
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 256 && s[0] > ' ' && s[len(s)-1] > ' ' {
+		asciiClean := true
+		for i := 0; i < len(s); i++ {
+			if s[i] < 0x20 || s[i] >= 0x7f {
+				asciiClean = false
+				break
+			}
+		}
+		if asciiClean {
+			return s
+		}
+	}
+	return clean(s)
 }
 
 // Guards belong to the live node session, never to preferences or backups.
