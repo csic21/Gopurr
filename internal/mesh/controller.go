@@ -260,12 +260,16 @@ func (c *Controller) workLocked(action string, interrupt bool) bool {
 	c.s.Busy, c.s.Action = true, action
 	go func() {
 		defer cancel()
-		c.op.Lock()
-		defer c.op.Unlock()
-		if ctx.Err() != nil {
-			return
+		var err error
+		if action == "refresh" {
+			err = c.refresh(ctx)
+		} else {
+			c.op.Lock()
+			if ctx.Err() == nil {
+				err = c.perform(ctx, action)
+			}
+			c.op.Unlock()
 		}
-		err := c.perform(ctx, action)
 		c.mu.Lock()
 		if c.serial == id {
 			c.s.Busy, c.s.Action = false, ""
@@ -280,6 +284,37 @@ func (c *Controller) workLocked(action string, interrupt bool) bool {
 		c.notify()
 	}()
 	return true
+}
+
+// refresh saves steady-state changes before clearing Busy, so a completed
+// refresh always leaves the journal and the visible snapshot in agreement.
+func (c *Controller) refresh(ctx context.Context) error {
+	c.op.Lock()
+	defer c.op.Unlock()
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := c.perform(ctx, "refresh"); err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	if c.closed || !c.s.Managed {
+		c.mu.Unlock()
+		return nil
+	}
+	data, gen, skip, err := c.marshalStateLocked(true)
+	c.mu.Unlock()
+	if err != nil || skip {
+		return err
+	}
+	if err := c.writeState(data, gen); err != nil {
+		c.mu.Lock()
+		c.s.MonitorError = localize.Text("访问记录无法保存，当前仅显示内存中的记录")
+		c.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // NotifyNetworkChange records host network transitions and debounces a

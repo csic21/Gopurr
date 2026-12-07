@@ -26,14 +26,18 @@ import (
 
 type visitsBackend struct {
 	fakeBackend
-	muVisits sync.Mutex
-	visits   []Visit
+	muVisits  sync.Mutex
+	visits    []Visit
+	afterRead func()
 }
 
 func (b *visitsBackend) Accesses(context.Context) (Observation, error) {
 	b.muVisits.Lock()
-	defer b.muVisits.Unlock()
 	out := append([]Visit(nil), b.visits...)
+	b.muVisits.Unlock()
+	if b.afterRead != nil {
+		b.afterRead()
+	}
 	return Observation{Scope: "test", Visits: out}, nil
 }
 
@@ -172,6 +176,63 @@ func TestControllerSteadyStateRefreshSkipsDiskWrites(t *testing.T) {
 			t.Fatalf("steady-state after visit completion rewrote disk: saveGen=%d", c.saveGen)
 		}
 	})
+}
+
+func TestControllerRefreshKeepsBusyUntilNewJournalIsVisible(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mesh.json")
+	b := &visitsBackend{
+		fakeBackend: fakeBackend{status: Status{Installed: true, Official: true, Running: true, State: "Running", ShieldsKnown: true, ShieldsUp: true}},
+	}
+	seed := New(b, path, nil)
+	seed.Do("connect")
+	waitIdle(t, seed)
+	if err := seed.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(b, path, nil)
+	t.Cleanup(func() { _ = c.Shutdown() })
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	b.muVisits.Lock()
+	b.visits = []Visit{{
+		Key: "tcp/100.70.0.2:1234/100.70.0.1:22/1", DeviceID: "peer-refresh",
+		Device: "peer-refresh", Protocol: "tcp", FirstSeen: t0, LastSeen: t0, Active: true,
+	}}
+	b.muVisits.Unlock()
+
+	readDone := make(chan struct{})
+	var once sync.Once
+	b.afterRead = func() {
+		once.Do(func() { close(readDone) })
+	}
+	c.Refresh()
+	<-readDone
+
+	c.mu.Lock()
+	busy := c.s.Busy
+	c.mu.Unlock()
+	if !busy {
+		t.Fatal("refresh cleared Busy before its journal write completed")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "peer-refresh") {
+		t.Fatal("refresh exposed new visits before the refresh operation finished")
+	}
+
+	if s := waitIdle(t, c); s.MonitorError != "" {
+		t.Fatalf("refresh persistence failed: %s", s.MonitorError)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(after), "peer-refresh") {
+		t.Fatal("completed refresh did not persist the new visit")
+	}
 }
 
 func TestControllerStaleGenerationCannotOverwriteNewerStateAndFailsClosed(t *testing.T) {
