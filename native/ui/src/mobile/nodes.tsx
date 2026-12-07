@@ -1,21 +1,21 @@
-import { cleanup, effect, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, List, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { Button } from "nsh/base";
 import { call } from "../client";
-import type { Member, ParsedProxyNode, ParseFailure, ParseResult, ProfileMutation, ProxyEditorNode } from "../client";
+import type { GroupEdit, Member, ParsedProxyNode, ParseFailure, ParseResult, ProfileMutation, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
 import { androidCall, androidHost, haptic } from "./platform";
 import {
-  acceptStatus, action, ALL_NODES_GROUP, busy, changeMode, groupName, groups,
-  groupsIncomplete, loadProxyEditor, message, mutationBusy, navigate,
+  acceptStatus, action, ALL_NODES_GROUP, busy, changeMode, flushLiveDelays, groupName, groups,
+  groupsIncomplete, liveDelays, loadProxyEditor, message, mutationBusy, navigate,
   nodeFilterLocalOnly, openSubpage, popSubpage, profiles, proxyEditorData,
   query, reconnectVpn, refreshLists, saveProxyEdits, selectedGroup, showToast,
   status, tasks, testNodeDelay, visibleGroups,
 } from "./store";
 import {
   buildAssignGroupsEdits, buildBatchAddNodesEdits, buildDeleteNodeEdits,
-  buildResetNodeEdits, findDefaultTargetGroups, isBuiltinProxy,
+  buildResetNodeEdits, cloneEdits, compactEdits, findDefaultTargetGroups, isBuiltinProxy,
   normalizeProtocolId, protocolLabel,
 } from "./proxy-helpers";
 import { NodeEditorBody, nodeEditorIsDirty, openNodeEditor } from "./node-editor";
@@ -101,8 +101,85 @@ export function openParsePreview(result: ParseResult): void {
   openSubpage("parse-preview");
 }
 
+export function buildBatchDeleteNodesEdits(editor: ProxyEditorPayload, targets: ProxyEditorNode[]): ProxyEdits | null {
+  const edits = cloneEdits(editor.edits);
+  const localIds = new Set<string>();
+  const localNamesWithoutId = new Set<string>();
+  const sources = new Set<string>();
+  const targetNames = new Set<string>();
+
+  for (const node of targets) {
+    if (node.name) targetNames.add(node.name);
+    if (node.source) targetNames.add(node.source);
+    if (!node.source) {
+      if (node.localId) localIds.add(node.localId);
+      else if (node.name) localNamesWithoutId.add(node.name);
+    } else if (editor.isPureLocal) {
+      sources.add(node.source);
+    }
+  }
+
+  edits.nodes = (edits.nodes ?? []).filter(n => {
+    if (!n.source) {
+      if (n.localId && localIds.has(n.localId)) return false;
+      if (!n.localId && n.name && localNamesWithoutId.has(n.name)) return false;
+      return true;
+    }
+    return !sources.has(n.source);
+  });
+  for (const source of sources) {
+    edits.nodes.push({ source, delete: true });
+  }
+
+  if (targetNames.size > 0) {
+    const groupEdits = edits.groups ?? [];
+    for (const group of editor.groups) {
+      if (group.deleted || group.missing) continue;
+      const idx = groupEdits.findIndex(ge => (group.source ? ge.source === group.source : !ge.source && ge.name === group.name));
+      const existing: GroupEdit | undefined = idx >= 0 ? groupEdits[idx] : undefined;
+      const explicit = group.explicitMembers || group.explicit || !group.source || editor.isPureLocal || existing?.members !== undefined;
+
+      if (explicit) {
+        const currentMembers = existing?.members ? [...existing.members] : [...group.members];
+        if (!currentMembers.some(m => targetNames.has(m))) continue;
+        const nextMembers = currentMembers.filter(m => !targetNames.has(m));
+        const nextEdit: GroupEdit = existing
+          ? { ...existing, members: nextMembers }
+          : { source: group.source, ...(group.source ? {} : { name: group.name, type: group.type }), members: nextMembers };
+        if (idx >= 0) groupEdits[idx] = nextEdit;
+        else groupEdits.push(nextEdit);
+      } else {
+        const currentAppends = existing?.appendMembers ? [...existing.appendMembers] : [...group.appendMembers];
+        const hasInheritedHit = group.inheritedMembers.some(m => targetNames.has(m));
+        const hasAppendHit = currentAppends.some(m => targetNames.has(m));
+        if (!hasInheritedHit && !hasAppendHit) continue;
+        if (hasInheritedHit) {
+          const nextMembers = group.members.filter(m => !targetNames.has(m));
+          const nextEdit: GroupEdit = existing
+            ? { ...existing, members: nextMembers, appendMembers: undefined }
+            : { source: group.source, members: nextMembers };
+          if (idx >= 0) groupEdits[idx] = nextEdit;
+          else groupEdits.push(nextEdit);
+        } else {
+          const nextAppends = currentAppends.filter(m => !targetNames.has(m));
+          if (existing) {
+            const nextEdit: GroupEdit = { ...existing, appendMembers: nextAppends.length ? nextAppends : undefined };
+            const isEmptyEdit = !nextEdit.name && !nextEdit.type && !nextEdit.members && !(nextEdit.appendMembers?.length) && !nextEdit.delete;
+            if (isEmptyEdit) groupEdits.splice(idx, 1);
+            else groupEdits[idx] = nextEdit;
+          }
+        }
+      }
+    }
+    edits.groups = groupEdits;
+  }
+
+  return compactEdits(edits);
+}
+
 function cancelBatchTest(): void {
   batchCancelToken++;
+  flushLiveDelays();
   batchProgress.set(null);
 }
 
@@ -110,6 +187,7 @@ async function runConcurrentDelayPool(names: string[], concurrency = 6): Promise
   const filtered = names.filter(n => !isBuiltinProxy(n));
   if (!filtered.length) return;
   const token = ++batchCancelToken;
+  flushLiveDelays();
   batchProgress.set({ done: 0, total: filtered.length });
   let cursor = 0;
   let done = 0;
@@ -118,7 +196,7 @@ async function runConcurrentDelayPool(names: string[], concurrency = 6): Promise
     while (cursor < filtered.length) {
       if (token !== batchCancelToken || !status()?.running) return;
       const name = filtered[cursor++];
-      await testNodeDelay(name);
+      await testNodeDelay(name, { buffered: true, isCancelled: () => token !== batchCancelToken });
       if (token !== batchCancelToken) return;
       done++;
       batchProgress.set({ done, total: filtered.length });
@@ -130,6 +208,7 @@ async function runConcurrentDelayPool(names: string[], concurrency = 6): Promise
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
   } finally {
     if (token === batchCancelToken) {
+      flushLiveDelays();
       batchProgress.set(null);
     }
   }
@@ -157,30 +236,30 @@ export function Proxies() {
     cancelBatchTest();
   });
 
-  const editor = () => {
+  const editor = computed(() => {
     const data = proxyEditorData();
     const activeId = status()?.activeProfile;
     if (!data || !activeId) return null;
     if ((data.profileId || data.id) !== activeId) return null;
     return data;
-  };
+  });
 
-  const editorNodeByName = () => {
+  const editorNodeByName = computed(() => {
     const map = new Map<string, ProxyEditorNode>();
     for (const n of editor()?.nodes ?? []) map.set(n.name, n);
     return map;
-  };
+  });
 
-  const providerNameSet = () => {
+  const providerNameSet = computed(() => {
     const set = new Set<string>();
     for (const pn of editor()?.providerNodes ?? []) set.add(pn.name);
     return set;
-  };
+  });
 
-  const groupNameSet = () => new Set(groups().map(g => g.name));
+  const groupNameSet = computed(() => new Set(groups().map(g => g.name)));
 
   // Build unified delay lookup across all runtime groups
-  const delayMap = () => {
+  const delayMap = computed(() => {
     const map = new Map<string, Member>();
     for (const g of groups()) {
       for (const m of g.members) {
@@ -191,10 +270,10 @@ export function Proxies() {
       }
     }
     return map;
-  };
+  });
 
   // Virtual "All Nodes" list: combines editor nodes (including ungrouped dialer-proxy & missing orphans) + runtime/provider nodes
-  const allNodesList = (): DisplayNode[] => {
+  const allNodesList = computed<DisplayNode[]>(() => {
     const ed = editor();
     const dMap = delayMap();
     const pSet = providerNameSet();
@@ -239,12 +318,12 @@ export function Proxies() {
       });
     }
     return out;
-  };
+  });
 
-  const isAllNodesView = () => groupName() === ALL_NODES_GROUP || (status()?.mode === "direct") || (!selectedGroup() && !!status()?.activeProfile);
-  const isManualGroup = () => !isAllNodesView() && selectedGroup()?.type === "Selector";
+  const isAllNodesView = computed(() => groupName() === ALL_NODES_GROUP || (status()?.mode === "direct") || (!selectedGroup() && !!status()?.activeProfile));
+  const isManualGroup = computed(() => !isAllNodesView() && selectedGroup()?.type === "Selector");
 
-  const rawDisplayNodes = (): DisplayNode[] => {
+  const rawDisplayNodes = computed<DisplayNode[]>(() => {
     if (isAllNodesView()) return allNodesList();
     const group = selectedGroup();
     if (!group) return [];
@@ -272,9 +351,9 @@ export function Proxies() {
         editorNode: en,
       };
     });
-  };
+  });
 
-  const availableProtocols = () => {
+  const availableProtocols = computed(() => {
     const set = new Set<string>();
     for (const item of rawDisplayNodes()) {
       if (!item.isBuiltin && !item.isGroup && item.type) {
@@ -282,10 +361,10 @@ export function Proxies() {
       }
     }
     return ["all", ...Array.from(set)];
-  };
+  });
 
-  const hasActiveFilterOrSort = () =>
-    sortBy() !== "default" || filterAvailableOnly() || nodeFilterLocalOnly() || filterProtocol() !== "all";
+  const hasActiveFilterOrSort = computed(() =>
+    sortBy() !== "default" || filterAvailableOnly() || nodeFilterLocalOnly() || filterProtocol() !== "all");
 
   const resetAllFilters = () => {
     query.set("");
@@ -295,35 +374,51 @@ export function Proxies() {
     filterProtocol.set("all");
   };
 
-  const filteredNodes = (): DisplayNode[] => {
+  const filteredNodes = computed<DisplayNode[]>(() => {
     const q = query().trim().toLowerCase();
     const availOnly = filterAvailableOnly();
     const localOnly = nodeFilterLocalOnly();
     const proto = filterProtocol();
+    const sort = sortBy();
+    const delays = availOnly || sort === "delay" ? liveDelays() : null;
+    const base = rawDisplayNodes();
 
-    const list = rawDisplayNodes().filter(item => {
-      if (q) {
-        const hay = `${item.name} ${item.type} ${protocolLabel(item.type)} ${item.server ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (availOnly) {
-        if (item.isBuiltin) return true;
-        if (item.delay === undefined || item.delay <= 0) return false;
-      }
-      if (localOnly && !item.isLocal && !item.isEdited && !item.isMissing) return false;
-      if (proto !== "all" && normalizeProtocolId(item.type) !== proto) return false;
-      return true;
-    });
+    const list = !q && !availOnly && !localOnly && proto === "all"
+      ? base
+      : base.filter(item => {
+          if (q) {
+            const hay = `${item.name} ${item.type} ${protocolLabel(item.type)} ${item.server ?? ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          if (availOnly) {
+            if (item.isBuiltin) return true;
+            const live = delays![item.name];
+            const d = live !== undefined ? live : item.delay;
+            if (d === undefined || d <= 0) return false;
+          }
+          if (localOnly && !item.isLocal && !item.isEdited && !item.isMissing) return false;
+          if (proto !== "all" && normalizeProtocolId(item.type) !== proto) return false;
+          return true;
+        });
 
-    if (sortBy() === "name") {
+    if (sort === "name") {
       return [...list].sort((a, b) => a.name.localeCompare(b.name));
     }
-    if (sortBy() === "delay") {
-      const rank = (d: DisplayNode) => d.delay !== undefined && d.delay > 0 ? d.delay : Number.MAX_SAFE_INTEGER;
-      return [...list].sort((a, b) => rank(a) - rank(b));
+    if (sort === "delay") {
+      const decorated = list.map(item => {
+        const live = delays![item.name];
+        const d = live !== undefined ? live : item.delay;
+        return { item, delay: d !== undefined && d > 0 ? d : Number.MAX_SAFE_INTEGER };
+      });
+      decorated.sort((a, b) => a.delay - b.delay);
+      return decorated.map(entry => entry.item);
     }
     return list;
-  };
+  });
+
+  const hasTestableNodes = computed(() => filteredNodes().some(n => !n.isBuiltin));
+  const batchSelectedSet = computed(() => new Set(batchSelectedNames()));
+  const isMutBusy = computed(() => mutationBusy());
 
   const toggleBatchTest = () => {
     if (batchProgress()) {
@@ -440,8 +535,9 @@ export function Proxies() {
   const handleBatchDelete = async () => {
     const ed = editor();
     if (!ed) return;
+    const byName = editorNodeByName();
     const localTargets = batchSelectedNames()
-      .map(name => ed.nodes.find(n => n.name === name))
+      .map(name => byName.get(name))
       .filter((n): n is ProxyEditorNode => !!n && (!n.source || ed.isPureLocal));
     if (!localTargets.length) {
       showToast(tr("所选项中没有可删除的自建节点", "No deletable local nodes selected"));
@@ -456,18 +552,12 @@ export function Proxies() {
     });
     if (!ok) return;
     await action("batch-delete", async () => {
-      let currentEd = ed;
-      let lastRes: ProfileMutation | null = null;
-      for (const target of localTargets) {
-        const edits = buildDeleteNodeEdits(currentEd, target);
-        lastRes = await saveProxyEdits(currentEd.profileId || currentEd.id, edits);
-        const refreshed = proxyEditorData();
-        if (refreshed) currentEd = refreshed;
-      }
+      const edits = buildBatchDeleteNodesEdits(ed, localTargets);
+      const res = await saveProxyEdits(ed.profileId || ed.id, edits);
       batchSelectedNames.set([]);
       batchSelectMode.set(false);
       haptic("confirm");
-      showToast(lastRes?.reconnectRequired ? tr("已删除所选自建节点，重连后生效", "Deleted local nodes. Reconnect to apply.") : tr("已删除所选自建节点", "Deleted selected local nodes"));
+      showToast(res.reconnectRequired ? tr("已删除所选自建节点，重连后生效", "Deleted local nodes. Reconnect to apply.") : tr("已删除所选自建节点", "Deleted selected local nodes"));
     }, false);
   };
 
@@ -549,11 +639,12 @@ export function Proxies() {
     return parts.filter(Boolean).join(" · ");
   };
 
-  const inspectedNode = () => {
+  const inspectedNode = computed(() => {
     const name = inspectedNodeName();
     if (!name) return filteredNodes()[0] ?? null;
     return filteredNodes().find(n => n.name === name) ?? allNodesList().find(n => n.name === name) ?? null;
-  };
+  });
+  const activeInspectedName = computed(() => inspectedNode()?.name ?? "");
 
   const primaryTestIsFilled = () => !(wideMasterDetail() && inlineEditing());
 
@@ -738,7 +829,7 @@ export function Proxies() {
             size="compact"
             icon={batchProgress() ? "stop" : "radar"}
             label={batchLabel()}
-            disabled={!status()?.running || (!batchProgress() && (filteredNodes().filter(n => !n.isBuiltin).length === 0 || mutationBusy()))}
+            disabled={!status()?.running || (!batchProgress() && (!hasTestableNodes() || isMutBusy()))}
             onPress={toggleBatchTest} />
         </View>
       </View>
@@ -778,11 +869,15 @@ export function Proxies() {
           action={() => <If when={!!query().trim() || hasActiveFilterOrSort()}><Action label={tr("重置筛选", "Reset filter")} disabled={false} onPress={resetAllFilters} /></If>} />}>
         {m => {
           const isSelected = () => !isAllNodesView() && selectedGroup()?.now === m().name;
-          const isInspected = () => wideMasterDetail() && inspectedNode()?.name === m().name;
+          const isInspected = () => wideMasterDetail() && activeInspectedName() === m().name;
           const testing = () => !!tasks()[`delay-${m().name}`];
-          const hasDelay = () => !!status()?.running && m().delay !== undefined;
-          const checked = () => batchSelectedNames().includes(m().name);
-          const canSelectRow = () => batchSelectMode() || wideMasterDetail() || (!!status()?.running && !mutationBusy() && isManualGroup());
+          const nodeDelay = () => {
+            const live = liveDelays()[m().name];
+            return live !== undefined ? live : m().delay;
+          };
+          const hasDelay = () => !!status()?.running && nodeDelay() !== undefined;
+          const checked = () => batchSelectedSet().has(m().name);
+          const canSelectRow = () => batchSelectMode() || wideMasterDetail() || (!!status()?.running && !isMutBusy() && isManualGroup());
 
           return <View style={{
             flexDirection: "row", minHeight: 60, alignItems: "center", gap: 2,
@@ -803,7 +898,7 @@ export function Proxies() {
                 if (wideMasterDetail()) {
                   inspectedNodeName.set(m().name);
                 }
-                if (status()?.running && !mutationBusy() && isManualGroup()) {
+                if (status()?.running && !isMutBusy() && isManualGroup()) {
                   if (!isSelected()) haptic("selection");
                   void action("select", async () => { await call("proxies.select", { group: selectedGroup()?.name, member: m().name }); });
                 }
@@ -829,7 +924,7 @@ export function Proxies() {
               <Button
                 testID={`delay-${m().name}`}
                 accessibilityLabel={tr(`测速 ${m().name}`, `Test ${m().name}`)}
-                disabled={!status()?.running || (!!busy() && !batchProgress())}
+                disabled={!status()?.running || (!batchProgress() && !!busy())}
                 onPress={() => { haptic("selection"); void testNodeDelay(m().name); }}
                 style={{ minWidth: 56, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
                 hoverStyle={{ backgroundColor: colors().hover }}
@@ -840,7 +935,7 @@ export function Proxies() {
                   <Text style={{ fontSize: 11.5, color: colors().muted }}>{tr("测速中…", "Testing…")}</Text>
                 </If>
                 <If when={!testing() && hasDelay()}>
-                  <Tag text={m().delay! > 0 ? `${m().delay} ms` : tr("超时", "Timeout")} tone={delayTone(m().delay!)} />
+                  <Tag text={nodeDelay()! > 0 ? `${nodeDelay()} ms` : tr("超时", "Timeout")} tone={delayTone(nodeDelay()!)} />
                 </If>
                 <If when={!testing() && !hasDelay()}>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted }}>{tr("测速", "Test")}</Text>
@@ -852,7 +947,7 @@ export function Proxies() {
               <MoreButton
                 testID={`node-more-${m().name}`}
                 label={tr(`更多操作 ${m().name}`, `More actions for ${m().name}`)}
-                disabled={mutationBusy()}
+                disabled={isMutBusy()}
                 onPress={() => { haptic("selection"); nodeActionTarget.set(m()); }} />
             </If>
           </View>;
@@ -918,46 +1013,49 @@ export function Proxies() {
             description={tr("点击左侧节点查看协议参数，或点击右上角 + 新增自建节点。", "Pick a node on the left to inspect or edit it, or tap + to add one.")}
             action={() => <Action icon="plus" label={tr("新增节点", "Add node")} disabled={mutationBusy()} onPress={() => addNodeSheetOpen.set(true)} />} />
         </If>
-        <If when={!!inspectedNode()}>
-          {(() => {
-            const item = inspectedNode()!;
+        <If when={inspectedNode()}>
+          {item => {
+            const detailDelay = () => {
+              const live = liveDelays()[item().name];
+              return live !== undefined ? live : item().delay;
+            };
             return <View style={{ gap: 14 }}>
               <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
                 <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <Text style={{ fontSize: 18, fontWeight: "600", color: colors().text, numberOfLines: 2 }}>{item.name}</Text>
-                  <Label text={rowSubtitle(item, false)} muted size={12.5} />
+                  <Text style={{ fontSize: 18, fontWeight: "600", color: colors().text, numberOfLines: 2 }}>{item().name}</Text>
+                  <Label text={rowSubtitle(item(), false)} muted size={12.5} />
                 </View>
-                <If when={item.isLocal}><Tag text={tr("自建", "Local")} tone="accent" /></If>
-                <If when={item.isEdited}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
+                <If when={item().isLocal}><Tag text={tr("自建", "Local")} tone="accent" /></If>
+                <If when={item().isEdited}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
               </View>
               <Group>
-                <GroupRow title={tr("协议类型", "Protocol")} value={protocolLabel(item.type)} />
-                <If when={!!item.server}>
-                  <GroupRow title={tr("服务器", "Server")} value={`${item.server}:${item.port ?? ""}`} />
+                <GroupRow title={tr("协议类型", "Protocol")} value={protocolLabel(item().type)} />
+                <If when={!!item().server}>
+                  <GroupRow title={tr("服务器", "Server")} value={`${item().server}:${item().port ?? ""}`} />
                 </If>
-                <If when={!item.isBuiltin}>
+                <If when={!item().isBuiltin}>
                   <GroupRow
                     title={tr("连通延迟", "Latency")}
-                    value={item.delay !== undefined ? (item.delay > 0 ? `${item.delay} ms` : tr("超时", "Timeout")) : tr("未测速", "Not tested")}
-                    valueTone={item.delay !== undefined ? delayTone(item.delay) : "muted"} />
+                    value={detailDelay() !== undefined ? (detailDelay()! > 0 ? `${detailDelay()} ms` : tr("超时", "Timeout")) : tr("未测速", "Not tested")}
+                    valueTone={detailDelay() !== undefined ? delayTone(detailDelay()!) : "muted"} />
                 </If>
               </Group>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <If when={!item.isBuiltin && !item.isGroup && !item.isProvider}>
-                  <Action icon="pencil" label={tr("编辑节点", "Edit node")} disabled={mutationBusy()} onPress={() => void handleEditNode(item)} />
+                <If when={!item().isBuiltin && !item().isGroup && !item().isProvider}>
+                  <Action icon="pencil" label={tr("编辑节点", "Edit node")} disabled={isMutBusy()} onPress={() => void handleEditNode(item())} />
                 </If>
-                <If when={!item.isBuiltin && !!status()?.running}>
-                  <Action icon="radar" label={tr("测试延迟", "Test latency")} disabled={mutationBusy()} onPress={() => void testNodeDelay(item.name)} />
+                <If when={!item().isBuiltin && !!status()?.running}>
+                  <Action icon="radar" label={tr("测试延迟", "Test latency")} disabled={isMutBusy()} onPress={() => void testNodeDelay(item().name)} />
                 </If>
-                <If when={!item.isBuiltin && !item.isGroup}>
-                  <Action icon="layers" label={tr("所属策略组", "Groups")} disabled={mutationBusy()} onPress={() => openAssignGroups([item.name], "set")} />
+                <If when={!item().isBuiltin && !item().isGroup}>
+                  <Action icon="layers" label={tr("所属策略组", "Groups")} disabled={isMutBusy()} onPress={() => openAssignGroups([item().name], "set")} />
                 </If>
-                <If when={!item.isBuiltin && !item.isGroup && !item.isProvider}>
-                  <Action icon="copy" label={tr("复制为新节点", "Duplicate")} disabled={mutationBusy()} onPress={() => void handleEditNode(item, true)} />
+                <If when={!item().isBuiltin && !item().isGroup && !item().isProvider}>
+                  <Action icon="copy" label={tr("复制为新节点", "Duplicate")} disabled={isMutBusy()} onPress={() => void handleEditNode(item(), true)} />
                 </If>
               </View>
             </View>;
-          })()}
+          }}
         </If>
       </Scroll>
     </If>
@@ -980,29 +1078,31 @@ export function Proxies() {
       open={modeSheetOpen()}
       onClose={() => modeSheetOpen.set(false)}
       title={tr("路由模式", "Routing mode")}>
-      <Group>
-        <GroupRow
-          testID="nodes-mode-rule"
-          icon="route"
-          title={tr("规则模式", "Rule")}
-          subtitle={tr("按订阅分流规则自动路由流量", "Route traffic according to profile rules")}
-          trailing={() => <If when={(status()?.mode ?? "rule") === "rule"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-          onPress={() => { modeSheetOpen.set(false); void changeMode("rule"); }} />
-        <GroupRow
-          testID="nodes-mode-global"
-          icon="proxies"
-          title={tr("全局模式", "Global")}
-          subtitle={tr("所有流量统一走 GLOBAL 出口", "Route all traffic through GLOBAL")}
-          trailing={() => <If when={status()?.mode === "global"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-          onPress={() => { modeSheetOpen.set(false); void changeMode("global"); }} />
-        <GroupRow
-          testID="nodes-mode-direct"
-          icon="arrowUp"
-          title={tr("直连模式", "Direct")}
-          subtitle={tr("所有流量直接连接，不经过代理节点", "Connect all traffic directly")}
-          trailing={() => <If when={status()?.mode === "direct"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-          onPress={() => { modeSheetOpen.set(false); void changeMode("direct"); }} />
-      </Group>
+      <If when={modeSheetOpen()}>
+        <Group>
+          <GroupRow
+            testID="nodes-mode-rule"
+            icon="route"
+            title={tr("规则模式", "Rule")}
+            subtitle={tr("按订阅分流规则自动路由流量", "Route traffic according to profile rules")}
+            trailing={() => <If when={(status()?.mode ?? "rule") === "rule"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
+            onPress={() => { modeSheetOpen.set(false); void changeMode("rule"); }} />
+          <GroupRow
+            testID="nodes-mode-global"
+            icon="proxies"
+            title={tr("全局模式", "Global")}
+            subtitle={tr("所有流量统一走 GLOBAL 出口", "Route all traffic through GLOBAL")}
+            trailing={() => <If when={status()?.mode === "global"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
+            onPress={() => { modeSheetOpen.set(false); void changeMode("global"); }} />
+          <GroupRow
+            testID="nodes-mode-direct"
+            icon="arrowUp"
+            title={tr("直连模式", "Direct")}
+            subtitle={tr("所有流量直接连接，不经过代理节点", "Connect all traffic directly")}
+            trailing={() => <If when={status()?.mode === "direct"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
+            onPress={() => { modeSheetOpen.set(false); void changeMode("direct"); }} />
+        </Group>
+      </If>
     </BottomSheet>
 
     {/* All Groups Picker BottomSheet (includes virtual All Nodes + Batch Select + Manage Groups) */}
@@ -1012,46 +1112,50 @@ export function Proxies() {
       onClose={() => groupPickerOpen.set(false)}
       title={tr("选择策略组", "Select group")}
       scrollable>
-      <Group>
-        <GroupRow
-          testID="all-groups-virtual-all"
-          icon="server"
-          title={tr(`全部节点 (${allNodesList().length})`, `All nodes (${allNodesList().length})`)}
-          subtitle={tr("查看所有订阅与自建节点，包含未入组跳板节点", "View every subscription & local node including ungrouped relays")}
-          trailing={() => <If when={isAllNodesView()}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-          chevron={!isAllNodesView()}
-          onPress={() => { haptic("selection"); switchGroup(ALL_NODES_GROUP); groupPickerOpen.set(false); }} />
-        <Each of={visibleGroups()} key={g => g.name}>{g => <GroupRow
-          title={g().name}
-          subtitle={`${groupTypeLabel(g().type)} · ${g().now || "—"}`}
-          trailing={() => <If when={!isAllNodesView() && selectedGroup()?.name === g().name}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-          chevron={isAllNodesView() || selectedGroup()?.name !== g().name}
-          onPress={() => {
-            if (isAllNodesView() || selectedGroup()?.name !== g().name) haptic("selection");
-            switchGroup(g().name);
-            groupPickerOpen.set(false);
-          }} />}</Each>
-      </Group>
-      <Group>
-        <GroupRow
-          testID="nodes-batch-toggle"
-          icon="check"
-          title={batchSelectMode() ? tr("退出批量选择", "Exit batch select") : tr("批量选择节点", "Batch select nodes")}
-          subtitle={tr("批量加入策略组、测速或删除自建节点", "Assign groups, test latency, or delete local nodes")}
-          onPress={() => {
-            groupPickerOpen.set(false);
-            batchSelectMode.set(!batchSelectMode());
-            batchSelectedNames.set([]);
-          }} />
-        <GroupRow
-          icon="layers"
-          title={tr("管理策略组", "Manage policy groups")}
-          chevron
-          onPress={() => {
-            groupPickerOpen.set(false);
-            void openGroupsManager({ profileId: status()?.activeProfile });
-          }} />
-      </Group>
+      <If when={groupPickerOpen()}>
+        <>
+          <Group>
+            <GroupRow
+              testID="all-groups-virtual-all"
+              icon="server"
+              title={tr(`全部节点 (${allNodesList().length})`, `All nodes (${allNodesList().length})`)}
+              subtitle={tr("查看所有订阅与自建节点，包含未入组跳板节点", "View every subscription & local node including ungrouped relays")}
+              trailing={() => <If when={isAllNodesView()}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
+              chevron={!isAllNodesView()}
+              onPress={() => { haptic("selection"); switchGroup(ALL_NODES_GROUP); groupPickerOpen.set(false); }} />
+            <Each of={visibleGroups()} key={g => g.name}>{g => <GroupRow
+              title={g().name}
+              subtitle={`${groupTypeLabel(g().type)} · ${g().now || "—"}`}
+              trailing={() => <If when={!isAllNodesView() && selectedGroup()?.name === g().name}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
+              chevron={isAllNodesView() || selectedGroup()?.name !== g().name}
+              onPress={() => {
+                if (isAllNodesView() || selectedGroup()?.name !== g().name) haptic("selection");
+                switchGroup(g().name);
+                groupPickerOpen.set(false);
+              }} />}</Each>
+          </Group>
+          <Group>
+            <GroupRow
+              testID="nodes-batch-toggle"
+              icon="check"
+              title={batchSelectMode() ? tr("退出批量选择", "Exit batch select") : tr("批量选择节点", "Batch select nodes")}
+              subtitle={tr("批量加入策略组、测速或删除自建节点", "Assign groups, test latency, or delete local nodes")}
+              onPress={() => {
+                groupPickerOpen.set(false);
+                batchSelectMode.set(!batchSelectMode());
+                batchSelectedNames.set([]);
+              }} />
+            <GroupRow
+              icon="layers"
+              title={tr("管理策略组", "Manage policy groups")}
+              chevron
+              onPress={() => {
+                groupPickerOpen.set(false);
+                void openGroupsManager({ profileId: status()?.activeProfile });
+              }} />
+          </Group>
+        </>
+      </If>
     </BottomSheet>
 
     {/* Filter & Sort BottomSheet */}
@@ -1069,54 +1173,58 @@ export function Proxies() {
           <Action testID="filter-done-btn" primary full label={tr("完成", "Done")} disabled={false} onPress={() => filterSheetOpen.set(false)} />
         </View>
       </View>}>
-      <View style={{ gap: 8 }}>
-        <Label text={tr("排序方式", "Sort by")} bold size={12} muted />
-        <Segmented
-          testIDPrefix="nodes-sort"
-          value={sortBy()}
-          onChange={id => sortBy.set(id as "default" | "delay" | "name")}
-          items={[
-            { id: "default", label: tr("默认", "Default") },
-            { id: "delay", label: tr("延迟最低", "Latency") },
-            { id: "name", label: tr("名称", "Name") },
-          ]} />
-      </View>
-      <Group>
-        <GroupRow
-          testID="filter-available-row"
-          title={tr("仅显示可用节点", "Available only")}
-          subtitle={tr("隐藏超时或尚未测速的节点", "Hide timed-out or untested nodes")}
-          trailing={() => <MobileCheckbox checked={filterAvailableOnly()} onChange={v => filterAvailableOnly.set(v)} />}
-          onPress={() => filterAvailableOnly.set(!filterAvailableOnly())} />
-        <GroupRow
-          testID="filter-local-row"
-          title={tr("仅显示自建与已修改", "Local & edited only")}
-          subtitle={tr("快速定位本地新增和局部覆写节点", "Focus on locally added and modified nodes")}
-          trailing={() => <MobileCheckbox checked={nodeFilterLocalOnly()} onChange={v => nodeFilterLocalOnly.set(v)} />}
-          onPress={() => nodeFilterLocalOnly.set(!nodeFilterLocalOnly())} />
-      </Group>
-      <If when={availableProtocols().length > 2}>
-        <View style={{ gap: 8 }}>
-          <Label text={tr("协议筛选", "Protocol")} bold size={12} muted />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Each of={availableProtocols()} key={p => p}>{p => {
-              const active = () => filterProtocol() === p();
-              return <Button
-                testID={`filter-proto-${p()}`}
-                onPress={() => { haptic("selection"); filterProtocol.set(p()); }}
-                style={{
-                  minHeight: 38, paddingHorizontal: 14, borderRadius: RADIUS.pill,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: active() ? colors().selected : colors().bg,
-                  borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                }}>
-                <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text }}>
-                  {p() === "all" ? tr("全部协议", "All") : protocolLabel(p())}
-                </Text>
-              </Button>;
-            }}</Each>
+      <If when={filterSheetOpen()}>
+        <>
+          <View style={{ gap: 8 }}>
+            <Label text={tr("排序方式", "Sort by")} bold size={12} muted />
+            <Segmented
+              testIDPrefix="nodes-sort"
+              value={sortBy()}
+              onChange={id => sortBy.set(id as "default" | "delay" | "name")}
+              items={[
+                { id: "default", label: tr("默认", "Default") },
+                { id: "delay", label: tr("延迟最低", "Latency") },
+                { id: "name", label: tr("名称", "Name") },
+              ]} />
           </View>
-        </View>
+          <Group>
+            <GroupRow
+              testID="filter-available-row"
+              title={tr("仅显示可用节点", "Available only")}
+              subtitle={tr("隐藏超时或尚未测速的节点", "Hide timed-out or untested nodes")}
+              trailing={() => <MobileCheckbox checked={filterAvailableOnly()} onChange={v => filterAvailableOnly.set(v)} />}
+              onPress={() => filterAvailableOnly.set(!filterAvailableOnly())} />
+            <GroupRow
+              testID="filter-local-row"
+              title={tr("仅显示自建与已修改", "Local & edited only")}
+              subtitle={tr("快速定位本地新增和局部覆写节点", "Focus on locally added and modified nodes")}
+              trailing={() => <MobileCheckbox checked={nodeFilterLocalOnly()} onChange={v => nodeFilterLocalOnly.set(v)} />}
+              onPress={() => nodeFilterLocalOnly.set(!nodeFilterLocalOnly())} />
+          </Group>
+          <If when={availableProtocols().length > 2}>
+            <View style={{ gap: 8 }}>
+              <Label text={tr("协议筛选", "Protocol")} bold size={12} muted />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Each of={availableProtocols()} key={p => p}>{p => {
+                  const active = () => filterProtocol() === p();
+                  return <Button
+                    testID={`filter-proto-${p()}`}
+                    onPress={() => { haptic("selection"); filterProtocol.set(p()); }}
+                    style={{
+                      minHeight: 38, paddingHorizontal: 14, borderRadius: RADIUS.pill,
+                      alignItems: "center", justifyContent: "center",
+                      backgroundColor: active() ? colors().selected : colors().bg,
+                      borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
+                    }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text }}>
+                      {p() === "all" ? tr("全部协议", "All") : protocolLabel(p())}
+                    </Text>
+                  </Button>;
+                }}</Each>
+              </View>
+            </View>
+          </If>
+        </>
       </If>
     </BottomSheet>
 
@@ -1127,57 +1235,56 @@ export function Proxies() {
       onClose={() => nodeActionTarget.set(null)}
       title={nodeActionTarget()?.name ?? ""}
       subtitle={nodeActionTarget() ? rowSubtitle(nodeActionTarget()!, false) : ""}>
-      <If when={!!nodeActionTarget()}>
-        {(() => {
-          const target = nodeActionTarget()!;
-          const editable = !target.isBuiltin && !target.isGroup && !target.isProvider;
-          const deletable = !target.isBuiltin && !target.isGroup && (target.isLocal || !!editor()?.isPureLocal);
+      <If when={nodeActionTarget()}>
+        {target => {
+          const editable = () => !target().isBuiltin && !target().isGroup && !target().isProvider;
+          const deletable = () => !target().isBuiltin && !target().isGroup && (target().isLocal || !!editor()?.isPureLocal);
           return <Group>
-            <If when={!target.isBuiltin && !!status()?.running}>
+            <If when={!target().isBuiltin && !!status()?.running}>
               <GroupRow
                 testID="node-action-test"
                 icon="radar"
                 title={tr("测试延迟", "Test latency")}
-                onPress={() => { nodeActionTarget.set(null); void testNodeDelay(target.name); }} />
+                onPress={() => { const name = target().name; nodeActionTarget.set(null); void testNodeDelay(name); }} />
             </If>
-            <If when={!target.isBuiltin && !target.isGroup}>
+            <If when={!target().isBuiltin && !target().isGroup}>
               <GroupRow
                 testID="node-action-edit"
                 icon="pencil"
                 title={tr("编辑节点", "Edit node")}
-                subtitle={target.isProvider ? tr("来自外部节点集，暂不支持单项编辑", "External provider node is read-only") : undefined}
-                disabled={!editable}
-                onPress={() => { nodeActionTarget.set(null); void handleEditNode(target, false); }} />
+                subtitle={target().isProvider ? tr("来自外部节点集，暂不支持单项编辑", "External provider node is read-only") : undefined}
+                disabled={!editable()}
+                onPress={() => { const t = target(); nodeActionTarget.set(null); void handleEditNode(t, false); }} />
               <GroupRow
                 testID="node-action-groups"
                 icon="layers"
                 title={tr("加入 / 移出策略组", "Add / remove policy groups")}
-                onPress={() => { nodeActionTarget.set(null); openAssignGroups([target.name], "set"); }} />
-              <If when={editable}>
+                onPress={() => { const name = target().name; nodeActionTarget.set(null); openAssignGroups([name], "set"); }} />
+              <If when={editable()}>
                 <GroupRow
                   testID="node-action-duplicate"
                   icon="copy"
                   title={tr("复制为新节点", "Duplicate as new node")}
-                  onPress={() => { nodeActionTarget.set(null); void handleEditNode(target, true); }} />
+                  onPress={() => { const t = target(); nodeActionTarget.set(null); void handleEditNode(t, true); }} />
               </If>
             </If>
-            <If when={target.isEdited}>
+            <If when={target().isEdited}>
               <GroupRow
                 testID="node-action-reset"
                 icon="rotateCcw"
                 title={tr("恢复订阅原值", "Reset to subscription")}
-                onPress={() => { nodeActionTarget.set(null); void handleResetNode(target); }} />
+                onPress={() => { const t = target(); nodeActionTarget.set(null); void handleResetNode(t); }} />
             </If>
-            <If when={deletable}>
+            <If when={deletable()}>
               <GroupRow
                 testID="node-action-delete"
                 icon="trash"
                 danger
                 title={tr("删除节点", "Delete node")}
-                onPress={() => { nodeActionTarget.set(null); void handleDeleteNode(target); }} />
+                onPress={() => { const t = target(); nodeActionTarget.set(null); void handleDeleteNode(t); }} />
             </If>
           </Group>;
-        })()}
+        }}
       </If>
     </BottomSheet>
 
@@ -1190,23 +1297,25 @@ export function Proxies() {
       subtitle={tr("自建节点将通过追加方式加入订阅策略组，更新订阅不会删除。", "Local nodes append safely without breaking subscription refreshes.")}
       scrollable
       footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={mutationBusy()} onPress={() => assignSheetOpen.set(false)} /></View>
-        <View style={{ flex: 1 }}><Action testID="assign-groups-save" primary full label={tr("保存", "Save")} disabled={mutationBusy()} onPress={() => void saveAssignGroups()} /></View>
+        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={isMutBusy()} onPress={() => assignSheetOpen.set(false)} /></View>
+        <View style={{ flex: 1 }}><Action testID="assign-groups-save" primary full label={tr("保存", "Save")} disabled={isMutBusy()} onPress={() => void saveAssignGroups()} /></View>
       </View>}>
-      <Group>
-        <Each of={(editor()?.groups ?? []).filter(g => !g.deleted && !g.missing)} key={g => g.name}>{g => {
-          const checked = () => assignSelectedGroups().includes(g().name);
-          const toggle = () => {
-            const cur = assignSelectedGroups();
-            assignSelectedGroups.set(cur.includes(g().name) ? cur.filter(x => x !== g().name) : [...cur, g().name]);
-          };
-          return <GroupRow
-            title={g().name}
-            subtitle={`${groupTypeLabel(g().type)} · ${g().members.length} ${tr("成员", "members")}`}
-            trailing={() => <MobileCheckbox checked={checked()} onChange={toggle} />}
-            onPress={toggle} />;
-        }}</Each>
-      </Group>
+      <If when={assignSheetOpen()}>
+        <Group>
+          <Each of={(editor()?.groups ?? []).filter(g => !g.deleted && !g.missing)} key={g => g.name}>{g => {
+            const checked = () => assignSelectedGroups().includes(g().name);
+            const toggle = () => {
+              const cur = assignSelectedGroups();
+              assignSelectedGroups.set(cur.includes(g().name) ? cur.filter(x => x !== g().name) : [...cur, g().name]);
+            };
+            return <GroupRow
+              title={g().name}
+              subtitle={`${groupTypeLabel(g().type)} · ${g().members.length} ${tr("成员", "members")}`}
+              trailing={() => <MobileCheckbox checked={checked()} onChange={toggle} />}
+              onPress={toggle} />;
+          }}</Each>
+        </Group>
+      </If>
     </BottomSheet>
 
     {/* Add Node Entry BottomSheet */}
@@ -1216,37 +1325,39 @@ export function Proxies() {
       onClose={() => addNodeSheetOpen.set(false)}
       title={tr("新增节点", "Add node")}
       subtitle={profiles().length === 0 ? tr("将自动创建「本地节点」档案", "Creates a Local Nodes profile automatically") : tr("自建节点将附加到当前配置，更新订阅不会删除", "Added as local nodes; preserved when refreshing subscription")}>
-      <Group>
-        <GroupRow
-          testID="add-node-paste"
-          icon="copy"
-          iconColor={colors().accent}
-          title={tr("粘贴链接 / 配置", "Paste link / config")}
-          subtitle={tr("支持 VLESS / VMess / Trojan / SS / Hysteria2 / TUIC / WireGuard、Base64 与 Clash YAML", "Supports VPS URIs, Base64, and Clash YAML")}
-          chevron
-          onPress={() => {
-            addNodeSheetOpen.set(false);
-            pasteError.set("");
-            pasteSheetOpen.set(true);
-          }} />
-        <GroupRow
-          testID="add-node-manual"
-          icon="sliders"
-          title={tr("手动填写", "Manual form")}
-          subtitle={tr("逐项填写协议、地址、端口与安全传输参数", "Configure protocol, server, auth, and transport")}
-          chevron
-          onPress={() => {
-            addNodeSheetOpen.set(false);
-            void openNodeEditor({ currentGroup: selectedGroup()?.name });
-          }} />
-        <GroupRow
-          testID="add-node-file"
-          icon="profiles"
-          title={tr("从文件导入", "Import from file")}
-          subtitle={tr("选择本地 YAML 或节点列表文件（≤8 MiB）", "Pick a local YAML or node list file (≤8 MiB)")}
-          chevron
-          onPress={() => void importNodesFromFile()} />
-      </Group>
+      <If when={addNodeSheetOpen()}>
+        <Group>
+          <GroupRow
+            testID="add-node-paste"
+            icon="copy"
+            iconColor={colors().accent}
+            title={tr("粘贴链接 / 配置", "Paste link / config")}
+            subtitle={tr("支持 VLESS / VMess / Trojan / SS / Hysteria2 / TUIC / WireGuard、Base64 与 Clash YAML", "Supports VPS URIs, Base64, and Clash YAML")}
+            chevron
+            onPress={() => {
+              addNodeSheetOpen.set(false);
+              pasteError.set("");
+              pasteSheetOpen.set(true);
+            }} />
+          <GroupRow
+            testID="add-node-manual"
+            icon="sliders"
+            title={tr("手动填写", "Manual form")}
+            subtitle={tr("逐项填写协议、地址、端口与安全传输参数", "Configure protocol, server, auth, and transport")}
+            chevron
+            onPress={() => {
+              addNodeSheetOpen.set(false);
+              void openNodeEditor({ currentGroup: selectedGroup()?.name });
+            }} />
+          <GroupRow
+            testID="add-node-file"
+            icon="profiles"
+            title={tr("从文件导入", "Import from file")}
+            subtitle={tr("选择本地 YAML 或节点列表文件（≤8 MiB）", "Pick a local YAML or node list file (≤8 MiB)")}
+            chevron
+            onPress={() => void importNodesFromFile()} />
+        </Group>
+      </If>
     </BottomSheet>
 
     {/* Paste Node Links BottomSheet */}
@@ -1262,22 +1373,29 @@ export function Proxies() {
         <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={pasteParsing()} onPress={() => pasteSheetOpen.set(false)} /></View>
         <View style={{ flex: 1 }}><Action testID="paste-links-parse" primary full label={pasteParsing() ? tr("正在解析…", "Parsing…") : tr("解析预览", "Parse & preview")} disabled={pasteParsing() || !pasteText().trim()} onPress={() => void parseAndOpenPreview(pasteText())} /></View>
       </View>}>
-      <Field
-        testID="paste-links-input"
-        multiline
-        height={160}
-        value={pasteText()}
-        onChange={v => { pasteText.set(v); if (pasteError()) pasteError.set(""); }}
-        placeholder={"vless://uuid@example.com:443?security=tls#MyVPS\nhysteria2://pass@jp.example.com:443#JP-Hy2"}
-        disabled={pasteParsing()} />
+      <If when={pasteSheetOpen()}>
+        <Field
+          testID="paste-links-input"
+          multiline
+          height={160}
+          value={pasteText()}
+          onChange={v => { pasteText.set(v); if (pasteError()) pasteError.set(""); }}
+          placeholder={"vless://uuid@example.com:443?security=tls#MyVPS\nhysteria2://pass@jp.example.com:443#JP-Hy2"}
+          disabled={pasteParsing()} />
+      </If>
     </BottomSheet>
   </View>;
 }
 
 export function ParsePreviewPage() {
-  const editor = () => proxyEditorData();
-  const activeGroups = () => (editor()?.groups ?? []).filter(g => !g.deleted && !g.missing);
-  const selectedNodes = () => parsedNodes().filter((_, idx) => parsedSelectedIndices().includes(idx));
+  const editor = computed(() => proxyEditorData());
+  const activeGroups = computed(() => (editor()?.groups ?? []).filter(g => !g.deleted && !g.missing));
+  const selectedIndexSet = computed(() => new Set(parsedSelectedIndices()));
+  const selectedNodes = computed(() => {
+    const set = selectedIndexSet();
+    return parsedNodes().filter((_, idx) => set.has(idx));
+  });
+  const selectedTargetSet = computed(() => new Set(parsedTargetGroups()));
 
   cleanup(BackHandler.on("press", () => {
     if (parsedImporting()) return true;
@@ -1287,14 +1405,20 @@ export function ParsePreviewPage() {
 
   const toggleNode = (idx: number) => {
     haptic("selection");
-    const cur = parsedSelectedIndices();
-    parsedSelectedIndices.set(cur.includes(idx) ? cur.filter(i => i !== idx) : [...cur, idx]);
+    if (selectedIndexSet().has(idx)) {
+      parsedSelectedIndices.set(parsedSelectedIndices().filter(i => i !== idx));
+    } else {
+      parsedSelectedIndices.set([...parsedSelectedIndices(), idx]);
+    }
   };
 
   const toggleGroup = (name: string) => {
     haptic("selection");
-    const cur = parsedTargetGroups();
-    parsedTargetGroups.set(cur.includes(name) ? cur.filter(x => x !== name) : [...cur, name]);
+    if (selectedTargetSet().has(name)) {
+      parsedTargetGroups.set(parsedTargetGroups().filter(x => x !== name));
+    } else {
+      parsedTargetGroups.set([...parsedTargetGroups(), name]);
+    }
   };
 
   const confirmImport = async () => {
@@ -1370,22 +1494,31 @@ export function ParsePreviewPage() {
 
       <SectionLabel title={tr("已识别节点", "Parsed nodes")} trailing={`${selectedNodes().length}/${parsedNodes().length}`} />
       <Group>
-        <Each of={parsedNodes()} key={(n, i) => `${i}-${n.name}-${n.server}`}>{(n, idx) => {
-          const checked = () => parsedSelectedIndices().includes(idx());
-          return <GroupRow
-            testID={`parsed-node-${idx()}`}
-            title={n().name || `${protocolLabel(n().type)}-${n().server}`}
-            subtitle={`${protocolLabel(n().type)} · ${n().server}:${n().port}`}
-            trailing={() => <MobileCheckbox checked={checked()} onChange={() => toggleNode(idx())} />}
-            onPress={() => toggleNode(idx())} />;
-        }}</Each>
+        <List
+          testID="parse-preview-list"
+          viewport="parent"
+          each={parsedNodes()}
+          keyExtractor={(n, i) => `${i}-${n.name}-${n.server}`}
+          estimatedItemSize={56}
+          separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+        >
+          {(n, idx) => {
+            const checked = () => selectedIndexSet().has(idx());
+            return <GroupRow
+              testID={`parsed-node-${idx()}`}
+              title={n().name || `${protocolLabel(n().type)}-${n().server}`}
+              subtitle={`${protocolLabel(n().type)} · ${n().server}:${n().port}`}
+              trailing={() => <MobileCheckbox checked={checked()} onChange={() => toggleNode(idx())} />}
+              onPress={() => toggleNode(idx())} />;
+          }}
+        </List>
       </Group>
 
       <If when={activeGroups().length > 0}>
         <SectionLabel title={tr("追加到策略组", "Append to policy groups")} trailing={String(parsedTargetGroups().length)} />
         <Group>
           <Each of={activeGroups()} key={g => g.name}>{g => {
-            const checked = () => parsedTargetGroups().includes(g().name);
+            const checked = () => selectedTargetSet().has(g().name);
             return <GroupRow
               testID={`parsed-target-group-${g().name}`}
               title={g().name}

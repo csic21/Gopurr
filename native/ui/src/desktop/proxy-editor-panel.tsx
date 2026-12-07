@@ -1,4 +1,4 @@
-import { colorScheme, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Button } from "nsh/base";
 import { colors } from "./theme";
 import { tr } from "./i18n";
@@ -634,7 +634,7 @@ export function GroupEditorFields(p: {
     p.setForm({ ...f, explicitMembers: false, appendMembers: extra });
   };
 
-  const activeList = () => p.form().explicitMembers ? p.form().members : p.form().appendMembers;
+  const activeList = computed(() => p.form().explicitMembers ? p.form().members : p.form().appendMembers);
   const setActiveList = (next: string[]) => {
     const f = p.form();
     if (f.explicitMembers) p.setForm({ ...f, members: next });
@@ -657,7 +657,7 @@ export function GroupEditorFields(p: {
   };
 
   const reorderRow = (member: () => string, idx: () => number, listLen: () => number) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 4, minHeight: 36, borderBottomWidth: 1, borderColor: colors().grid, backgroundColor: colors().surface }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 4, minHeight: 36, backgroundColor: colors().surface }}>
       <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={member()}>{member()}</Text>
       <IconButton size={26} icon="arrowUp" label={tr("上移", "Move up")} disabled={idx() === 0} onPress={() => setActiveList(move(activeList(), idx(), -1))} />
       <IconButton size={26} icon="arrowDown" label={tr("下移", "Move down")} disabled={idx() >= listLen() - 1} onPress={() => setActiveList(move(activeList(), idx(), 1))} />
@@ -730,14 +730,19 @@ export function GroupEditorFields(p: {
           open={inheritedOpen()}
           onToggle={() => inheritedOpen.set(!inheritedOpen())}
         >
-          <View style={{ maxHeight: 130 }}>
-            <Scroll style={{ maxHeight: 130 }}>
-              <View style={{ gap: 4 }}>
-                <Each of={p.form().inheritedMembers}>{(m) => <Label text={m()} muted size={12} lines={1} tooltip={m()} />}</Each>
-                <If when={!p.form().inheritedMembers.length}><Label text={tr("无继承成员", "No inherited members")} faint size={11.5} /></If>
-              </View>
-            </Scroll>
-          </View>
+          <If when={p.form().inheritedMembers.length > 0}>
+            <View style={{ height: Math.min(130, p.form().inheritedMembers.length * 22) }}>
+              <List
+                each={p.form().inheritedMembers}
+                keyExtractor={(m: string, idx: number) => `${idx}-${m}`}
+                estimatedItemSize={22}
+                style={{ flex: 1 }}
+              >
+                {(m) => <View style={{ minHeight: 22, justifyContent: "center" }}><Label text={m()} muted size={12} lines={1} tooltip={m()} /></View>}
+              </List>
+            </View>
+          </If>
+          <If when={!p.form().inheritedMembers.length}><Label text={tr("无继承成员", "No inherited members")} faint size={11.5} /></If>
         </Collapsible>
       </If>
 
@@ -752,19 +757,35 @@ export function GroupEditorFields(p: {
         <Action testID="group-add-members-btn" size="small" icon="plus" label={p.form().explicitMembers ? tr("添加成员…", "Add members…") : tr("追加成员", "Append members")} onPress={openPicker} />
       </Row>
 
-      <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
-        <If when={activeList().length > 0}>
-          <Each of={activeList()}>{(m, i) => reorderRow(m, i, () => activeList().length)}</Each>
-        </If>
-        <If when={activeList().length === 0}>
-          <View style={{ padding: 14, alignItems: "center" }}>
-            <Label
-              text={p.form().explicitMembers ? tr("请至少添加一个成员", "Add at least one member") : tr("尚未追加本地节点，点击上方按钮添加", "No local members appended yet")}
-              faint size={11.5}
-            />
-          </View>
-        </If>
-      </View>
+      <If when={activeList().length > 0}>
+        <View style={{
+          height: Math.min(p.inModal ? (windowSize().height < 640 ? 200 : 250) : (windowSize().height < 640 ? 210 : 280), activeList().length * 37),
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: colors().border,
+          backgroundColor: colors().surface,
+          overflow: "hidden",
+        }}>
+          <List
+            testID="group-editor-members-list"
+            each={activeList()}
+            keyExtractor={(m: string, idx: number) => `${idx}-${m}`}
+            estimatedItemSize={37}
+            style={{ flex: 1 }}
+            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+          >
+            {(m, i) => reorderRow(m, i, () => activeList().length)}
+          </List>
+        </View>
+      </If>
+      <If when={activeList().length === 0}>
+        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden", padding: 14, alignItems: "center" }}>
+          <Label
+            text={p.form().explicitMembers ? tr("请至少添加一个成员", "Add at least one member") : tr("尚未追加本地节点，点击上方按钮添加", "No local members appended yet")}
+            faint size={11.5}
+          />
+        </View>
+      </If>
     </If>
 
     <If when={p.inModal && modalTab() === "add"}>
@@ -969,17 +990,21 @@ export function QuickAddNodeModal(p: {
             <Action size="small" quiet label={tr("清空", "None")} onPress={() => selectedIndexes.set(new Set())} />
           </Row>
         </Row>
-        <View style={{ maxHeight: 168, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
-          <Scroll style={{ maxHeight: 168 }}>
-            <Each of={parsedNodes()}>{(node, idx) => <View style={{ borderBottomWidth: 1, borderColor: colors().grid }}>
-              <CheckRow
-                checked={selectedIndexes().has(idx())}
-                onChange={() => toggleIndex(idx())}
-                label={node().name || `${node().type}-${node().server}`}
-                subtitle={`${String(node().type ?? "").toUpperCase()} · ${node().server}:${node().port}`}
-              />
-            </View>}</Each>
-          </Scroll>
+        <View style={{ height: Math.min(168, parsedNodes().length * 48), borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
+          <List
+            each={parsedNodes()}
+            keyExtractor={(node: any, idx: number) => `${idx}-${node.name ?? ""}-${node.server ?? ""}`}
+            estimatedItemSize={48}
+            style={{ flex: 1 }}
+            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+          >
+            {(node, idx) => <CheckRow
+              checked={selectedIndexes().has(idx())}
+              onChange={() => toggleIndex(idx())}
+              label={node().name || `${node().type}-${node().server}`}
+              subtitle={`${String(node().type ?? "").toUpperCase()} · ${node().server}:${node().port}`}
+            />}
+          </List>
         </View>
       </If>
 
@@ -1152,12 +1177,16 @@ export function ProfileProxyManagerModal(p: {
     p.onClose();
   };
 
-  const filteredNodes = () => {
+  const filteredNodes = computed(() => {
     const q = query().trim().toLowerCase();
-    return (model()?.nodes ?? []).filter((n: any) => !q || String(n.name).toLowerCase().includes(q) || String(n.type ?? "").toLowerCase().includes(q) || String(n.server ?? "").toLowerCase().includes(q));
-  };
+    const nodes = model()?.nodes ?? [];
+    if (!q) return nodes;
+    return nodes.filter((n: any) => String(n.name).toLowerCase().includes(q) || String(n.type ?? "").toLowerCase().includes(q) || String(n.server ?? "").toLowerCase().includes(q));
+  });
 
-  const availableMembers = () => {
+  const managerGroups = computed(() => model()?.groups ?? []);
+
+  const availableMembers = computed(() => {
     const m = model();
     if (!m) return [];
     const byName = new Map<string, { name: string; type?: string; local?: boolean }>();
@@ -1165,6 +1194,17 @@ export function ProfileProxyManagerModal(p: {
     for (const g of m.groups ?? []) if (!g.deleted && !byName.has(g.name)) byName.set(g.name, { name: g.name, type: g.type });
     for (const name of m.availableNames ?? m.options ?? []) if (!byName.has(name)) byName.set(name, { name });
     return [...byName.values()];
+  });
+
+  const maxNodesListHeight = () => windowSize().height < 640 ? 185 : 300;
+  const maxGroupsListHeight = () => windowSize().height < 640 ? 225 : 340;
+  const nodesListHeight = () => {
+    const count = filteredNodes().length;
+    return count > 0 ? Math.min(maxNodesListHeight(), count * 56) : 190;
+  };
+  const groupsListHeight = () => {
+    const count = managerGroups().length;
+    return count > 0 ? Math.min(maxGroupsListHeight(), count * 56) : 190;
   };
 
   const inDetail = () => !!editingNode() || !!editingGroup();
@@ -1202,37 +1242,57 @@ export function ProfileProxyManagerModal(p: {
         <Action size="small" icon="plus" label={tr("新增本地节点", "Add local proxy")} onPress={startNewNode} />
       </Row>
       <If when={tab() === "nodes"}>
-        <SearchField value={query()} onChange={(v) => query.set(v)} placeholder={tr("搜索节点名、协议或地址", "Search proxy name, protocol or host")} />
-        <Group>
-          <Each of={filteredNodes()} key={(n: any) => n.localId || n.source || n.name}>{(n) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Row gap={6}>
-                <Label text={n().name} weight={500} lines={1} tooltip={n().name} />
-                <If when={!n().source}><Tag text={tr("自建", "Local")} tone="accent" /></If>
-                <If when={!!n().source && !!n().edited && !n().missing}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
-                <If when={!!n().missing}><Tag text={tr("原节点已下线", "Source missing")} tone="danger" /></If>
-              </Row>
-              <Label text={`${String(n().type ?? "").toUpperCase()} · ${n().server ?? ""}:${n().port ?? ""}`} faint size={11} lines={1} />
-            </View>
-            <If when={!n().source || !!n().edited || !!n().missing || !!model()?.isPureLocal}>
-              <Action size="small" quiet danger={!n().source || !!n().missing || !!model()?.isPureLocal} label={!n().source || !!model()?.isPureLocal ? tr("删除", "Delete") : n().missing ? tr("移除修改", "Remove edit") : tr("恢复", "Reset")} onPress={() => void deleteOrRestoreNode(n())} />
-            </If>
-            <Action size="small" quiet label={tr("编辑", "Edit")} onPress={() => startEditNode(n())} />
-          </GroupRow>}</Each>
+        <SearchField testID="profile-manager-search" value={query()} onChange={(v) => query.set(v)} placeholder={tr("搜索节点名、协议或地址", "Search proxy name, protocol or host")} />
+        <Group style={{ height: nodesListHeight(), overflow: "hidden" }}>
+          <List
+            testID="profile-manager-nodes-list"
+            each={filteredNodes()}
+            keyExtractor={(n: any) => n.localId || n.source || n.name}
+            estimatedItemSize={54}
+            style={{ flex: 1 }}
+            separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+            empty={<Empty icon="search" title={query().trim() ? tr("没有匹配的节点", "No matching proxies") : tr("暂无节点", "No proxies")} description={query().trim() ? tr("试试调整搜索关键词。", "Try another search query.") : tr("点击右上角“新增本地节点”添加。", "Tap Add local proxy to create one.")} />}
+          >
+            {(n) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Row gap={6}>
+                  <Label text={n().name} weight={500} lines={1} tooltip={n().name} />
+                  <If when={!n().source}><Tag text={tr("自建", "Local")} tone="accent" /></If>
+                  <If when={!!n().source && !!n().edited && !n().missing}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
+                  <If when={!!n().missing}><Tag text={tr("原节点已下线", "Source missing")} tone="danger" /></If>
+                </Row>
+                <Label text={`${String(n().type ?? "").toUpperCase()} · ${n().server ?? ""}:${n().port ?? ""}`} faint size={11} lines={1} />
+              </View>
+              <If when={!n().source || !!n().edited || !!n().missing || !!model()?.isPureLocal}>
+                <Action size="small" quiet danger={!n().source || !!n().missing || !!model()?.isPureLocal} label={!n().source || !!model()?.isPureLocal ? tr("删除", "Delete") : n().missing ? tr("移除修改", "Remove edit") : tr("恢复", "Reset")} onPress={() => void deleteOrRestoreNode(n())} />
+              </If>
+              <Action size="small" quiet label={tr("编辑", "Edit")} onPress={() => startEditNode(n())} />
+            </GroupRow>}
+          </List>
         </Group>
       </If>
       <If when={tab() === "groups"}>
-        <Group>
-          <Each of={model()?.groups ?? []} key={(g: any) => g.source || g.name}>{(g) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Row gap={6}>
-                <Label text={g().name} weight={500} lines={1} />
-                <If when={!!g().edited}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
-              </Row>
-              <Label text={`${groupTypeLabel(g().type ?? "")} · ${(g().members ?? []).length} ${tr("成员", "members")}`} faint size={11} />
-            </View>
-            <Action size="small" quiet label={tr("编辑", "Edit")} onPress={() => startEditGroup(g())} />
-          </GroupRow>}</Each>
+        <Group style={{ height: groupsListHeight(), overflow: "hidden" }}>
+          <List
+            testID="profile-manager-groups-list"
+            each={managerGroups()}
+            keyExtractor={(g: any) => g.source || g.name}
+            estimatedItemSize={54}
+            style={{ flex: 1 }}
+            separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+            empty={<Empty icon="proxies" title={tr("暂无策略组", "No policy groups")} description={tr("此配置暂无可编辑策略组。", "This profile has no editable groups.")} />}
+          >
+            {(g) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Row gap={6}>
+                  <Label text={g().name} weight={500} lines={1} />
+                  <If when={!!g().edited}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
+                </Row>
+                <Label text={`${groupTypeLabel(g().type ?? "")} · ${(g().members ?? []).length} ${tr("成员", "members")}`} faint size={11} />
+              </View>
+              <Action size="small" quiet label={tr("编辑", "Edit")} onPress={() => startEditGroup(g())} />
+            </GroupRow>}
+          </List>
         </Group>
       </If>
     </If>

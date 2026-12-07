@@ -1,4 +1,4 @@
-import { colorScheme, List, Scroll, Text, View, signal, windowSize } from "nsh";
+import { colorScheme, computed, List, Scroll, Text, View, signal, windowSize } from "nsh";
 import { Button } from "nsh/base";
 import { colors } from "./theme";
 import { tr } from "./i18n";
@@ -6,8 +6,16 @@ import { nativeCall } from "./client";
 import { Action, Empty, Heading, Icon, IconButton, Label, Modal, Panel, Row, SearchField, TYPE, fmtBytes, fmtTime } from "./ui";
 import type { PageProps } from "./types";
 
+const EMPTY_CONNECTIONS: any[] = [];
+
+function connectionMatchesNormalized(c: any, q: string): boolean {
+  return [c.host,c.process,c.processPath,c.source,c.destination,c.rule,c.rulePayload,c.chain,...(c.chains??[])].join(" ").toLowerCase().includes(q);
+}
+
 export function connectionMatches(c:any,query:string):boolean {
-  return [c.host,c.process,c.processPath,c.source,c.destination,c.rule,c.rulePayload,c.chain,...(c.chains??[])].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const q=query.trim().toLowerCase();
+  if(!q) return true;
+  return connectionMatchesNormalized(c,q);
 }
 
 const query=signal(""),selected=signal<any|null>(null),confirm=signal(false),paused=signal(false),frozen=signal<any[]>([]);
@@ -45,9 +53,9 @@ function DetailSection(p:{title:string;children?:any}) {
 }
 
 export function ConnectionsPage(p:PageProps) {
-  const all=()=>paused()?frozen():p.snapshot().connections??[];
-  const filtered=()=>all().filter((c:any)=>connectionMatches(c,query()));
-  const details=()=>all().find((c:any)=>c.id===selected()?.id)??selected();
+  const all=computed(()=>paused()?frozen():(p.snapshot().connections??EMPTY_CONNECTIONS));
+  const filtered=computed(()=>{if(!query().trim())return all();const q=query().trim().toLowerCase();return all().filter((c:any)=>connectionMatchesNormalized(c,q));});
+  const details=computed(()=>{const sel=selected();if(!sel)return null;return all().find((c:any)=>c.id===sel.id)??sel;});
   const sideDetail=()=>!!selected()&&wide();
   const showRouteColumn=()=>!sideDetail()&&windowSize().width>=960;
   const copy=()=>void p.run("copy-connection",()=>nativeCall("desktop.clipboard.write",{text:JSON.stringify(details(),null,2)}));

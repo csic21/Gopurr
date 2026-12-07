@@ -1,4 +1,4 @@
-import { effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
+import { computed, effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
 import type { PageProps } from './types';
 import { Action, Column, Empty, Feedback, Field, Heading, Label, Modal, Panel, Row, SearchField, Select, Tabs, Toggle, TYPE } from './ui';
 import { colors } from './theme';
@@ -9,7 +9,18 @@ import { FeatureEditor, SaveBar, splitLines } from './settings';
 
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v));
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
-export function filterRules(rules:any[],query:string,target:string){const q=query.trim().toLowerCase();return rules.map((rule,index)=>({rule,index})).filter(({rule})=>(!target||String(rule.adapter??rule.Adapter)===target)&&(!q||[rule.type??rule.Type,rule.payload??rule.Payload,rule.adapter??rule.Adapter].join(' ').toLowerCase().includes(q)));}
+const EMPTY_ARRAY: any[] = [];
+export function filterRules(rules:any[],query:string,target:string){
+  const q=query.trim().toLowerCase();
+  const out:{rule:any;index:number}[]=[];
+  for(let index=0;index<rules.length;index++){
+    const rule=rules[index];
+    if(target&&String(rule.adapter??rule.Adapter)!==target)continue;
+    if(q&&![rule.type??rule.Type,rule.payload??rule.Payload,rule.adapter??rule.Adapter].join(' ').toLowerCase().includes(q))continue;
+    out.push({rule,index});
+  }
+  return out;
+}
 export function composeRule(kind:string,value:string,target:string){if(!value.trim()||!target.trim()||[kind,value,target].some(v=>/[,\r\n]/.test(v)))throw Error(tr('匹配值与出口不能为空，也不能包含逗号或换行','Value and target are required and cannot contain commas or newlines'));return `${kind},${value.trim()},${target.trim()}`;}
 
 const compact=()=>windowSize().height<660||windowSize().width<960;
@@ -29,9 +40,9 @@ function Card(p:{children?:any;style?:any}) { return <Panel padding={0} gap={0} 
 
 export function RulesPage(p:PageProps){
   watchDesktopDraft('rules',()=>extra()!==extraBase()||yaml()!==yamlBase()||JSON.stringify(apps())!==appsBase()||!!appEdit()||!!value().trim()||libraryOpen()&& (JSON.stringify(library())!==libraryBase()||JSON.stringify(ids())!==idsBase()||templateName()!==(library().find(v=>v.id===templateID())?.name??'')||templateYAML()!==(library().find(v=>v.id===templateID())?.yaml??''))||[...drafts.entries()].some(([id,v])=>id!==loadedScope&&(v.extra!==v.extraBase||v.yaml!==v.yamlBase)));
-  const profiles=()=>p.snapshot().profiles??[];const rules=()=>p.snapshot().effectiveRules??[];
-  const groups=()=>[...new Set<string>(['DIRECT','REJECT',...(p.snapshot().groups??[]).map((v:any)=>v.name),...rules().map((v:any)=>v.adapter??v.Adapter).filter(Boolean)])];
-  const visible=()=>filterRules(rules(),query(),adapter());
+  const profiles=computed(()=>p.snapshot().profiles??EMPTY_ARRAY);const rules=computed(()=>p.snapshot().effectiveRules??EMPTY_ARRAY);
+  const groups=computed(()=>[...new Set<string>(['DIRECT','REJECT',...(p.snapshot().groups??EMPTY_ARRAY).map((v:any)=>v.name),...rules().map((v:any)=>v.adapter??v.Adapter).filter(Boolean)])]);
+  const visible=computed(()=>filterRules(rules(),query(),adapter()));
   async function loadScope(id:string){const current=++seq;loading.set(true);err.set('');notice.set('');try{const s=await p.call<any>('desktop.snapshot',{page:'rules',scopeId:id});if(current!==seq)return;scopeData.set(s);const cached=drafts.get(id);extra.set(cached?.extra??(s.scope?.extraRules??[]).join('\n'));yaml.set(cached?.yaml??s.scope?.mergeYaml??'');extraBase.set(cached?.extraBase??extra());yamlBase.set(cached?.yamlBase??yaml());}catch(e){if(current===seq)err.set(message(e));}finally{if(current===seq)loading.set(false);}}
   effect(()=>{const id=scope();if(id===loadedScope)return;if(loadedScope!=='\u0000')drafts.set(loadedScope,{extra:extra(),yaml:yaml(),extraBase:extraBase(),yamlBase:yamlBase()});loadedScope=id;void loadScope(id);});
   effect(()=>{if(appsReady()||!p.snapshot().appRules)return;apps.set(copy(p.snapshot().appRules??[]));appsBase.set(JSON.stringify(apps()));appsReady.set(true);});
@@ -48,8 +59,8 @@ export function RulesPage(p:PageProps){
   const currentLibrary=()=>{if(!templateDirty())return library();if(!templateName().trim())throw Error(tr('请输入模板名称','Enter a template name'));const id=templateID()||`template-${Date.now().toString(16)}-${Math.random().toString(16).slice(2,10)}`;return [...library().filter(v=>v.id!==id),{id,name:templateName().trim(),yaml:templateYAML()}];};
   const closeLibrary=()=>{if(JSON.stringify(library())!==libraryBase()||JSON.stringify(ids())!==idsBase()||templateDirty())libraryClose.set(true);else libraryOpen.set(false);};
   const scopeName=()=>scope()?profiles().find((v:any)=>v.id===scope())?.name??scope():tr('全局','Global');
-  const selectedCatalog=()=>catalog().filter(v=>[v.name,v.path,v.executable].join(' ').toLowerCase().includes(pickerQuery().toLowerCase()));
-  const filteredApps=()=>apps().map((rule,index)=>({rule,index})).filter(({rule})=>[rule.application?.name,rule.application?.path,rule.target].join(' ').toLowerCase().includes(appQuery().toLowerCase()));
+  const selectedCatalog=computed(()=>{const list=catalog();const q=pickerQuery().toLowerCase();if(!q)return list;return list.filter(v=>[v.name,v.path,v.executable].join(' ').toLowerCase().includes(q));});
+  const filteredApps=computed(()=>{const list=apps();const q=appQuery().toLowerCase();const out:{rule:any;index:number}[]=[];for(let index=0;index<list.length;index++){const rule=list[index];if(q&&![rule.application?.name,rule.application?.path,rule.target].join(' ').toLowerCase().includes(q))continue;out.push({rule,index});}return out;});
   return <View style={{flex:1}}>
     <View style={{paddingHorizontal:PAD(),paddingTop:compact()?10:20,paddingBottom:12,gap:compact()?10:14}}>
       <Heading title={tr('规则','Rules')} description={rules().length+' '+tr('条生效 · 按顺序匹配，命中即停','active rules · first matching rule wins')}/>

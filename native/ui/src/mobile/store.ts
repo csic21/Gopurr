@@ -26,6 +26,7 @@ export const query = signal("");
 export const nodeFilterLocalOnly = signal(false);
 export const toast = signal("");
 export const sheetDismissSeq = signal(0);
+export const liveDelays = signal<Record<string, number>>({});
 
 // Proxy editor cache (loaded on demand when browsing Nodes or editing a specific profile)
 export const proxyEditorData = signal<ProxyEditorPayload | null>(null);
@@ -39,6 +40,62 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let connectionGeneration = 0;
 let isPreviewMode = false;
 const sessionListeners = new Set<(next: AndroidSession) => void>();
+let pendingDelays: Record<string, number> = {};
+let hasPendingDelays = false;
+let pendingDelayTimer: ReturnType<typeof setTimeout> | undefined;
+let liveDelayEpoch = 0;
+let touchedDuringGroupsFetch: Set<string> | null = null;
+
+function clearPendingDelayTimer(): void {
+  if (pendingDelayTimer !== undefined) {
+    clearTimeout(pendingDelayTimer);
+    pendingDelayTimer = undefined;
+  }
+}
+
+export function flushLiveDelays(): void {
+  clearPendingDelayTimer();
+  if (!hasPendingDelays) return;
+  const chunk = pendingDelays;
+  pendingDelays = {};
+  hasPendingDelays = false;
+  for (const name in chunk) touchedDuringGroupsFetch?.add(name);
+  liveDelays.set({ ...liveDelays(), ...chunk });
+}
+
+export function discardPendingDelays(): void {
+  clearPendingDelayTimer();
+  pendingDelays = {};
+  hasPendingDelays = false;
+}
+
+export function resetLiveDelays(): void {
+  liveDelayEpoch++;
+  discardPendingDelays();
+  if (Object.keys(liveDelays()).length > 0) liveDelays.set({});
+}
+
+function setLiveDelayImmediate(name: string, delay: number): void {
+  if (hasPendingDelays && Object.prototype.hasOwnProperty.call(pendingDelays, name)) {
+    delete pendingDelays[name];
+  }
+  touchedDuringGroupsFetch?.add(name);
+  const current = liveDelays();
+  if (current[name] === delay) return;
+  liveDelays.set({ ...current, [name]: delay });
+}
+
+function queueLiveDelay(name: string, delay: number): void {
+  pendingDelays[name] = delay;
+  hasPendingDelays = true;
+  touchedDuringGroupsFetch?.add(name);
+  if (pendingDelayTimer === undefined) {
+    pendingDelayTimer = setTimeout(() => {
+      pendingDelayTimer = undefined;
+      flushLiveDelays();
+    }, 80);
+  }
+}
 
 export const activeProfile = () => profiles().find(p => p.id === status()?.activeProfile);
 export const visibleGroups = () => groups().filter(g => !g.hidden && (status()?.mode === "global" ? g.name === "GLOBAL" : g.name !== "GLOBAL"));
@@ -53,7 +110,14 @@ export const meshTunnel = () => !!session()?.meshTunnel;
 export const awaitingMeshPermission = () => !!session()?.awaitingMeshPermission;
 export const meshAvailable = () => !!status()?.mesh?.managed || !!status()?.mesh?.running;
 export const vpnActive = () => (androidHost() ? !!session()?.connected : false) || !!status()?.tun;
-export const mutationBusy = () => !!status()?.busy || Object.entries(tasks()).some(([k, v]) => v && !k.startsWith("delay") && k !== "connection" && k !== "diagnostics");
+export const mutationBusy = () => {
+  if (status()?.busy) return true;
+  const current = tasks();
+  for (const k in current) {
+    if (current[k] && !k.startsWith("delay") && k !== "connection" && k !== "diagnostics") return true;
+  }
+  return false;
+};
 export const busy = () => Object.keys(tasks()).find(k => tasks()[k]) ?? "";
 export function message(value: unknown): string { return value instanceof Error ? value.message : String(value); }
 
@@ -114,7 +178,11 @@ export function openProxiesFilteredLocal(): void {
 
 export function acceptStatus(next: Status) {
   if (next.apiVersion !== 1) throw new Error(tr("内核接口版本不兼容，请使用配套应用。", "The engine API is incompatible. Use the matching app build."));
+  const prev = status();
+  const profileChanged = !!prev && prev.activeProfile !== next.activeProfile;
+  const stopped = !!prev && prev.running && !next.running;
   status.set(next); loaded.set(true);
+  if (profileChanged || stopped) resetLiveDelays();
 }
 
 export async function refreshStatus(): Promise<void> {
@@ -135,13 +203,57 @@ export async function refreshLists(): Promise<void> {
   try { await listsRequest; } finally { listsRequest = undefined; }
 }
 
+function reconcileLiveDelays(nextGroups: Group[], touched: Set<string>): void {
+  const cur = liveDelays();
+  const keys = Object.keys(cur);
+  if (!keys.length) return;
+  if (!status()?.running) {
+    discardPendingDelays();
+    liveDelays.set({});
+    return;
+  }
+  const serverDelays = new Map<string, number | undefined>();
+  for (const g of nextGroups) {
+    for (const m of g.members) {
+      if (!serverDelays.has(m.name) || (serverDelays.get(m.name) === undefined && m.delay !== undefined)) {
+        serverDelays.set(m.name, m.delay);
+      }
+    }
+  }
+  let changed = false;
+  const next: Record<string, number> = {};
+  for (const name of keys) {
+    if (!serverDelays.has(name)) {
+      changed = true;
+      continue;
+    }
+    const serverDelay = serverDelays.get(name);
+    if (touched.has(name) || serverDelay === undefined) {
+      next[name] = cur[name];
+    } else {
+      changed = true;
+    }
+  }
+  if (changed) liveDelays.set(next);
+}
+
 export async function refreshGroups(): Promise<void> {
   if (groupsRequest) return groupsRequest;
   groupsRequest = (async () => {
+    const startEpoch = liveDelayEpoch;
+    const touched = new Set<string>();
+    touchedDuringGroupsFetch = touched;
     try {
       const result = await call<{ groups: Group[]; incomplete?: boolean }>("proxies.groups");
       groups.set(result.groups); groupsIncomplete.set(!!result.incomplete);
-    } catch (value) { groups.set([]); groupsIncomplete.set(false); throw value; }
+      if (liveDelayEpoch === startEpoch) reconcileLiveDelays(result.groups, touched);
+    } catch (value) {
+      groups.set([]); groupsIncomplete.set(false);
+      resetLiveDelays();
+      throw value;
+    } finally {
+      if (touchedDuringGroupsFetch === touched) touchedDuringGroupsFetch = null;
+    }
   })();
   try { await groupsRequest; } finally { groupsRequest = undefined; }
 }
@@ -278,6 +390,7 @@ export async function switchProfile(id: string, options: { name?: string; reconn
           throw new Error(tr("当前 VPN 尚未断开，已中止切换。", "VPN is still connected. Profile switch cancelled."));
         }
         acceptStatus(await call<Status>("profiles.activate", { id }));
+        resetLiveDelays();
         await refreshLists();
         const reconnected = await androidCall<AndroidSession>("android.connect");
         acceptSession(reconnected);
@@ -296,12 +409,14 @@ export async function switchProfile(id: string, options: { name?: string; reconn
       acceptStatus(await call<Status>("profiles.activate", { id }));
       const started = await call<Status>("engine.start");
       acceptStatus(started);
+      resetLiveDelays();
       await refreshLists();
       showToast(label ? tr(`已切换到「${label}」`, `Switched to "${label}"`) : tr("已切换配置", "Profile switched"));
       haptic("confirm");
       return;
     }
     acceptStatus(await call<Status>("profiles.activate", { id }));
+    resetLiveDelays();
     await refreshLists();
     showToast(label ? tr(`已切换到「${label}」`, `Switched to "${label}"`) : tr("已切换配置", "Profile switched"));
     haptic("confirm");
@@ -349,34 +464,27 @@ export async function changeMode(mode: "rule" | "global" | "direct") {
   await action("mode", async () => { acceptStatus(await call<Status>("engine.mode", { mode })); });
 }
 
-function patchMemberDelay(name: string, delay: number) {
-  const current = groups();
-  if (!current.length) return;
-  let changed = false;
-  const next = current.map(g => {
-    let groupChanged = false;
-    const nextMembers = g.members.map(m => {
-      if (m.name !== name) return m;
-      groupChanged = true;
-      changed = true;
-      return { ...m, delay };
-    });
-    return groupChanged ? { ...g, members: nextMembers } : g;
-  });
-  if (changed) groups.set(next);
-}
-
-export async function testNodeDelay(name: string): Promise<number | null> {
+export async function testNodeDelay(
+  name: string,
+  options?: { buffered?: boolean; isCancelled?: () => boolean },
+): Promise<number | null> {
   const key = `delay-${name}`;
   if (tasks()[key]) return null;
+  const epoch = liveDelayEpoch;
   tasks.set({ ...tasks(), [key]: true });
   try {
     const res = await call<{ name?: string; delay?: number }>("proxies.delay", { name });
     const delay = typeof res?.delay === "number" ? res.delay : 0;
-    patchMemberDelay(name, delay);
+    if (epoch === liveDelayEpoch && !options?.isCancelled?.()) {
+      if (options?.buffered) queueLiveDelay(name, delay);
+      else setLiveDelayImmediate(name, delay);
+    }
     return delay;
   } catch {
-    patchMemberDelay(name, 0);
+    if (epoch === liveDelayEpoch && !options?.isCancelled?.()) {
+      if (options?.buffered) queueLiveDelay(name, 0);
+      else setLiveDelayImmediate(name, 0);
+    }
     return 0;
   } finally {
     const next = { ...tasks() };
@@ -387,8 +495,11 @@ export async function testNodeDelay(name: string): Promise<number | null> {
 
 export async function testMember(name: string) {
   await action(`delay-${name}`, async () => {
+    const epoch = liveDelayEpoch;
     const res = await call<{ name?: string; delay?: number }>("proxies.delay", { name });
-    if (typeof res?.delay === "number") patchMemberDelay(name, res.delay);
+    if (epoch === liveDelayEpoch && typeof res?.delay === "number") {
+      setLiveDelayImmediate(name, res.delay);
+    }
   });
 }
 
@@ -443,6 +554,7 @@ export function startMobileStore(preview = false) {
   cleanup(() => {
     connectionGeneration++;
     clearTimeout(toastTimer);
+    discardPendingDelays();
     sessionListeners.clear();
   });
 }

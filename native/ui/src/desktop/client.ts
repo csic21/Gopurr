@@ -33,12 +33,28 @@ export async function call<T=any>(method:string,params:any={}):Promise<T> {
   return reply.result as T;
 }
 
+export function knownSnapshotRevisions(current: DesktopSnapshot | null | undefined, requestedPage: Page): Record<string, string> | undefined {
+  const revisions = current?.revisions;
+  if (!current || !revisions || typeof revisions !== "object") return undefined;
+  let known: Record<string, string> | undefined;
+  for (const [key, rev] of Object.entries(revisions)) {
+    if (typeof rev !== "string" || !rev) continue;
+    if (!Object.prototype.hasOwnProperty.call(current, key) || current[key] === undefined) continue;
+    if (requestedPage === "proxies" && key === "groups" && rev.startsWith("slim:")) continue;
+    if (!known) known = {};
+    known[key] = rev;
+  }
+  return known;
+}
+
 export async function refresh():Promise<void> {
   if(refreshing) return;
   refreshing=true;
   try {
     const requestedPage=page();
-    const next=await call<DesktopSnapshot>("desktop.snapshot",{page:requestedPage,scopeId});
+    const known=knownSnapshotRevisions(state(),requestedPage);
+    const params=known?{page:requestedPage,scopeId,known}:{page:requestedPage,scopeId};
+    const next=await call<DesktopSnapshot>("desktop.snapshot",params);
     if(next.apiVersion!==2) throw new Error("The desktop service and UI versions do not match.");
     // Object identities survive a JSON round trip only through this merge;
     // unchanged rows and controls then remain the same NSH nodes.
