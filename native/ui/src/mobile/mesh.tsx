@@ -129,6 +129,7 @@ export interface PendingClipboardFile {
   fileName?: string;
   mime?: string;
   expiresAt: string;
+  ready?: boolean;
 }
 
 export interface ClipboardStatus {
@@ -1123,8 +1124,8 @@ export function MeshPage(props: { onBack: () => void }) {
           <View style={{ paddingHorizontal: 2 }}>
             <Label
               text={tr(
-                "支持文本、图片与最高 500 MiB 文件（对方复制文件后仅在点击保存/粘贴时按需传输）：文本/图片自动尝试后台同步，收到文件可点通知保存到 Download/Gopurr，也可在系统「分享」中发任意文件。",
-                "Supports text, images, and files up to 500 MiB (transferred on demand when saved or pasted): tap file notifications to save to Download/Gopurr, or Share any file to Gopurr."
+                "支持文本、图片与最高 500 MiB 文件（文件在后台接收完成后可直接粘贴）：文本/图片自动尝试后台同步，收到文件可点通知保存到 Download/Gopurr，也可在系统「分享」中发任意文件。",
+                "Supports text, images, and files up to 500 MiB (files become pasteable after background receipt): tap file notifications to save to Download/Gopurr, or Share any file to Gopurr."
               )}
               muted
               size={11.5}
@@ -1139,10 +1140,15 @@ export function MeshPage(props: { onBack: () => void }) {
                 icon="profiles"
                 iconColor={colors().accent}
                 title={clipSnap()!.pendingFile!.fileName || tr("待保存文件", "Pending file")}
-                subtitle={tr(
-                  `来自 ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)}`,
-                  `From ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)}`,
-                )}
+                subtitle={clipSnap()!.pendingFile!.ready
+                  ? tr(
+                    `来自 ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)} · 已接收`,
+                    `From ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)} · Received`,
+                  )
+                  : tr(
+                    `来自 ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)} · 正在接收`,
+                    `From ${clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(clipSnap()!.pendingFile!.size)} · Receiving`,
+                  )}
               >
                 <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
                   <Action

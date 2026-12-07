@@ -42,14 +42,15 @@ type localFileOffer struct {
 }
 
 type pendingFileOffer struct {
-	meta         PendingIncoming
-	offerID      string
-	stagedPath   string
-	timer        *time.Timer
-	seq          uint64
-	bgWG         sync.WaitGroup
-	materialized bool
-	saving       bool
+	meta          PendingIncoming
+	offerID       string
+	stagedPath    string
+	timer         *time.Timer
+	seq           uint64
+	bgWG          sync.WaitGroup
+	materialized  bool
+	materializing bool
+	saving        bool
 }
 
 type Service struct {
@@ -74,17 +75,16 @@ type Service struct {
 	lastActivity    string
 	initErr         string
 
-	nextSeq           uint64
-	tokenSeq          map[string]uint64
-	pending           *pendingBuffer
-	pendingTimer      *time.Timer
-	localOffer        *localFileOffer
-	pendingFile       *pendingFileOffer
-	transferCancel    context.CancelFunc
-	autoStageCancel   context.CancelFunc
-	autoStageMaxBytes int64
-	fileProgress      FileProgress
-	pollWake          chan struct{}
+	nextSeq         uint64
+	tokenSeq        map[string]uint64
+	pending         *pendingBuffer
+	pendingTimer    *time.Timer
+	localOffer      *localFileOffer
+	pendingFile     *pendingFileOffer
+	transferCancel  context.CancelFunc
+	autoStageCancel context.CancelFunc
+	fileProgress    FileProgress
+	pollWake        chan struct{}
 
 	bgWG        sync.WaitGroup
 	bgStop      bool
@@ -130,13 +130,6 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		transport.SetClipboardCallbacks(s.handleInboundConn, s.onPeerRevoked)
 	}
 	return s
-}
-
-func (s *Service) autoStageLimit() int64 {
-	if s.autoStageMaxBytes > 0 {
-		return s.autoStageMaxBytes
-	}
-	return AutoStageFileBytes
 }
 
 // startBackgroundLocked must be called with s.mu held. It refuses new work once
@@ -240,6 +233,7 @@ func (s *Service) Status() Status {
 	var pendingFileCopy *PendingIncoming
 	if s.pendingFile != nil && !s.now().After(s.pendingFile.meta.ExpiresAt) {
 		cp := s.pendingFile.meta
+		cp.Ready = s.pendingFile.materialized || s.pendingFile.stagedPath != ""
 		pendingFileCopy = &cp
 	}
 	return Status{
@@ -928,7 +922,6 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 	entry.timer = time.AfterFunc(ttl, func() {
 		s.DismissPending(tok)
 	})
-	limit := s.autoStageLimit()
 	stageCtx, stageCancel := context.WithCancel(context.Background())
 	s.autoStageCancel = stageCancel
 	s.pendingFile = entry
@@ -938,23 +931,19 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 	s.finishDetachPendingFile(detached, false)
 	_ = ac.WritePlain(encodeAck(true, [32]byte{}, ""))
 
-	var deferredErr error
-	var hasDeferred bool
-	if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-		hasDeferred = true
-		deferredErr = dfc.WriteDeferredFile(meta, func(fetchCtx context.Context) (string, error) {
-			p, _, mime, sz, fetchErr := s.FetchPendingFile(fetchCtx, tok)
-			if fetchErr == nil && p != "" && s.sys.SupportsAutoWatch() {
-				s.scheduleMaterializeFile(stageCtx, entry, p, safeName, mime, sz)
+	if s.sys.SupportsAutoWatch() {
+		// Publish a promise so an early paste cannot leak the previous clipboard
+		// contents. Its fulfillment only reads the already-staged path: paste
+		// targets such as WeCom resolve the promise synchronously on their UI
+		// thread, so network I/O there would beachball the target app.
+		if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			if err := dfc.WriteDeferredFile(meta, func(context.Context) (string, error) {
+				return s.readyStagedPath(entry)
+			}); err != nil {
+				s.logf("deferred file clipboard write failed for %q: %v", safeName, err)
 			}
-			return p, fetchErr
-		})
-		if deferredErr != nil {
-			s.logf("deferred file clipboard write failed for %q: %v", safeName, deferredErr)
 		}
-	}
 
-	if s.sys.SupportsAutoWatch() && (offer.Size <= limit || (hasDeferred && deferredErr != nil)) {
 		s.mu.Lock()
 		shouldStage := !s.closed && s.enabled && s.pendingFile == entry && !entry.saving && stageCtx.Err() == nil
 		if shouldStage {
@@ -968,48 +957,43 @@ func (s *Service) handleInboundFileOffer(peer mesh.Device, ac *AEADConn, raw []b
 				p, _, mime, sz, fetchErr := s.FetchPendingFile(stageCtx, tok)
 				if fetchErr != nil {
 					if stageCtx.Err() == nil {
-						s.logf("auto-stage file %q failed: %v", safeName, fetchErr)
+						s.logf("receive file %q failed: %v", safeName, fetchErr)
+						if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+							dfc.ClearDeferredFile()
+						}
+						s.mu.Lock()
+						if s.pendingFile == entry {
+							s.lastActivity = fmt.Sprintf(localize.Text("接收文件 %s 失败：%s"), safeName, fetchErr.Error())
+						}
+						s.mu.Unlock()
+						s.notify()
 					}
 					return
 				}
 				s.materializeStagedFile(stageCtx, entry, p, safeName, mime, sz)
 			}()
-		} else if hasDeferred && deferredErr == nil {
-			if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-				dfc.ClearDeferredFile()
-			}
-		}
-	} else if hasDeferred && deferredErr == nil {
-		s.mu.Lock()
-		stale := s.closed || !s.enabled || s.pendingFile != entry || stageCtx.Err() != nil
-		s.mu.Unlock()
-		if stale {
-			if dfc, ok := s.sys.(DeferredFileClipboard); ok {
-				dfc.ClearDeferredFile()
-			}
+		} else if dfc, ok := s.sys.(DeferredFileClipboard); ok {
+			dfc.ClearDeferredFile()
 		}
 	}
 	s.notify()
 }
 
-func (s *Service) scheduleMaterializeFile(ctx context.Context, entry *pendingFileOffer, stagePath, safeName, mimeType string, size int64) {
-	if ctx.Err() != nil || stagePath == "" {
-		return
-	}
+var errFileNotReady = errors.New("file is still being received")
+
+func (s *Service) readyStagedPath(entry *pendingFileOffer) (string, error) {
 	s.mu.Lock()
-	shouldRun := !s.closed && s.enabled && s.pendingFile == entry && !entry.saving && !entry.materialized && ctx.Err() == nil
-	if shouldRun {
-		shouldRun = s.startBackgroundLocked(entry)
+	if s.closed || s.pendingFile != entry || entry.stagedPath == "" {
+		s.mu.Unlock()
+		return "", errFileNotReady
 	}
+	path := entry.stagedPath
 	s.mu.Unlock()
-	if !shouldRun {
-		return
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", errFileNotReady
 	}
-	go func() {
-		defer entry.bgWG.Done()
-		defer s.bgWG.Done()
-		s.materializeStagedFile(ctx, entry, stagePath, safeName, mimeType, size)
-	}()
+	return path, nil
 }
 
 func (s *Service) materializeStagedFile(ctx context.Context, entry *pendingFileOffer, stagePath, safeName, mimeType string, size int64) {
@@ -1029,11 +1013,11 @@ func (s *Service) materializeStagedFile(ctx context.Context, entry *pendingFileO
 	}
 
 	s.mu.Lock()
-	if ctx.Err() != nil || s.closed || !s.enabled || s.pendingFile != entry || entry.saving || entry.materialized || s.now().After(entry.meta.ExpiresAt) {
+	if ctx.Err() != nil || s.closed || !s.enabled || s.pendingFile != entry || entry.saving || entry.materializing || entry.materialized || s.now().After(entry.meta.ExpiresAt) {
 		s.mu.Unlock()
 		return
 	}
-	entry.materialized = true
+	entry.materializing = true
 	s.lastAppliedHash = fp
 	s.lastAppliedAt = s.now()
 	s.mu.Unlock()
@@ -1050,7 +1034,20 @@ func (s *Service) materializeStagedFile(ctx context.Context, entry *pendingFileO
 		SHA256:   fp,
 	}); writeErr != nil {
 		s.logf("write staged file %q to clipboard failed: %v", safeName, writeErr)
+		s.mu.Lock()
+		if s.pendingFile == entry {
+			entry.materializing = false
+		}
+		s.mu.Unlock()
+		return
 	}
+	s.mu.Lock()
+	if s.pendingFile == entry {
+		entry.materializing = false
+		entry.materialized = true
+	}
+	s.mu.Unlock()
+	s.notify()
 }
 
 func (s *Service) handleInboundFilePull(peer mesh.Device, conn net.Conn, ac *AEADConn, raw []byte) {

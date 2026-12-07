@@ -167,7 +167,7 @@ export function MeshPage(p:PageProps){
         <Group>
           <InfoRow icon="copy" active={!!clip().enabled} tone="success"
             title={tr('共享剪贴板','Clipboard sharing')}
-            description={tr('开启后，同组网内同样开启此开关的 Gopurr 设备自动互通；支持纯文本、图片与最高 500 MiB 文件（粘贴/保存时按需加密传输），不保留历史记录','When enabled, syncs automatically with mesh devices that turn this on; supports text, images, and files up to 500 MiB (transferred on demand when pasted or saved), zero history')}>
+            description={tr('开启后，同组网内同样开启此开关的 Gopurr 设备自动互通；支持纯文本、图片与最高 500 MiB 文件（文件在后台接收完成后可直接粘贴），不保留历史记录','When enabled, syncs automatically with mesh devices that turn this on; supports text, images, and files up to 500 MiB (files become pasteable after background receipt), zero history')}>
             <Toggle testID="mesh-clipboard-enable" checked={!!clip().enabled} disabled={busy()||(!s().running&&!clip().enabled)}
               onChange={enabled=>void work(async()=>{await p.call('desktop.clipboard.enable',{enabled});})}/>
           </InfoRow>
@@ -178,7 +178,9 @@ export function MeshPage(p:PageProps){
           <Group>
             <InfoRow icon="profiles" active tone="accent"
               title={clip().pendingFile.fileName||tr('待接收文件','Incoming file')}
-              description={tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 可直接粘贴，或保存到 Downloads/Gopurr`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Paste directly or save to Downloads/Gopurr`)}>
+              description={clip().pendingFile.ready
+                ?tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 已就绪，可直接粘贴，或保存到 Downloads/Gopurr`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Ready to paste, or save to Downloads/Gopurr`)
+                :tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 正在接收，完成后可直接粘贴`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Receiving; paste becomes available when ready`)}>
               <Row gap={8} style={{flexShrink:0}}>
                 <Action testID="mesh-clip-save-file" primary label={tr('保存到下载','Save to Downloads')} disabled={busy()}
                   onPress={()=>void work(async()=>{const res=await p.call<any>('desktop.clipboard.saveFile',{token:clip().pendingFile.token});notice.set(tr(`已保存：${res.savedPath||res.fileName}`,`Saved: ${res.savedPath||res.fileName}`));})}/>

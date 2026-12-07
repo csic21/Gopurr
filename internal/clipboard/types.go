@@ -18,11 +18,11 @@ const (
 	MIMEImage = "image/png"
 	MIMEFile  = "application/octet-stream"
 
-	MaxTextBytes       = 1 << 20   // 1 MiB
-	MaxImageBytes      = 10 << 20  // 10 MiB
-	MaxFileBytes int64 = 500 << 20 // 500 MiB
-	MaxImageDim        = 8192
-	MaxImagePixels     = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
+	MaxTextBytes         = 1 << 20   // 1 MiB
+	MaxImageBytes        = 10 << 20  // 10 MiB
+	MaxFileBytes   int64 = 500 << 20 // 500 MiB
+	MaxImageDim          = 8192
+	MaxImagePixels       = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
 
 	PendingTTL     = 60 * time.Second
 	FileOfferTTL   = 10 * time.Minute
@@ -100,6 +100,7 @@ type PendingIncoming struct {
 	FileName     string    `json:"fileName,omitempty"`
 	MIME         string    `json:"mime,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+	Ready        bool      `json:"ready,omitempty"`
 }
 
 // FileProgress reports active or recently completed on-demand file pull state.
@@ -131,8 +132,8 @@ type SystemClipboard interface {
 }
 
 // DeferredFileClipboard is optionally implemented by desktop SystemClipboard
-// providers to register an on-demand pasteboard promise without downloading
-// file bytes until the user actually pastes.
+// providers to publish a file promise immediately. Fulfillment must never do
+// network I/O: paste targets resolve it synchronously on their UI thread.
 type DeferredFileClipboard interface {
 	WriteDeferredFile(meta PendingIncoming, fetch func(context.Context) (string, error)) error
 	ClearDeferredFile()

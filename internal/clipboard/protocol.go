@@ -19,10 +19,9 @@ import (
 const (
 	protocolVersion = 1
 
-	handshakeMaxFrame  = 4096
-	dataMaxFrame       = MaxImageBytes + 4096
-	StreamChunkBytes   = 256 * 1024
-	AutoStageFileBytes = int64(25 << 20)
+	handshakeMaxFrame = 4096
+	dataMaxFrame      = MaxImageBytes + 4096
+	StreamChunkBytes  = 256 * 1024
 
 	msgClipPush  byte = 1
 	msgClipAck   byte = 2

@@ -234,7 +234,6 @@ func TestMutualOptInTextImageSyncAntiEchoSensitiveAndZeroRetention(t *testing.T)
 	svcA := New(t.TempDir(), trA, sysA, nil)
 	defer svcA.Close()
 	svcB := New(t.TempDir(), trB, sysB, nil)
-	svcB.autoStageMaxBytes = 256 * 1024 // 600 KiB test file exercises lazy > threshold path
 	defer svcB.Close()
 	svcC := New(t.TempDir(), trC, noopSystem{}, nil)
 	defer svcC.Close()
@@ -407,7 +406,6 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	svcA := New(t.TempDir(), trA, sysA, nil)
 	defer svcA.Close()
 	svcB := New(t.TempDir(), trB, sysB, nil)
-	svcB.autoStageMaxBytes = 256 * 1024 // 600 KiB test file exercises lazy > threshold path
 	defer svcB.Close()
 
 	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
@@ -422,7 +420,7 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		sysB.mu.Lock()
-		hasOffer := sysB.deferredMeta != nil
+		hasOffer := len(sysB.writes) > 0
 		sysB.mu.Unlock()
 		if hasOffer {
 			break
@@ -431,20 +429,19 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	}
 	sysB.mu.Lock()
 	meta := sysB.deferredMeta
-	fetchFn := sysB.deferredFetch
+	writesCopy := append([]Payload(nil), sysB.writes...)
 	sysB.mu.Unlock()
-	if meta == nil || fetchFn == nil || meta.Kind != KindFile || meta.FileName != "report.bin" || meta.Size != info.Size() {
-		t.Fatalf("expected deferred file offer on B, got %+v", meta)
+	if meta != nil {
+		t.Fatalf("desktop file paste must not publish a deferred promise, got %+v", meta)
 	}
-	if stB := svcB.Status(); stB.PendingFile == nil || stB.PendingFile.Token != meta.Token {
+	if len(writesCopy) != 1 || writesCopy[0].Kind != KindFile || writesCopy[0].FileName != "report.bin" || writesCopy[0].FileSize != info.Size() {
+		t.Fatalf("expected one real file clipboard write on B, got %+v", writesCopy)
+	}
+	stB := svcB.Status()
+	if stB.PendingFile == nil || stB.PendingFile.Token == "" {
 		t.Fatalf("expected PendingFile in Status, got %+v", stB.PendingFile)
 	}
-
-	// Simulate receiver paste (fetch on demand).
-	stagedPath, err := fetchFn(context.Background())
-	if err != nil {
-		t.Fatalf("on-demand fetch failed: %v", err)
-	}
+	stagedPath := writesCopy[0].FilePath
 	gotBytes, err := os.ReadFile(stagedPath)
 	if err != nil {
 		t.Fatal(err)
@@ -453,21 +450,7 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 		t.Fatal("fetched file sha256 mismatch")
 	}
 
-	// Async post-pull materialization must write the real file path to clipboard.
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		sysB.mu.Lock()
-		nWrites := len(sysB.writes)
-		sysB.mu.Unlock()
-		if nWrites > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	sysB.mu.Lock()
-	writesCopy := append([]Payload(nil), sysB.writes...)
-	sysB.mu.Unlock()
-	if len(writesCopy) != 1 || writesCopy[0].Kind != KindFile || writesCopy[0].FilePath != stagedPath {
+	if writesCopy[0].FilePath != stagedPath {
 		t.Fatalf("expected materialized KindFile write for %q, got %+v", stagedPath, writesCopy)
 	}
 
@@ -475,13 +458,13 @@ func TestLazyFileOfferAndOnDemandPull(t *testing.T) {
 	svcA.mu.Lock()
 	svcA.clearLocalOfferLocked()
 	svcA.mu.Unlock()
-	cachedPath, _, _, _, err := svcB.FetchPendingFile(context.Background(), meta.Token)
+	cachedPath, _, _, _, err := svcB.FetchPendingFile(context.Background(), stB.PendingFile.Token)
 	if err != nil || cachedPath != stagedPath {
 		t.Fatalf("expected cached staged path %s, got %s (%v)", stagedPath, cachedPath, err)
 	}
 
 	// Dismissing cleans up staged file and clears deferred clipboard state.
-	svcB.DismissPending(meta.Token)
+	svcB.DismissPending(stB.PendingFile.Token)
 	if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("expected staged file to be removed on dismiss")
 	}
@@ -648,7 +631,7 @@ func TestAutoStageSmallFileSaveToDownloadsAndReceiveOnlyWatch(t *testing.T) {
 	}
 }
 
-func TestAutoStageDeferredErrorFallbackAndLifecycle(t *testing.T) {
+func TestAutoStageFileLifecycle(t *testing.T) {
 	hub := newFakeMeshHub()
 	trA := hub.add("dev-A", "Mac")
 	trB := hub.add("dev-B", "Win")
@@ -660,23 +643,12 @@ func TestAutoStageDeferredErrorFallbackAndLifecycle(t *testing.T) {
 	}
 
 	sysA := &mockSysClipboard{autoWatch: true}
-	sysB := &mockSysClipboard{
-		autoWatch:        true,
-		writeDeferredErr: errors.New("mock deferred failure"),
-	}
+	sysB := &mockSysClipboard{autoWatch: true}
 
 	svcA := New(t.TempDir(), trA, sysA, nil)
 	defer svcA.Close()
 	svcBDir := t.TempDir()
 	svcB := New(svcBDir, trB, sysB, nil)
-	svcB.autoStageMaxBytes = 64 // smaller than srcData, so auto-stage runs specifically due to deferredErr != nil
-	var logMu sync.Mutex
-	var logs []string
-	svcB.logFn = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, format)
-		logMu.Unlock()
-	}
 	defer svcB.Close()
 
 	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
@@ -704,20 +676,10 @@ func TestAutoStageDeferredErrorFallbackAndLifecycle(t *testing.T) {
 	nWrites := len(sysB.writes)
 	sysB.mu.Unlock()
 	if nWrites != 1 || sysB.writes[0].Kind != KindFile {
-		t.Fatalf("expected fallback auto-stage write on deferred error, got %+v", sysB.writes)
+		t.Fatalf("expected one real file write on receipt, got %+v", sysB.writes)
 	}
-	logMu.Lock()
-	if len(logs) == 0 {
-		logMu.Unlock()
-		t.Fatal("expected deferred error to be logged via logf")
-	}
-	logMu.Unlock()
 
 	// Offer replacement + SetEnabled(false) + Close must cleanly cancel/wait with zero staged files left.
-	sysB.mu.Lock()
-	sysB.writeDeferredErr = nil
-	sysB.mu.Unlock()
-	svcB.autoStageMaxBytes = AutoStageFileBytes
 	if err := svcA.OfferFile(context.Background(), srcPath, "replace-1.bin", "application/octet-stream", false); err != nil {
 		t.Fatal(err)
 	}
