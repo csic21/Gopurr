@@ -1,4 +1,4 @@
-Gopurr 0.6.90 集中优化大配置与高频操作下的响应速度：代理列表、订阅检查、组网状态和 macOS 宿主桥不再重复扫描或串行等待，界面保持可操作。本版同时修正此前未公开的组网访问记录刷新时序，并适配 Windows 文件系统的最终一致性。
+Gopurr 0.6.91 集中优化大配置与高频操作下的响应速度：代理列表、订阅检查、组网状态和 macOS 宿主桥不再重复扫描或串行等待，界面保持可操作。本版同时修正此前未公开的组网访问记录刷新时序，并适配 Windows 文件系统的最终一致性。
 
 - 代理列表：分组与延迟排序一次计算，连续测速结果合并刷新；测速或订阅下载时菜单与其他请求不再排在同一个串行队列后面。
 - 概览与控制台：通过轻量计数接口读取节点与规则数量；内核暂时无响应时显示最近的存活状态和离线分组预览，不阻塞界面。
@@ -9,10 +9,10 @@ Gopurr 0.6.90 集中优化大配置与高频操作下的响应速度：代理列
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.90-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.90-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.90-android-arm64-v8a.apk`。
-- Android x86_64：`gopurr-0.6.90-android-x86_64.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.91-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.91-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.91-android-arm64-v8a.apk`。
+- Android x86_64：`gopurr-0.6.91-android-x86_64.apk`。
 
 也可在应用内检查更新。
 
