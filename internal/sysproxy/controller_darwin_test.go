@@ -108,6 +108,13 @@ func (n *networkFixture) run(name string, args ...string) (string, error) {
 	return "", fmt.Errorf("unexpected operation %s", args[0])
 }
 
+func (n *networkFixture) isOriginal() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	want := newNetworkFixture()
+	return n.proxies == want.proxies && reflect.DeepEqual(n.bypass, want.bypass)
+}
+
 func (n *networkFixture) assertOriginal(t *testing.T) {
 	t.Helper()
 	n.mu.Lock()
@@ -476,4 +483,114 @@ func TestProxyHelperValidatesSocketPeer(t *testing.T) {
 	if err := checkHelperPeer(conn, -1, os.Getpid()+1); err == nil {
 		t.Fatal("accepted wrong pid")
 	}
+}
+
+func TestProxyLeasesReadsProtocolsOnceAndUsesNativeObservers(t *testing.T) {
+	t.Run("restore reads each protocol once without native observers", func(t *testing.T) {
+		n := newNetworkFixture()
+		counts := map[string]int{}
+		var mu sync.Mutex
+		counted := func(name string, args ...string) (string, error) {
+			if len(args) > 0 {
+				mu.Lock()
+				counts[args[0]]++
+				mu.Unlock()
+			}
+			return n.run(name, args...)
+		}
+		l := newProxyLeases("", counted)
+		if l.observe != nil || l.observeService != nil {
+			t.Fatal("fixture command runner unexpectedly wired native observers")
+		}
+		if err := l.enable(7890, nil); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		counts = map[string]int{}
+		mu.Unlock()
+		if err := l.restore(); err != nil {
+			t.Fatal(err)
+		}
+		n.assertOriginal(t)
+		for _, proto := range proxyProtocols {
+			// 1 read for snapshot + 1 read for post-write verify = 2 total (down from 3).
+			if got := counts["-get"+proto+"proxy"]; got != 2 {
+				t.Fatalf("-get%sproxy called %d times during restore, want 2", proto, got)
+			}
+		}
+	})
+
+	t.Run("wired native observers eliminate read subprocesses", func(t *testing.T) {
+		n := newNetworkFixture()
+		var readCalls []string
+		writesOnly := func(name string, args ...string) (string, error) {
+			if name == "route" || (len(args) > 0 && (args[0] == "-listnetworkserviceorder" || strings.HasPrefix(args[0], "-get"))) {
+				readCalls = append(readCalls, name+" "+strings.Join(args, " "))
+				return "", errors.New("unexpected read subprocess")
+			}
+			return n.run(name, args...)
+		}
+		l := &proxyLeases{
+			command: writesOnly,
+			observe: func() (State, error) { return currentUsing(n.run) },
+			observeService: func(svc string) (State, bool) {
+				if svc != "Wi-Fi" {
+					return State{}, false
+				}
+				st, err := currentUsing(n.run)
+				return st, err == nil
+			},
+			services: make(map[string]*proxyLease),
+		}
+		if err := l.enable(7890, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.restore(); err != nil {
+			t.Fatal(err)
+		}
+		n.assertOriginal(t)
+		if len(readCalls) != 0 {
+			t.Fatalf("unexpected read subprocesses: %v", readCalls)
+		}
+	})
+
+	t.Run("stale native verification falls back to command verification", func(t *testing.T) {
+		n := newNetworkFixture()
+		preEnable, err := currentUsing(n.run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enabledSnapshot State
+		l := &proxyLeases{
+			command: n.run,
+			// Return pre-write state even after enable() writes to simulate configd lag.
+			observe: func() (State, error) { return preEnable, nil },
+			// Return the pre-restore (enabled) state even after restore() writes.
+			observeService: func(string) (State, bool) { return enabledSnapshot, true },
+			services:       make(map[string]*proxyLease),
+		}
+		if err := l.enable(7890, nil); err != nil {
+			t.Fatal(err)
+		}
+		enabledSnapshot, err = currentUsing(n.run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.restore(); err != nil {
+			t.Fatal(err)
+		}
+		n.assertOriginal(t)
+	})
+
+	t.Run("nativeObserversFor wiring respects test PATH and privilegedCommand", func(t *testing.T) {
+		obs, obsSvc := nativeObserversFor(privilegedCommand)
+		if obs == nil || obsSvc == nil {
+			t.Fatal("privilegedCommand did not wire native observers")
+		}
+		t.Setenv("PATH", t.TempDir())
+		obs, obsSvc = nativeObserversFor(run)
+		if obs != nil || obsSvc != nil {
+			t.Fatal("run wired native observers when PATH hid system tools")
+		}
+	})
 }

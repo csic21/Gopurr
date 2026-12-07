@@ -254,7 +254,7 @@ func TestServiceBrokerHandoffAdoptExpiryAndLegacyFallback(t *testing.T) {
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		if !n.proxies[0].enabled {
+		if n.isOriginal() {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)

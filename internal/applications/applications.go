@@ -4,18 +4,18 @@ package applications
 import "gopurr/internal/localize"
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Application keeps the bundle and main executable separate: helpers belong to
@@ -47,9 +47,28 @@ func Discover(ctx context.Context) ([]Application, error) {
 }
 
 func scanBundles(ctx context.Context, roots []string) ([]Application, error) {
-	var apps []Application
+	workers := min(runtime.NumCPU(), 8)
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan string, workers*4)
+	results := make([][]Application, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func(slot int) {
+			defer wg.Done()
+			var local []Application
+			for path := range jobs {
+				if app, err := Inspect(ctx, path); err == nil {
+					local = append(local, app)
+				}
+			}
+			results[slot] = local
+		}(w)
+	}
+
 	var failures []error
-	seen := map[string]bool{}
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 			if err := ctx.Err(); err != nil {
@@ -62,10 +81,10 @@ func scanBundles(ctx context.Context, roots []string) ([]Application, error) {
 				return nil
 			}
 			if strings.HasSuffix(strings.ToLower(entry.Name()), ".app") {
-				app, err := Inspect(ctx, path)
-				if err == nil && !seen[app.Path] {
-					seen[app.Path] = true
-					apps = append(apps, app)
+				select {
+				case jobs <- path:
+				case <-ctx.Done():
+					return ctx.Err()
 				}
 				// Never present nested Helper.app bundles as independent apps.
 				if entry.IsDir() {
@@ -84,6 +103,22 @@ func scanBundles(ctx context.Context, roots []string) ([]Application, error) {
 		if err != nil {
 			failures = append(failures, err)
 			break
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if err := ctx.Err(); err != nil && len(failures) == 0 {
+		failures = append(failures, err)
+	}
+
+	var apps []Application
+	seen := map[string]bool{}
+	for _, batch := range results {
+		for _, app := range batch {
+			if !seen[app.Path] {
+				seen[app.Path] = true
+				apps = append(apps, app)
+			}
 		}
 	}
 	sortApplications(apps)
@@ -128,27 +163,19 @@ func Inspect(ctx context.Context, path string) (Application, error) {
 	return Application{Name: filepath.Base(path), Path: path, Executable: path}, nil
 }
 
-func inspectBundle(ctx context.Context, path string) (Application, error) {
+func inspectBundle(_ context.Context, path string) (Application, error) {
 	plistPath := filepath.Join(path, "Contents", "Info.plist")
 	data, err := os.ReadFile(plistPath)
 	if err != nil {
 		return Application{}, fmt.Errorf(localize.Text("无法读取应用信息：%w"), err)
 	}
-	values := map[string]string{}
-	if strings.HasPrefix(string(data), "bplist") {
-		// plutil supports Apple's binary plist format; arguments never pass
-		// through a shell. Discovery itself runs away from the UI thread.
-		data, err = exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "--", plistPath).Output()
+	var executable, displayName, bundleName string
+	if bytes.HasPrefix(data, []byte("bplist")) {
+		info, err := parseBinaryPlistBundleInfo(data)
 		if err != nil {
 			return Application{}, fmt.Errorf(localize.Text("无法解析应用信息：%w"), err)
 		}
-		var doc map[string]any
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return Application{}, err
-		}
-		for key, value := range doc {
-			values[key], _ = value.(string)
-		}
+		executable, displayName, bundleName = info.executable, info.displayName, info.name
 	} else {
 		var doc struct {
 			Dict struct {
@@ -163,11 +190,17 @@ func inspectBundle(ctx context.Context, path string) (Application, error) {
 		}
 		for i := 0; i+1 < len(doc.Dict.Items); i++ {
 			if doc.Dict.Items[i].XMLName.Local == "key" && doc.Dict.Items[i+1].XMLName.Local == "string" {
-				values[doc.Dict.Items[i].Value] = doc.Dict.Items[i+1].Value
+				switch doc.Dict.Items[i].Value {
+				case "CFBundleExecutable":
+					executable = doc.Dict.Items[i+1].Value
+				case "CFBundleDisplayName":
+					displayName = doc.Dict.Items[i+1].Value
+				case "CFBundleName":
+					bundleName = doc.Dict.Items[i+1].Value
+				}
 			}
 		}
 	}
-	executable := values["CFBundleExecutable"]
 	if executable == "" || executable == "." || executable == ".." || strings.ContainsAny(executable, "/\\\r\n") {
 		return Application{}, errors.New(localize.Text("应用缺少有效的主程序"))
 	}
@@ -180,9 +213,9 @@ func inspectBundle(ctx context.Context, path string) (Application, error) {
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = resolved
 	}
-	name := values["CFBundleDisplayName"]
+	name := displayName
 	if name == "" {
-		name = values["CFBundleName"]
+		name = bundleName
 	}
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -193,38 +226,65 @@ func inspectBundle(ctx context.Context, path string) (Application, error) {
 func discoverWindows(ctx context.Context) ([]Application, error) {
 	// Start-menu shortcuts provide installed program names and exact targets,
 	// without guessing that every .exe under Program Files is an application.
-	const script = `$ErrorActionPreference = 'Stop'
-$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$wsh = New-Object -ComObject WScript.Shell
-$roots = @((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))
-$apps = @(foreach ($root in $roots) {
-  if (Test-Path -LiteralPath $root) {
-    Get-ChildItem -LiteralPath $root -Filter *.lnk -Recurse | ForEach-Object {
-      $target = $wsh.CreateShortcut($_.FullName).TargetPath
-      if ($target -and $target.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $target)) {
-        @{ name = $_.BaseName; path = $target; executable = $target }
-      }
-    }
-  }
-})
-ConvertTo-Json -InputObject $apps -Compress`
-	data, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
-	if err != nil {
-		return nil, fmt.Errorf(localize.Text("读取开始菜单失败：%w"), err)
+	var roots []string
+	for _, env := range []string{"ProgramData", "APPDATA"} {
+		if base := os.Getenv(env); base != "" {
+			roots = append(roots, filepath.Join(base, `Microsoft\Windows\Start Menu\Programs`))
+		}
 	}
-	var found []Application
-	if err := json.Unmarshal(data, &found); err != nil {
-		return nil, err
-	}
+	return scanWindowsStartMenu(ctx, roots)
+}
+
+func scanWindowsStartMenu(ctx context.Context, roots []string) ([]Application, error) {
 	var apps []Application
+	var failures []error
 	seen := map[string]bool{}
-	for _, app := range found {
-		key := strings.ToLower(app.Path)
-		if !seen[key] {
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if walkErr != nil {
+				if !errors.Is(walkErr, fs.ErrNotExist) {
+					failures = append(failures, fmt.Errorf(localize.Text("读取 %s：%w"), path, walkErr))
+				}
+				return nil
+			}
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".lnk") {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+			target, err := parseWindowsLNK(data)
+			if err != nil || target == "" {
+				return nil
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Clean(filepath.Join(filepath.Dir(path), target))
+			}
+			if !strings.HasSuffix(strings.ToLower(target), ".exe") {
+				return nil
+			}
+			info, err := os.Stat(target)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			key := strings.ToLower(target)
+			if seen[key] {
+				return nil
+			}
 			seen[key] = true
-			apps = append(apps, app)
+			name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+			apps = append(apps, Application{Name: name, Path: target, Executable: target})
+			return nil
+		})
+		if err != nil {
+			failures = append(failures, err)
+			break
 		}
 	}
 	sortApplications(apps)
-	return apps, nil
+	return apps, errors.Join(failures...)
 }

@@ -107,7 +107,7 @@ func (l *proxyLeases) persist() error {
 }
 
 func loadLeases(path string, command commandRunner) (*proxyLeases, error) {
-	l := &proxyLeases{command: command, services: make(map[string]*proxyLease), journal: path}
+	l := newProxyLeases(path, command)
 	if path == "" {
 		return l, nil
 	}

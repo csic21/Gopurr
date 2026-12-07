@@ -488,8 +488,8 @@ func privilegedCommand(name string, args ...string) (string, error) {
 }
 
 func serveProxyHelper(conn net.Conn, command commandRunner) (result error) {
-	leases := proxyLeases{command: command, services: make(map[string]*proxyLease)}
-	return serveProxySession(conn, &leases)
+	leases := newProxyLeases("", command)
+	return serveProxySession(conn, leases)
 }
 
 func serveProxySession(conn net.Conn, leases *proxyLeases) error {

@@ -75,6 +75,29 @@ func TestNativeProxyObserverMatchesReadOnlySystemCommands(t *testing.T) {
 	}
 }
 
+func TestNativeProxyObserverStateForServiceMatchesReadOnlySystemCommands(t *testing.T) {
+	if got, ok := stateForService(""); ok || got.Supported {
+		t.Fatalf("empty service unexpectedly returned (%+v, %v)", got, ok)
+	}
+	if os.Getenv("GOPURR_TEST_PROXY_OBSERVE") != "1" {
+		t.Skip("opt-in read-only host observation")
+	}
+	want, err := currentUsing(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := stateForService(want.Service)
+	if !ok {
+		t.Fatalf("stateForService(%q) returned false", want.Service)
+	}
+	if got != want {
+		t.Fatal("stateForService and command observations differ")
+	}
+	if _, ok := stateForService("nonexistent-service-zz9"); ok {
+		t.Fatal("unknown service unexpectedly matched")
+	}
+}
+
 // Go's heap accounting cannot see the native temporary objects created by
 // SystemConfiguration. Run this read-only regression with the other host checks.
 func TestNativeProxyObserverReleasesTemporaryObjects(t *testing.T) {
