@@ -45,10 +45,11 @@ type Manager struct {
 	exit           *processExit
 	remote         *Remote
 
-	statusMu     sync.Mutex
-	statusValid  bool
-	statusMeta   statusFileMeta
-	statusCached core.DaemonStatus
+	statusMu           sync.Mutex
+	statusValid        bool
+	statusUsesHandleID bool
+	statusMeta         statusFileMeta
+	statusCached       core.DaemonStatus
 }
 
 type processExit struct {
@@ -197,26 +198,17 @@ func (m *Manager) Status() (core.DaemonStatus, error) {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
 
-	info, err := os.Stat(m.statusPath)
-	if err != nil {
-		m.statusValid = false
-		return core.DaemonStatus{}, err
-	}
-	meta := readStatusFileMeta(info)
-	now := time.Now()
-	modTime := info.ModTime()
-	cacheable := !modTime.After(now) && now.Sub(modTime) >= statusFreshnessWindow
-
-	if cacheable && m.statusValid && m.statusMeta == meta {
-		return m.statusCached, nil
-	}
-
 	f, err := os.Open(m.statusPath)
 	if err != nil {
 		m.statusValid = false
 		return core.DaemonStatus{}, err
 	}
 	openInfo, statErr := f.Stat()
+	if statErr == nil && m.statusValid && statusCacheable(openInfo) &&
+		statusMatchesOpenHandle(f, openInfo, m.statusMeta, m.statusUsesHandleID) {
+		_ = f.Close()
+		return m.statusCached, nil
+	}
 	b, readErr := io.ReadAll(f)
 	_ = f.Close()
 	if statErr != nil {
@@ -235,11 +227,13 @@ func (m *Manager) Status() (core.DaemonStatus, error) {
 	}
 
 	openMeta := readStatusFileMeta(openInfo)
-	openMod := openInfo.ModTime()
-	now = time.Now()
-	if !openMod.After(now) && now.Sub(openMod) >= statusFreshnessWindow {
+	if id, ok := fileIDFromHandle(f); ok {
+		openMeta.fileID = id
+	}
+	if statusCacheable(openInfo) {
 		m.statusValid = true
 		m.statusMeta = openMeta
+		m.statusUsesHandleID = openMeta.fileID != 0
 		m.statusCached = st
 	} else {
 		m.statusValid = false
@@ -247,9 +241,16 @@ func (m *Manager) Status() (core.DaemonStatus, error) {
 	return st, nil
 }
 
+func statusCacheable(info os.FileInfo) bool {
+	modTime := info.ModTime()
+	now := time.Now()
+	return !modTime.After(now) && now.Sub(modTime) >= statusFreshnessWindow
+}
+
 func (m *Manager) invalidateStatusCache() {
 	m.statusMu.Lock()
 	m.statusValid = false
+	m.statusUsesHandleID = false
 	m.statusCached = core.DaemonStatus{}
 	m.statusMu.Unlock()
 }
