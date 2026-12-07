@@ -13,8 +13,12 @@ import (
 )
 
 func nodeFormFromBase(n patch.ProxyNode) *proxyNodeForm {
+	return nodeFormFromBaseWithMode(n, false)
+}
+
+func nodeFormFromBaseWithMode(n patch.ProxyNode, lazyAdvanced bool) *proxyNodeForm {
 	f := &proxyNodeForm{Source: n.Name, Name: n.Name, Server: n.Server, Port: proxyPortText(n.Port)}
-	f.setOptions(n.Options)
+	f.setOptionsWithMode(n.Options, lazyAdvanced)
 	return f
 }
 
@@ -40,6 +44,10 @@ func (f *proxyNodeForm) changeProtocol(previous string) {
 }
 
 func (f *proxyNodeForm) setOptions(options map[string]any) {
+	f.setOptionsWithMode(options, false)
+}
+
+func (f *proxyNodeForm) setOptionsWithMode(options map[string]any, lazyAdvanced bool) {
 	f.originalOptions = patch.MergeProxyOptions(options, nil)
 	options = patch.MergeProxyOptions(options, nil)
 	for key, field := range map[string]*string{"type": &f.Type, "username": &f.Username, "password": &f.Password, "uuid": &f.UUID, "cipher": &f.Cipher} {
@@ -50,22 +58,31 @@ func (f *proxyNodeForm) setOptions(options map[string]any) {
 		delete(options, key)
 	}
 	f.Advanced = ""
-	if len(options) > 0 {
+	f.advancedSeeded = ""
+	f.advancedOptions = options
+	f.advancedHasMap = true
+	if !lazyAdvanced && len(options) > 0 {
 		raw, _ := yaml.Marshal(options)
 		f.Advanced = string(raw)
+		f.advancedSeeded = f.Advanced
 	}
 }
 
 func (f *proxyNodeForm) options() (map[string]any, error) {
-	options := map[string]any{}
-	if strings.TrimSpace(f.Advanced) != "" {
-		decoder := yaml.NewDecoder(strings.NewReader(f.Advanced))
-		if err := decoder.Decode(&options); err != nil {
-			return nil, fmt.Errorf(tr("高级参数须为 YAML 键值映射：%w"), err)
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			return nil, fmt.Errorf("%s", tr("高级参数只接受一个 YAML 文档"))
+	var options map[string]any
+	if f.advancedHasMap && f.Advanced == f.advancedSeeded {
+		options = patch.MergeProxyOptions(f.advancedOptions, nil)
+	} else {
+		options = map[string]any{}
+		if strings.TrimSpace(f.Advanced) != "" {
+			decoder := yaml.NewDecoder(strings.NewReader(f.Advanced))
+			if err := decoder.Decode(&options); err != nil {
+				return nil, fmt.Errorf(tr("高级参数须为 YAML 键值映射：%w"), err)
+			}
+			var extra any
+			if err := decoder.Decode(&extra); err != io.EOF {
+				return nil, fmt.Errorf("%s", tr("高级参数只接受一个 YAML 文档"))
+			}
 		}
 	}
 	if options == nil {

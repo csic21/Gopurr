@@ -311,3 +311,36 @@ func TestHomeLockRefusesSharedRootsWithoutChangingPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRejectsInvalidJSONResponse(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "gp-invalid-json-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "rpc")
+	for _, payload := range []string{"", "not-json", `{"result":`, `{"result":[1,2,]}`, `{"result":123`} {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func(raw string) {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			var req Request
+			_ = json.NewDecoder(c).Decode(&req)
+			_, _ = c.Write([]byte(raw))
+		}(payload)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, callErr := Call(ctx, path, strings.Repeat("x", 64), "ping", nil)
+		cancel()
+		ln.Close()
+		_ = os.Remove(path)
+		if callErr == nil {
+			t.Fatalf("expected error for malformed JSON payload %q", payload)
+		}
+	}
+}

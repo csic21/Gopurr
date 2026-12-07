@@ -406,21 +406,33 @@ func (a *App) webSelect(group, member string) error {
 			break
 		}
 	}
-	var old []core.Conn
-	var snapshotErr error
-	if changed && a.Prefs().CloseOnSwitch {
-		old, snapshotErr = a.k.ConnectionsWithError()
-	}
 	if err := a.k.Select(group, member); err != nil {
 		return err
 	}
-	cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	failed := closeProxyConnections(cleanup, old, group, func(id string) error { return a.k.CloseConnectionContext(cleanup, id) })
-	cancel()
+	var snapshotErr, closeErr error
+	failed := 0
+	if changed && a.Prefs().CloseOnSwitch {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, supported, err := a.k.CloseGroupConnections(cleanup, group)
+		if supported {
+			closeErr = err
+		} else {
+			var old []core.Conn
+			old, snapshotErr = a.k.ConnectionsWithError()
+			failed = closeProxyConnections(cleanup, old, group, func(id string) error { return a.k.CloseConnectionContext(cleanup, id) })
+		}
+		cancel()
+	}
 	runOnMain(func() {
 		a.notice = ""
 		if snapshotErr != nil {
 			a.notice = tr("节点已切换，但无法读取旧连接: ") + snapshotErr.Error()
+		}
+		if closeErr != nil {
+			if a.notice != "" {
+				a.notice += "；"
+			}
+			a.notice += tr("节点已切换，部分旧连接未能断开: ") + closeErr.Error()
 		}
 		if failed != 0 {
 			if a.notice != "" {
@@ -533,6 +545,8 @@ type offlinePreviewCache struct {
 	key           offlinePreviewKey
 	providerFiles []offlineProviderStat
 	groups        []remote.Group
+	fullRev       string
+	slimRev       string
 }
 
 func cloneRemoteGroups(in []remote.Group) []remote.Group {
@@ -557,6 +571,51 @@ func cloneRemoteGroups(in []remote.Group) []remote.Group {
 	return out
 }
 
+func slimRemoteGroups(in []remote.Group) []remote.Group {
+	if in == nil {
+		return nil
+	}
+	out := make([]remote.Group, len(in))
+	for i, g := range in {
+		g.Members = []remote.Member{}
+		out[i] = g
+	}
+	return out
+}
+
+func hashRemoteGroups(groups []remote.Group, slim bool) string {
+	h := newSigHasher()
+	h.writeBool(slim)
+	h.writeUint64(uint64(len(groups)))
+	for _, g := range groups {
+		h.writeString(g.Name)
+		h.writeString(g.Type)
+		h.writeString(g.Now)
+		h.writeBool(g.Hidden)
+		h.writeBool(g.Global)
+		if !slim {
+			h.writeUint64(uint64(len(g.Members)))
+			for _, m := range g.Members {
+				h.writeString(m.Name)
+				h.writeString(m.Type)
+				h.writeBool(m.DelayKnown)
+				if m.Delay == nil {
+					h.writeByte(0)
+				} else {
+					h.writeByte(1)
+					h.writeUint64(uint64(*m.Delay))
+				}
+			}
+		}
+	}
+	sum := h.sum()
+	prefix := "full:"
+	if slim {
+		prefix = "slim:"
+	}
+	return fmt.Sprintf("%s%016x%016x", prefix, sum[0], sum[1])
+}
+
 func providerFilesMatch(files []offlineProviderStat) bool {
 	for _, f := range files {
 		info, err := os.Stat(f.path)
@@ -576,6 +635,11 @@ func providerFilesMatch(files []offlineProviderStat) bool {
 // previewGroupsOffline statically parses the active profile's composed config
 // when the kernel is stopped so users can browse, add, and edit nodes offline.
 func (a *App) previewGroupsOffline() []remote.Group {
+	groups, _, _, _ := a.previewGroupsOfflineSnapshot(false, "")
+	return groups
+}
+
+func (a *App) previewGroupsOfflineSnapshot(slim bool, knownRev string) ([]remote.Group, int, string, bool) {
 	var (
 		store      *profile.Store
 		activeID   string
@@ -641,7 +705,18 @@ func (a *App) previewGroupsOffline() []remote.Group {
 		a.offlinePreviewMu.Lock()
 		defer a.offlinePreviewMu.Unlock()
 		if a.offlinePreview.valid && a.offlinePreview.key == key && providerFilesMatch(a.offlinePreview.providerFiles) {
-			return cloneRemoteGroups(a.offlinePreview.groups)
+			rev := a.offlinePreview.fullRev
+			if slim {
+				rev = a.offlinePreview.slimRev
+			}
+			count := len(a.offlinePreview.groups)
+			if knownRev != "" && knownRev == rev {
+				return nil, count, rev, true
+			}
+			if slim {
+				return slimRemoteGroups(a.offlinePreview.groups), count, rev, false
+			}
+			return cloneRemoteGroups(a.offlinePreview.groups), count, rev, false
 		}
 	}
 
@@ -668,15 +743,30 @@ func (a *App) previewGroupsOffline() []remote.Group {
 		groups, providerFiles = buildOfflineRemoteGroupsTracked(composed, kernelHome)
 	}
 
+	fullRev := hashRemoteGroups(groups, false)
+	slimRev := hashRemoteGroups(groups, true)
 	if cacheable {
 		a.offlinePreview = offlinePreviewCache{
 			valid:         true,
 			key:           key,
 			providerFiles: providerFiles,
 			groups:        cloneRemoteGroups(groups),
+			fullRev:       fullRev,
+			slimRev:       slimRev,
 		}
 	}
-	return groups
+	rev := fullRev
+	if slim {
+		rev = slimRev
+	}
+	count := len(groups)
+	if knownRev != "" && knownRev == rev {
+		return nil, count, rev, true
+	}
+	if slim {
+		return slimRemoteGroups(groups), count, rev, false
+	}
+	return groups, count, rev, false
 }
 
 func buildOfflineRemoteGroups(raw []byte, kernelHome string) []remote.Group {

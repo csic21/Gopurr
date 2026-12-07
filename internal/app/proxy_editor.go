@@ -32,6 +32,9 @@ type proxyNodeForm struct {
 	LocalID, Type, Username, Password, UUID, Cipher, Advanced string
 	Missing                                                   bool
 	originalOptions                                           map[string]any
+	advancedOptions                                           map[string]any
+	advancedSeeded                                            string
+	advancedHasMap                                            bool
 }
 type proxyGroupForm struct {
 	Source, Name, Type               string
@@ -69,11 +72,27 @@ func (a *App) openProfileProxyEditor(id string) {
 		a.errorNotice(err.Error())
 		return
 	}
-	a.proxyEditorState = proxyEditorState{showProxyEditor: true, proxyEditorID: id, proxyEditorTitle: p.Name, proxyEditorRaw: string(raw), proxyEditorNodes: map[string]*proxyNodeForm{}, proxyEditorGroups: map[string]*proxyGroupForm{}, proxyEditorBaseNodes: map[string]patch.ProxyNode{}, proxyEditorBaseGroups: map[string]patch.ProxyGroup{}}
+	a.populateProxyEditorState(id, p.Name, string(raw), nodes, groups, edits, false)
+	a.proxyEditorSaved = a.proxyEditorFingerprint()
+}
+
+func (a *App) populateProxyEditorState(id, title, raw string, nodes []patch.ProxyNode, groups []patch.ProxyGroup, edits *patch.ProxyEdits, lazyAdvanced bool) {
+	a.proxyEditorState = proxyEditorState{
+		showProxyEditor:       true,
+		proxyEditorID:         id,
+		proxyEditorTitle:      title,
+		proxyEditorRaw:        raw,
+		proxyEditorNodes:      make(map[string]*proxyNodeForm, len(nodes)),
+		proxyEditorGroups:     make(map[string]*proxyGroupForm, len(groups)),
+		proxyEditorNodeOrder:  make([]string, 0, len(nodes)),
+		proxyEditorGroupOrder: make([]string, 0, len(groups)),
+		proxyEditorBaseNodes:  make(map[string]patch.ProxyNode, len(nodes)),
+		proxyEditorBaseGroups: make(map[string]patch.ProxyGroup, len(groups)),
+	}
 	for _, n := range nodes {
 		a.proxyEditorBaseNodes[n.Name] = n
 		a.proxyEditorNodeOrder = append(a.proxyEditorNodeOrder, n.Name)
-		a.proxyEditorNodes[n.Name] = nodeFormFromBase(n)
+		a.proxyEditorNodes[n.Name] = nodeFormFromBaseWithMode(n, lazyAdvanced)
 	}
 	for _, g := range groups {
 		a.proxyEditorBaseGroups[g.Name] = g
@@ -92,7 +111,7 @@ func (a *App) openProfileProxyEditor(id string) {
 				a.proxyEditorNodes[key] = f
 				a.proxyEditorNodeOrder = append(a.proxyEditorNodeOrder, key)
 			}
-			f.setOptions(patch.MergeProxyOptions(a.proxyEditorBaseNodes[e.Source].Options, e.Options))
+			f.setOptionsWithMode(patch.MergeProxyOptions(a.proxyEditorBaseNodes[e.Source].Options, e.Options), lazyAdvanced)
 			if e.Name != nil {
 				f.Name = *e.Name
 			}
@@ -103,6 +122,7 @@ func (a *App) openProfileProxyEditor(id string) {
 				f.Port = strconv.Itoa(*e.Port)
 			}
 		}
+		editsIdx := edits.TargetIndex()
 		for _, e := range edits.Groups {
 			key := e.Source
 			if key == "" {
@@ -128,7 +148,7 @@ func (a *App) openProfileProxyEditor(id string) {
 			if len(e.AppendMembers) > 0 {
 				if !f.MembersTouched {
 					for i, name := range f.Members {
-						f.Members[i] = edits.Target(name)
+						f.Members[i] = editsIdx.Target(name)
 					}
 				}
 				f.Members = append(f.Members, e.AppendMembers...)
@@ -143,7 +163,6 @@ func (a *App) openProfileProxyEditor(id string) {
 	if len(a.proxyEditorGroupOrder) > 0 {
 		a.proxyEditorGroup = a.proxyEditorGroupOrder[0]
 	}
-	a.proxyEditorSaved = a.proxyEditorFingerprint()
 }
 
 func proxyPortText(port int) string {
@@ -275,6 +294,12 @@ func (a *App) saveProxyEditor() {
 }
 
 func (a *App) proxyEditorTarget(name string) string {
+	if f := a.proxyEditorNodes[name]; f != nil && f.Source == name {
+		return f.Name
+	}
+	if f := a.proxyEditorGroups[name]; f != nil && f.Source == name && !f.Deleted {
+		return f.Name
+	}
 	for _, f := range a.proxyEditorNodes {
 		if f.Source == name {
 			return f.Name
@@ -310,16 +335,22 @@ func (a *App) renameProxyMemberDraft(old, next string) {
 }
 
 func (a *App) proxyMemberOptions(current *proxyGroupForm) []string {
-	out := []string{"DIRECT", "REJECT"}
+	out := make([]string, 0, 2+len(a.proxyEditorNodeOrder)+len(a.proxyEditorGroupOrder))
+	out = append(out, "DIRECT", "REJECT")
+	seen := make(map[string]bool, 2+len(a.proxyEditorNodeOrder)+len(a.proxyEditorGroupOrder))
+	seen["DIRECT"] = true
+	seen["REJECT"] = true
 	for _, key := range a.proxyEditorNodeOrder {
 		f := a.proxyEditorNodes[key]
-		if !f.Missing && f.Name != "" && !slices.Contains(out, f.Name) {
+		if !f.Missing && f.Name != "" && !seen[f.Name] {
+			seen[f.Name] = true
 			out = append(out, f.Name)
 		}
 	}
 	for _, key := range a.proxyEditorGroupOrder {
 		f := a.proxyEditorGroups[key]
-		if f != current && !f.Deleted && !f.Missing && f.Name != "" && !slices.Contains(out, f.Name) {
+		if f != current && !f.Deleted && !f.Missing && f.Name != "" && !seen[f.Name] {
+			seen[f.Name] = true
 			out = append(out, f.Name)
 		}
 	}

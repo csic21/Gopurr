@@ -8,13 +8,17 @@ import (
 	"encoding"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"unicode"
+	"unsafe"
 
 	"gopurr/internal/buildinfo"
+	"gopurr/internal/core"
+	"gopurr/internal/kernel"
 	"gopurr/internal/patch"
 	"gopurr/internal/profile"
 	"gopurr/internal/remote"
@@ -114,6 +118,8 @@ func nativeValue(v reflect.Value) any {
 			out[i] = nativeValue(v.Index(i))
 		}
 		return out
+	case reflect.String:
+		return v.String()
 	default:
 		if v.CanInterface() {
 			return v.Interface()
@@ -147,20 +153,253 @@ func nativeError(err error) string {
 	return ""
 }
 
+type nativeRule struct {
+	Type    string `json:"type"`
+	Payload string `json:"payload"`
+	Adapter string `json:"adapter"`
+}
+
+type rulesRevisionCache struct {
+	k   *kernel.Kernel
+	ptr *core.Rule
+	len int
+	cap int
+	rev string
+}
+
+type groupsRevisionCache struct {
+	k       *kernel.Kernel
+	ptr     *core.Group
+	len     int
+	cap     int
+	fullRev string
+	slimRev string
+}
+
+func hashProfilesRevision(active string, items []profile.Profile, inspected map[string]profile.ProfileInspect) string {
+	h := newSigHasher()
+	h.writeString(active)
+	h.writeUint64(uint64(len(items)))
+	for _, p := range items {
+		h.writeString(p.ID)
+		h.writeString(p.Name)
+		h.writeString(p.Kind)
+		h.writeString(p.Path)
+		h.writeString(p.URL)
+		h.writeUint64(uint64(p.Updated.UnixNano()))
+		_, zoneOff := p.Updated.Zone()
+		h.writeUint64(uint64(zoneOff))
+		h.writeUint64(uint64(p.Info.Upload))
+		h.writeUint64(uint64(p.Info.Download))
+		h.writeUint64(uint64(p.Info.Total))
+		h.writeUint64(uint64(p.Info.Expire))
+		h.writeString(p.UserAgent)
+		if p.UpdateHours == nil {
+			h.writeByte(0)
+		} else {
+			h.writeByte(1)
+			h.writeUint64(uint64(*p.UpdateHours))
+		}
+		h.writeBool(p.UseProxy)
+		h.writeBool(p.ID == active)
+		h.writeBool(p.IsAggregate())
+		h.writeBool(p.IsPureLocal())
+		inspect := inspected[p.ID]
+		h.writeUint64(uint64(inspect.NodeCount))
+		h.writeUint64(uint64(inspect.LocalNodeCount))
+		h.writeUint64(uint64(inspect.EditedNodeCount))
+		h.writeUint64(uint64(inspect.EditedGroupCount))
+		h.writeUint64(uint64(inspect.ExtraRuleCount))
+		h.writeUint64(uint64(inspect.TemplateCount))
+		h.writeString(inspect.LastError)
+		h.writeUint64(uint64(len(inspect.DependentAggregates)))
+		for _, dep := range inspect.DependentAggregates {
+			h.writeString(dep.ID)
+			h.writeString(dep.Name)
+		}
+		if inspect.Aggregate == nil {
+			h.writeByte(0)
+		} else {
+			h.writeByte(1)
+			h.writeUint64(uint64(len(inspect.Aggregate.Sources)))
+			for _, src := range inspect.Aggregate.Sources {
+				h.writeString(src.ID)
+				h.writeString(src.Prefix)
+			}
+			h.writeString(inspect.Aggregate.Include)
+			h.writeString(inspect.Aggregate.Exclude)
+			h.writeBool(inspect.Aggregate.Dedupe)
+		}
+	}
+	sum := h.sum()
+	return fmt.Sprintf("profiles:%016x%016x", sum[0], sum[1])
+}
+
+func hashCoreGroups(kGroups []core.Group) (fullRev, slimRev string) {
+	if len(kGroups) == 0 {
+		return "full:empty", "slim:empty"
+	}
+	hf := newSigHasher()
+	hs := newSigHasher()
+	hf.writeBool(false)
+	hs.writeBool(true)
+	hf.writeUint64(uint64(len(kGroups)))
+	hs.writeUint64(uint64(len(kGroups)))
+	for _, g := range kGroups {
+		global := g.Name == "GLOBAL"
+		hf.writeString(g.Name)
+		hf.writeString(g.Type)
+		hf.writeString(g.Now)
+		hf.writeBool(g.Hidden)
+		hf.writeBool(global)
+		hs.writeString(g.Name)
+		hs.writeString(g.Type)
+		hs.writeString(g.Now)
+		hs.writeBool(g.Hidden)
+		hs.writeBool(global)
+
+		hf.writeUint64(uint64(len(g.Members)))
+		for _, name := range g.Members {
+			hf.writeString(name)
+			hf.writeString(g.MemberTypes[name])
+			if delay, ok := g.Delays[name]; ok {
+				hf.writeBool(true)
+				hf.writeByte(1)
+				hf.writeUint64(uint64(delay))
+			} else {
+				hf.writeBool(false)
+				hf.writeByte(0)
+			}
+		}
+	}
+	sf := hf.sum()
+	ss := hs.sum()
+	return fmt.Sprintf("full:%016x%016x", sf[0], sf[1]), fmt.Sprintf("slim:%016x%016x", ss[0], ss[1])
+}
+
+func (a *App) coreGroupsRevisions(kGroups []core.Group) (string, string) {
+	if len(kGroups) == 0 {
+		return "full:empty", "slim:empty"
+	}
+	ptr := unsafe.SliceData(kGroups)
+	n, c := len(kGroups), cap(kGroups)
+	a.snapshotRevMu.Lock()
+	if a.groupsRevCache.k == a.k && a.groupsRevCache.ptr == ptr && a.groupsRevCache.len == n && a.groupsRevCache.cap == c {
+		fullRev, slimRev := a.groupsRevCache.fullRev, a.groupsRevCache.slimRev
+		a.snapshotRevMu.Unlock()
+		return fullRev, slimRev
+	}
+	a.snapshotRevMu.Unlock()
+
+	fullRev, slimRev := hashCoreGroups(kGroups)
+	a.snapshotRevMu.Lock()
+	a.groupsRevCache = groupsRevisionCache{k: a.k, ptr: ptr, len: n, cap: c, fullRev: fullRev, slimRev: slimRev}
+	a.snapshotRevMu.Unlock()
+	return fullRev, slimRev
+}
+
+func (a *App) effectiveRulesRevision(kRules []core.Rule) string {
+	if kRules == nil {
+		return "rules:nil"
+	}
+	if len(kRules) == 0 {
+		return "rules:empty"
+	}
+	ptr := unsafe.SliceData(kRules)
+	n, c := len(kRules), cap(kRules)
+	a.snapshotRevMu.Lock()
+	if a.rulesRevCache.k == a.k && a.rulesRevCache.ptr == ptr && a.rulesRevCache.len == n && a.rulesRevCache.cap == c {
+		rev := a.rulesRevCache.rev
+		a.snapshotRevMu.Unlock()
+		return rev
+	}
+	a.snapshotRevMu.Unlock()
+
+	h := newSigHasher()
+	h.writeUint64(uint64(n))
+	for _, r := range kRules {
+		h.writeString(r.Type)
+		h.writeString(r.Payload)
+		h.writeString(r.Adapter)
+	}
+	sum := h.sum()
+	rev := fmt.Sprintf("rules:%d:%016x%016x", n, sum[0], sum[1])
+
+	a.snapshotRevMu.Lock()
+	a.rulesRevCache = rulesRevisionCache{k: a.k, ptr: ptr, len: n, cap: c, rev: rev}
+	a.snapshotRevMu.Unlock()
+	return rev
+}
+
+func (a *App) snapshotGroups(slim bool, knownRev string) ([]remote.Group, int, string, bool, error) {
+	if a == nil || a.k == nil {
+		return nil, 0, "", false, errors.New(tr("内核客户端没有初始化"))
+	}
+	if !a.k.RunningCached() {
+		groups, count, rev, skipped := a.previewGroupsOfflineSnapshot(slim, knownRev)
+		return groups, count, rev, skipped, nil
+	}
+	kGroups := a.k.Groups()
+	count := len(kGroups)
+	fullRev, slimRev := a.coreGroupsRevisions(kGroups)
+	rev := fullRev
+	if slim {
+		rev = slimRev
+	}
+	if knownRev != "" && knownRev == rev {
+		return nil, count, rev, true, nil
+	}
+	out := make([]remote.Group, 0, len(kGroups))
+	for _, group := range kGroups {
+		item := remote.Group{
+			Name:    group.Name,
+			Type:    group.Type,
+			Now:     group.Now,
+			Hidden:  group.Hidden,
+			Global:  group.Name == "GLOBAL",
+			Members: []remote.Member{},
+		}
+		if !slim {
+			item.Members = make([]remote.Member, 0, len(group.Members))
+			for _, name := range group.Members {
+				member := remote.Member{Name: name, Type: group.MemberTypes[name]}
+				if delay, ok := group.Delays[name]; ok {
+					value := int(delay)
+					member.Delay = &value
+					member.DelayKnown = true
+				}
+				item.Members = append(item.Members, member)
+			}
+		}
+		out = append(out, item)
+	}
+	return out, count, rev, false, nil
+}
+
 // NativeSnapshot returns only the heavyweight collection for the visible page.
 // Common navigation, network controls and preferences are present on every page.
 func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[string]any, error) {
+	return a.NativeSnapshotIncremental(ctx, page, scopeID, nil)
+}
+
+// NativeSnapshotIncremental returns the page snapshot and omits unchanged
+// heavyweight collections when known revision tokens match.
+func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID string, known map[string]string) (map[string]any, error) {
 	if a == nil {
 		return nil, errors.New("desktop model is unavailable")
 	}
 	var featureWork bool
 	var signature featureSignature
+	var scopeKey scopeFeatureKey
 	var featureGlobal patch.Overrides
 	var featureLocal patch.ProfileOverrides
 	var featureSource []byte
 	var featureStore *profile.Store
 	var featureID string
+	var active string
 	var cacheFeatures bool
+	revisions := map[string]string{}
+	var unchanged []string
 	v, err := nativeMain(ctx, func() (any, error) {
 		status := remote.Status{Version: buildinfo.Version, Mode: a.modeToken, SystemProxy: a.sysApplied, Tun: a.tunOn, Notice: a.notice, Busy: busyNetwork(a), SystemProxyAvailable: systemProxyAvailable()}
 		status.Error = a.sysErrText()
@@ -172,7 +411,8 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 		}
 		installed, busy, serviceErr := a.svcState()
 		status.TunInstalled = installed
-		out := map[string]any{"apiVersion": 2, "desktop": true, "page": a.page, "status": status, "prefs": a.Prefs(), "network": a.ov, "service": map[string]any{"installed": installed, "busy": busy, "error": serviceErr, "needsUpdate": false}, "capabilities": map[string]any{"desktop": true, "systemProxy": systemProxyAvailable(), "tun": a.k != nil && a.k.IsRoot()}}
+		ov := cloneOverrides(a.ov)
+		out := map[string]any{"apiVersion": float64(2), "desktop": true, "page": a.page, "status": status, "prefs": a.Prefs(), "network": ov, "service": map[string]any{"installed": installed, "busy": busy, "error": serviceErr, "needsUpdate": false}, "capabilities": map[string]any{"desktop": true, "systemProxy": systemProxyAvailable(), "tun": a.k != nil && a.k.IsRoot()}}
 		out["startup"] = map[string]any{"showWindow": a.nativeShow}
 		if a.mgr != nil {
 			out["service"].(map[string]any)["needsUpdate"] = a.mgr.ServiceNeedsUpdate() || a.mgr.ServiceVersionSkew()
@@ -180,65 +420,114 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 		if a.softwareUpdates != nil {
 			out["update"] = nativeJSON(a.softwareUpdates.Snapshot())
 		}
-		profiles := []any{}
-		active := ""
-		if a.store != nil {
+		active = ""
+		profilesRev := "profiles:nil"
+		if a.store == nil {
+			revisions["profiles"] = profilesRev
+			if known["profiles"] != "" && known["profiles"] == profilesRev {
+				unchanged = append(unchanged, "profiles")
+			} else {
+				out["profiles"] = []any{}
+			}
+		} else {
 			active = a.store.ActiveID()
 			items := a.store.List()
 			inspected := a.store.InspectProfiles(items)
-			for _, p := range items {
-				source := p.Kind
-				if p.IsFile() && p.Path != "" {
-					source = filepath.Base(p.Path)
+			profilesRev = hashProfilesRevision(active, items, inspected)
+			revisions["profiles"] = profilesRev
+			if known["profiles"] != "" && known["profiles"] == profilesRev {
+				unchanged = append(unchanged, "profiles")
+			} else {
+				profiles := make([]any, 0, len(items))
+				for _, p := range items {
+					source := p.Kind
+					if p.IsFile() && p.Path != "" {
+						source = filepath.Base(p.Path)
+					}
+					if u, e := url.Parse(p.URL); e == nil && u.Hostname() != "" {
+						source = u.Hostname()
+					}
+					inspect := inspected[p.ID]
+					entry := map[string]any{
+						"id":                  p.ID,
+						"name":                p.Name,
+						"kind":                p.Kind,
+						"source":              source,
+						"updated":             p.Updated,
+						"info":                p.Info,
+						"userAgent":           p.UserAgent,
+						"updateHours":         p.UpdateHours,
+						"useProxy":            p.UseProxy,
+						"active":              p.ID == active,
+						"isAggregate":         p.IsAggregate(),
+						"hasPath":             p.Path != "",
+						"isPureLocal":         p.IsPureLocal(),
+						"nodeCount":           float64(inspect.NodeCount),
+						"localNodeCount":      float64(inspect.LocalNodeCount),
+						"editedNodeCount":     float64(inspect.EditedNodeCount),
+						"editedGroupCount":    float64(inspect.EditedGroupCount),
+						"extraRuleCount":      float64(inspect.ExtraRuleCount),
+						"templateCount":       float64(inspect.TemplateCount),
+						"lastError":           inspect.LastError,
+						"dependentAggregates": inspect.DependentAggregates,
+					}
+					if inspect.Aggregate != nil {
+						entry["aggregate"] = inspect.Aggregate
+					}
+					profiles = append(profiles, entry)
 				}
-				if u, e := url.Parse(p.URL); e == nil && u.Hostname() != "" {
-					source = u.Hostname()
-				}
-				inspect := inspected[p.ID]
-				entry := map[string]any{
-					"id":                  p.ID,
-					"name":                p.Name,
-					"kind":                p.Kind,
-					"source":              source,
-					"updated":             p.Updated,
-					"info":                p.Info,
-					"userAgent":           p.UserAgent,
-					"updateHours":         p.UpdateHours,
-					"useProxy":            p.UseProxy,
-					"active":              p.ID == active,
-					"isAggregate":         p.IsAggregate(),
-					"hasPath":             p.Path != "",
-					"isPureLocal":         p.IsPureLocal(),
-					"nodeCount":           inspect.NodeCount,
-					"localNodeCount":      inspect.LocalNodeCount,
-					"editedNodeCount":     inspect.EditedNodeCount,
-					"editedGroupCount":    inspect.EditedGroupCount,
-					"extraRuleCount":      inspect.ExtraRuleCount,
-					"templateCount":       inspect.TemplateCount,
-					"lastError":           inspect.LastError,
-					"dependentAggregates": inspect.DependentAggregates,
-				}
-				if inspect.Aggregate != nil {
-					entry["aggregate"] = inspect.Aggregate
-				}
-				profiles = append(profiles, entry)
+				out["profiles"] = profiles
 			}
 		}
-		out["profiles"], out["activeProfile"] = profiles, active
-		signature = a.featureSignature()
-		dns, sniff, featureErr := a.featureDNS, a.featureSniffer, a.featureCacheError
-		featureWork = a.featureCacheAt.IsZero() || signature != a.featureKey
-		cacheFeatures = scopeID == "" || scopeID == active
-		if !cacheFeatures {
-			featureWork = true
+		out["activeProfile"] = active
+
+		var scopeLocal patch.ProfileOverrides
+		var hasScopeLocal bool
+		if scopeID != "" && (page == "rules" || page == "settings" || page == "proxies" || page == "") {
+			if a.store == nil {
+				return nil, errors.New("profile store is unavailable")
+			}
+			scopeProf, e := a.store.Get(scopeID)
+			if e != nil {
+				return nil, e
+			}
+			if scopeProf.Overrides != nil {
+				scopeLocal = *scopeProf.Overrides
+			}
+			hasScopeLocal = true
 		}
+
+		signature = a.featureSignature()
 		featureID = active
 		if scopeID != "" {
 			featureID = scopeID
 		}
+		if featureID != "" {
+			if featureID == scopeID && hasScopeLocal {
+				featureLocal = scopeLocal
+			} else {
+				featureLocal = a.profileOverrides(featureID)
+			}
+		}
+
+		var dns patch.DNSSettings
+		var sniff patch.SnifferSettings
+		var featureErr error
+		cacheFeatures = scopeID == "" || scopeID == active
+		if cacheFeatures {
+			dns, sniff, featureErr = a.featureDNS, a.featureSniffer, a.featureCacheError
+			featureWork = a.featureCacheAt.IsZero() || signature != a.featureKey
+		} else {
+			scopeKey = a.scopeFeatureKey(featureID, signature)
+			if entry, ok := a.lookupScopeFeatures(scopeKey); ok {
+				dns, sniff, featureErr = entry.dns, entry.sniffer, entry.err
+				featureWork = false
+			} else {
+				featureWork = true
+			}
+		}
 		if featureWork {
-			featureGlobal = a.runtimeOverrides()
-			featureLocal = a.profileOverrides(featureID)
+			featureGlobal = cloneOverrides(a.runtimeOverrides())
 			featureSource = []byte(a.cfgText)
 			featureStore = a.store
 			if featureID != "" && featureID != active {
@@ -246,33 +535,24 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 			}
 		}
 
-		dnsPolicy := a.ov.DNSEnable
-		if featureID != "" {
-			if local := a.profileOverrides(featureID); local.DNSEnable != nil {
-				dnsPolicy = local.DNSEnable
-			}
+		dnsPolicy := ov.DNSEnable
+		if featureID != "" && featureLocal.DNSEnable != nil {
+			dnsPolicy = cloneBoolPtr(featureLocal.DNSEnable)
 		}
-		out["features"] = map[string]any{"dns": dns, "sniffer": sniff, "dnsPolicy": dnsPolicy, "snifferPolicy": a.ov.SnifferEnable, "error": nativeError(featureErr)}
+		out["features"] = map[string]any{"dns": cloneDNSSettings(dns), "sniffer": cloneSnifferSettings(sniff), "dnsPolicy": dnsPolicy, "snifferPolicy": ov.SnifferEnable, "error": nativeError(featureErr)}
 		_, hist := a.snapshot()
-		history := []any{}
+		history := make([]any, 0, len(hist))
 		for _, s := range hist {
 			history = append(history, map[string]any{"up": s.up, "down": s.down})
 		}
 		out["history"] = history
 		out["health"] = map[string]any{"runtime": nativeJSON(a.networkRuntime), "checked": a.networkChecked, "error": a.networkErr, "proxyError": a.proxyReadErr, "proxyChanged": a.proxyChanged}
 		if page == "rules" || page == "settings" || page == "proxies" || page == "" {
-			scope := map[string]any{"id": scopeID, "extraRules": a.ov.ExtraRules, "mergeYaml": a.ov.MergeYAML, "dns": a.ov.DNS, "dnsEnable": a.ov.DNSEnable, "templateIds": a.ov.TemplateIDs, "proxyEdits": nil}
+			scope := map[string]any{"id": scopeID, "extraRules": ov.ExtraRules, "mergeYaml": ov.MergeYAML, "dns": ov.DNS, "dnsEnable": ov.DNSEnable, "templateIds": ov.TemplateIDs, "proxyEdits": nil}
 			if scopeID != "" {
-				if a.store == nil {
-					return nil, errors.New("profile store is unavailable")
-				}
-				if _, e := a.store.Get(scopeID); e != nil {
-					return nil, e
-				}
-				l := a.profileOverrides(scopeID)
-				scope = map[string]any{"id": scopeID, "extraRules": l.ExtraRules, "mergeYaml": l.MergeYAML, "dns": l.DNS, "dnsEnable": l.DNSEnable, "templateIds": l.TemplateIDs, "proxyEdits": l.ProxyEdits}
+				scope = map[string]any{"id": scopeID, "extraRules": scopeLocal.ExtraRules, "mergeYaml": scopeLocal.MergeYAML, "dns": scopeLocal.DNS, "dnsEnable": scopeLocal.DNSEnable, "templateIds": scopeLocal.TemplateIDs, "proxyEdits": scopeLocal.ProxyEdits}
 			}
-			out["scope"], out["library"], out["appRules"] = scope, a.ov.Library, a.ov.AppRules
+			out["scope"], out["library"], out["appRules"] = scope, ov.Library, ov.AppRules
 		}
 		if page == "mesh" || page == "" {
 			if a.meshClient != nil {
@@ -292,8 +572,9 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 			steps, running := a.diagnosticSnapshot()
 			out["diagnostics"] = map[string]any{"steps": nativeJSON(steps), "running": running, "url": a.diagURL, "error": a.diagError}
 			cfg := a.remoteConfigSnapshot()
+			hasToken := cfg.Token != ""
 			cfg.Token = ""
-			out["remote"] = map[string]any{"enabled": cfg.Enabled, "bind": cfg.Bind, "port": cfg.Port, "busy": a.remoteBusy, "error": a.remoteError, "urls": a.remoteAccessURLs(), "hasToken": a.remoteConfigSnapshot().Token != ""}
+			out["remote"] = map[string]any{"enabled": cfg.Enabled, "bind": cfg.Bind, "port": cfg.Port, "busy": a.remoteBusy, "error": a.remoteError, "urls": a.remoteAccessURLs(), "hasToken": hasToken}
 		}
 		return out, nil
 	})
@@ -318,11 +599,21 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 			dns, sniff, compileErr = patch.FeatureSettings(featureSource)
 		}
 		features := out["features"].(map[string]any)
-		features["dns"], features["sniffer"], features["error"] = dns, sniff, nativeError(compileErr)
+		features["dns"], features["sniffer"], features["error"] = cloneDNSSettings(dns), cloneSnifferSettings(sniff), nativeError(compileErr)
 		if cacheFeatures {
 			_, err = nativeMain(ctx, func() (any, error) {
 				if signature == a.featureSignature() {
 					a.cacheFeatures(signature, dns, sniff, compileErr)
+				}
+				return nil, nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		} else if featureID != "" {
+			_, err = nativeMain(ctx, func() (any, error) {
+				if a.store == featureStore && a.store != nil && a.store.ActiveID() == active && scopeKey == a.scopeFeatureKey(featureID, a.featureSignature()) {
+					a.cacheScopeFeatures(scopeKey, dns, sniff, compileErr)
 				}
 				return nil, nil
 			})
@@ -349,12 +640,22 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 	out["status"] = status
 	h := webHost{a}
 	if page == "overview" || page == "proxies" || page == "rules" || page == "" {
-		groups, e := h.Groups(ctx)
+		slim := page == "overview" || page == "rules"
+		groups, groupCount, groupsRev, skipped, e := a.snapshotGroups(slim, known["groups"])
 		if e != nil {
 			return nil, e
 		}
-		out["groups"] = groups
-		out["groupsPreview"] = !status.Kernel && len(groups) > 0
+		revisions["groups"] = groupsRev
+		if skipped {
+			unchanged = append(unchanged, "groups")
+		} else {
+			groupsAny := make([]any, len(groups))
+			for i, g := range groups {
+				groupsAny[i] = g
+			}
+			out["groups"] = groupsAny
+		}
+		out["groupsPreview"] = !status.Kernel && groupCount > 0
 	}
 	if page == "conns" || page == "" {
 		conns, e := h.Connections(ctx)
@@ -367,16 +668,26 @@ func (a *App) NativeSnapshot(ctx context.Context, page, scopeID string) (map[str
 		out["logsError"] = nativeError(e)
 	}
 	if (page == "rules" || page == "") && a.k != nil {
-		out["effectiveRules"] = nativeJSON(a.k.Rules())
+		kRules := a.k.Rules()
+		rulesRev := a.effectiveRulesRevision(kRules)
+		revisions["effectiveRules"] = rulesRev
+		if known["effectiveRules"] != "" && known["effectiveRules"] == rulesRev {
+			unchanged = append(unchanged, "effectiveRules")
+		} else if kRules == nil {
+			out["effectiveRules"] = nil
+		} else {
+			rules := make([]nativeRule, len(kRules))
+			for i, r := range kRules {
+				rules[i] = nativeRule{Type: r.Type, Payload: r.Payload, Adapter: r.Adapter}
+			}
+			out["effectiveRules"] = rules
+		}
 	}
-	// Freeze references before a queued main-thread mutation can modify them.
-	body, e := json.Marshal(out)
-	if e != nil {
-		return nil, e
+	out["revisions"] = revisions
+	if len(unchanged) > 0 {
+		out["unchanged"] = unchanged
 	}
-	var detached map[string]any
-	e = json.Unmarshal(body, &detached)
-	return detached, e
+	return out, nil
 }
 
 // SetNativeShowWindowOnLaunch tells the desktop host to keep the first window

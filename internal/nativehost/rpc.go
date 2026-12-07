@@ -183,9 +183,6 @@ func Call(ctx context.Context, path, token, method string, params json.RawMessag
 	if len(b) > MaxMessage || decoder.InputOffset() > MaxMessage {
 		return nil, fmt.Errorf("native response exceeds %d bytes", MaxMessage)
 	}
-	if !json.Valid(b) {
-		return nil, errors.New("invalid native response")
-	}
 	return b, nil
 }
 

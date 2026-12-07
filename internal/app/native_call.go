@@ -97,7 +97,13 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 	h := webHost{a}
 	switch method {
 	case "desktop.snapshot":
-		return a.NativeSnapshot(ctx, nativeString(p, "page"), nativeString(p, "scopeId"))
+		var known map[string]string
+		if rawKnown, ok := p["known"]; ok && len(rawKnown) > 0 && string(rawKnown) != "null" {
+			if err := json.Unmarshal(rawKnown, &known); err != nil {
+				return nil, fmt.Errorf("invalid desktop parameters: %w", err)
+			}
+		}
+		return a.NativeSnapshotIncremental(ctx, nativeString(p, "page"), nativeString(p, "scopeId"), known)
 	case "desktop.group.select":
 		return nil, h.Select(ctx, nativeString(p, "group"), nativeString(p, "member"))
 	case "desktop.group.delay", "desktop.node.delay":
@@ -148,7 +154,7 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 	case "desktop.proxies.parse":
 		return profile.ParseProxyInputsWithMode(nativeString(p, "text"), nativeString(p, "mode")), nil
 	case "desktop.proxies.editor":
-		return nativeMain(ctx, func() (any, error) { return a.nativeProxyEditor(nativeString(p, "id")) })
+		return a.nativeProxyEditor(ctx, nativeString(p, "id"))
 	case "desktop.proxies.save":
 		return a.nativeSaveProxies(ctx, p)
 	case "desktop.rules.save", "desktop.features.save", "desktop.features.policy":
@@ -875,23 +881,72 @@ func (a *App) nativeProfileCall(ctx context.Context, method string, p map[string
 	}, nil)
 }
 
-func (a *App) nativeProxyEditor(id string) (any, error) {
-	if a.store == nil {
-		return nil, errors.New("profile store unavailable")
+func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
+	type editorSnapshot struct {
+		id         string
+		activeID   string
+		prof       profile.Profile
+		store      *profile.Store
+		global     patch.Overrides
+		local      patch.ProfileOverrides
+		kernelHome string
 	}
-	if id == "" {
-		id = a.store.ActiveID()
-	}
-	prof, err := a.store.Get(id)
+	snapVal, err := nativeMain(ctx, func() (any, error) {
+		if a.store == nil {
+			return nil, errors.New("profile store unavailable")
+		}
+		targetID := id
+		if targetID == "" {
+			targetID = a.store.ActiveID()
+		}
+		prof, err := a.store.Get(targetID)
+		if err != nil {
+			return nil, err
+		}
+		local := patch.ProfileOverrides{}
+		if prof.Overrides != nil {
+			local = *prof.Overrides
+		}
+		return editorSnapshot{
+			id:         targetID,
+			activeID:   a.store.ActiveID(),
+			prof:       prof,
+			store:      a.store,
+			global:     cloneOverrides(a.runtimeOverrides()),
+			local:      local,
+			kernelHome: filepath.Join(a.dir, "mihomo"),
+		}, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	w := a.newNativeWorker(false)
-	w.openProfileProxyEditor(id)
-	if !w.showProxyEditor {
-		return nil, errors.New("cannot load proxy editor: " + w.notice)
+	snap := snapVal.(editorSnapshot)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	edits := a.profileOverrides(id).ProxyEdits
+	raw, err := snap.store.Content(snap.id)
+	if err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	baseGlobal := snap.global
+	baseGlobal.AppRules, baseGlobal.ExtraRules = nil, nil
+	if snap.id != snap.activeID {
+		baseGlobal.TunEnable = false
+	}
+	baseLocal := snap.local
+	baseLocal.ProxyEdits, baseLocal.ExtraRules = nil, nil
+	baseRaw, err := patch.ProxyEditorBase(raw, baseGlobal, baseLocal)
+	if err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	baseNodes, baseGroups, err := patch.ReadProxyEditor(baseRaw)
+	if err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	edits := snap.local.ProxyEdits
+	w := &App{store: snap.store}
+	w.populateProxyEditorState(snap.id, snap.prof.Name, "", baseNodes, baseGroups, edits, true)
+
 	editedNodes := map[string]bool{}
 	groupEditsBySource := map[string]patch.GroupEdit{}
 	if edits != nil {
@@ -908,23 +963,23 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 			}
 		}
 	}
+	editsIdx := edits.TargetIndex()
 
 	var baseDoc struct {
 		Groups    []desktopPreviewGroup             `yaml:"proxy-groups"`
 		Providers map[string]desktopPreviewProvider `yaml:"proxy-providers"`
 	}
-	_ = yaml.Unmarshal([]byte(w.proxyEditorRaw), &baseDoc)
-	baseGroupMeta := map[string]desktopPreviewGroup{}
+	_ = yaml.Unmarshal(baseRaw, &baseDoc)
+	baseGroupMeta := make(map[string]desktopPreviewGroup, len(baseDoc.Groups))
 	for _, g := range baseDoc.Groups {
 		baseGroupMeta[g.Name] = g
 	}
 	providerNodes := []map[string]any{}
-	var providerNames []string
+	providerNames := make([]string, 0, len(baseDoc.Providers))
 	for name := range baseDoc.Providers {
 		providerNames = append(providerNames, name)
 	}
 	sort.Strings(providerNames)
-	kernelHome := filepath.Join(a.dir, "mihomo")
 	for _, provName := range providerNames {
 		prov := baseDoc.Providers[provName]
 		pNodes := prov.Payload
@@ -933,7 +988,7 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 			if path == "" && prov.Type == "http" {
 				path = C.Path.GetPathByHash("proxies", prov.URL)
 			}
-			if cached, ok := readDesktopPreviewProvider(kernelHome, path); ok {
+			if cached, ok := readDesktopPreviewProvider(snap.kernelHome, path); ok {
 				pNodes = cached
 			}
 		}
@@ -946,8 +1001,10 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 		}
 	}
 
-	nodes, groups := []any{}, []any{}
-	options := []string{"DIRECT", "REJECT"}
+	nodes := make([]any, 0, len(w.proxyEditorNodeOrder))
+	groups := make([]any, 0, len(w.proxyEditorGroupOrder))
+	options := make([]string, 2, 2+len(w.proxyEditorNodeOrder)+len(w.proxyEditorGroupOrder))
+	options[0], options[1] = "DIRECT", "REJECT"
 	for _, key := range w.proxyEditorNodeOrder {
 		f := w.proxyEditorNodes[key]
 		opts, err := f.options()
@@ -958,7 +1015,13 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 		var baseVal any
 		if f.Source != "" {
 			if base, ok := w.proxyEditorBaseNodes[f.Source]; ok {
-				baseVal = nativeJSON(base)
+				baseVal = map[string]any{
+					"name":    base.Name,
+					"type":    base.Type,
+					"server":  base.Server,
+					"port":    base.Port,
+					"options": base.Options,
+				}
 			}
 		}
 		nodes = append(nodes, map[string]any{
@@ -981,9 +1044,14 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 		inheritedMembers := []string{}
 		if f.Source != "" {
 			if base, ok := w.proxyEditorBaseGroups[f.Source]; ok {
-				baseVal = nativeJSON(base)
-				for _, m := range base.Members {
-					inheritedMembers = append(inheritedMembers, edits.Target(m))
+				baseVal = map[string]any{
+					"name":    base.Name,
+					"type":    base.Type,
+					"members": base.Members,
+				}
+				inheritedMembers = make([]string, len(base.Members))
+				for i, m := range base.Members {
+					inheritedMembers[i] = editsIdx.Target(m)
 				}
 			}
 		}
@@ -1029,11 +1097,11 @@ func (a *App) nativeProxyEditor(id string) (any, error) {
 		}
 	}
 	return map[string]any{
-		"id":             id,
-		"profileId":      prof.ID,
-		"profileName":    prof.Name,
-		"profileKind":    prof.Kind,
-		"isPureLocal":    prof.IsPureLocal(),
+		"id":             snap.id,
+		"profileId":      snap.prof.ID,
+		"profileName":    snap.prof.Name,
+		"profileKind":    snap.prof.Kind,
+		"isPureLocal":    snap.prof.IsPureLocal(),
 		"nodes":          nodes,
 		"groups":         groups,
 		"edits":          edits,

@@ -195,6 +195,9 @@ type App struct {
 
 	offlinePreviewMu sync.Mutex
 	offlinePreview   offlinePreviewCache
+	snapshotRevMu    sync.Mutex
+	rulesRevCache    rulesRevisionCache
+	groupsRevCache   groupsRevisionCache
 	networkState
 	remoteSettingsState
 }
