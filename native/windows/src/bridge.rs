@@ -176,11 +176,7 @@ impl NativeBridge {
 
     /// Sends one authenticated request to the backend.
     pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        let timeout = if method == "host.events" {
-            EVENTS_CALL_TIMEOUT
-        } else {
-            DEFAULT_CALL_TIMEOUT
-        };
+        let timeout = call_timeout(method, &params);
         rpc(&self.socket, &self.token, method, params, timeout)
     }
 
@@ -734,18 +730,141 @@ fn set_private_dacl(path: &Path, directory: bool) -> Result<(), String> {
 
 static WINSOCK: OnceLock<Result<(), String>> = OnceLock::new();
 
+fn call_timeout(method: &str, params: &Value) -> Duration {
+    if method != "host.events" {
+        return DEFAULT_CALL_TIMEOUT;
+    }
+    if let Some(ms) = params["waitMs"].as_u64().filter(|ms| *ms > 0) {
+        return Duration::from_millis(ms.min(20_000) + 5_000);
+    }
+    EVENTS_CALL_TIMEOUT
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn chunked_reader<'a>(
+        chunks: &'a [&'a [u8]],
+    ) -> impl FnMut(&mut [u8]) -> Result<usize, String> + 'a {
+        let mut index = 0usize;
+        let mut offset = 0usize;
+        move |buf: &mut [u8]| {
+            while index < chunks.len() {
+                let chunk = chunks[index];
+                if offset >= chunk.len() {
+                    index += 1;
+                    offset = 0;
+                    continue;
+                }
+                let take = (chunk.len() - offset).min(buf.len());
+                buf[..take].copy_from_slice(&chunk[offset..offset + take]);
+                offset += take;
+                return Ok(take);
+            }
+            Ok(0)
+        }
+    }
+
     #[test]
     fn parses_line_delimited_response() {
+        let mut read = chunked_reader(&[b"{\"result\":{\"ready\":true}}\n"]);
         assert_eq!(
-            frame_response(b"{\"result\":{\"ready\":true}}\n").unwrap(),
-            Some(b"{\"result\":{\"ready\":true}}".to_vec())
+            read_framed_line(&mut read).unwrap(),
+            b"{\"result\":{\"ready\":true}}"
         );
-        assert_eq!(frame_response(b"").unwrap(), None);
-        assert!(frame_response(&[b'x'; MAX_RESPONSE + 1]).is_err());
+    }
+
+    #[test]
+    fn frames_multi_chunk_and_boundary_newlines_without_reading_past_newline() {
+        let chunks: [&[u8]; 4] = [
+            b"{\"result\":",
+            b"{\"items\":[1,2,3]}}",
+            b"\n{\"trailing\":true}",
+            b"unused",
+        ];
+        let mut calls = 0usize;
+        let mut inner = chunked_reader(&chunks);
+        let result = read_framed_line(|buf| {
+            calls += 1;
+            inner(buf)
+        })
+        .unwrap();
+        assert_eq!(result, b"{\"result\":{\"items\":[1,2,3]}}");
+        assert_eq!(calls, 3);
+
+        let large_a = vec![b'a'; 20_000];
+        let large_b = vec![b'b'; 17_000];
+        let large_chunks: Vec<&[u8]> = vec![&large_a, &large_b, b"\nignored"];
+        let mut large_read = chunked_reader(&large_chunks);
+        let large_result = read_framed_line(&mut large_read).unwrap();
+        assert_eq!(large_result.len(), 37_000);
+        assert!(large_result[..20_000].iter().all(|b| *b == b'a'));
+        assert!(large_result[20_000..].iter().all(|b| *b == b'b'));
+    }
+
+    #[test]
+    fn rejects_empty_eof_partial_eof_and_oversized_response() {
+        let mut empty = chunked_reader(&[]);
+        assert_eq!(
+            read_framed_line(&mut empty).unwrap_err(),
+            "transport: empty native response"
+        );
+
+        let mut partial = chunked_reader(&[b"{\"partial\":1"]);
+        assert_eq!(
+            read_framed_line(&mut partial).unwrap_err(),
+            "transport: empty native response"
+        );
+
+        let fixed_stream = |mut remaining: usize, tail: &'static [u8]| {
+            let mut tail_sent = false;
+            read_framed_line(move |buf| {
+                if remaining > 0 {
+                    let take = remaining.min(buf.len());
+                    buf[..take].fill(b'x');
+                    remaining -= take;
+                    return Ok(take);
+                }
+                if !tail_sent && !tail.is_empty() {
+                    tail_sent = true;
+                    let take = tail.len().min(buf.len());
+                    buf[..take].copy_from_slice(&tail[..take]);
+                    return Ok(take);
+                }
+                Ok(0)
+            })
+        };
+
+        let exact = fixed_stream(MAX_RESPONSE, b"\nz").unwrap();
+        assert_eq!(exact.len(), MAX_RESPONSE);
+        assert!(fixed_stream(MAX_RESPONSE, b"y\n").is_err());
+        assert!(fixed_stream(MAX_RESPONSE + 1, b"").is_err());
+    }
+
+    #[test]
+    fn computes_host_events_long_poll_timeout() {
+        assert_eq!(
+            call_timeout("desktop.snapshot", &json!({})),
+            DEFAULT_CALL_TIMEOUT
+        );
+        assert_eq!(call_timeout("host.events", &json!({})), EVENTS_CALL_TIMEOUT);
+        assert_eq!(
+            call_timeout("host.events", &json!({"after": 1})),
+            EVENTS_CALL_TIMEOUT
+        );
+        assert_eq!(
+            call_timeout("host.events", &json!({"after": 1, "waitMs": 0})),
+            EVENTS_CALL_TIMEOUT
+        );
+        assert_eq!(
+            call_timeout("host.events", &json!({"after": 1, "waitMs": 15000})),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            call_timeout("host.events", &json!({"after": 1, "waitMs": 60000})),
+            Duration::from_secs(25)
+        );
     }
 
     #[test]
@@ -864,36 +983,44 @@ fn socket_send(socket: SOCKET, mut body: &[u8]) -> Result<(), String> {
 }
 
 fn socket_read(socket: SOCKET) -> Result<Vec<u8>, String> {
-    let mut response = Vec::new();
-    let mut buffer = [0u8; 16 << 10];
-    loop {
-        let read = unsafe { recv(socket, &mut buffer, SEND_RECV_FLAGS(0)) };
+    read_framed_line(|buffer| {
+        let read = unsafe { recv(socket, buffer, SEND_RECV_FLAGS(0)) };
         if read < 0 {
             return Err(format!(
                 "transport: receive failed ({})",
                 unsafe { WSAGetLastError() }.0
             ));
         }
-        if read == 0 {
-            break;
-        }
-        response.extend_from_slice(&buffer[..read as usize]);
-        if let Some(body) = frame_response(&response)? {
-            return Ok(body);
-        }
-    }
-    frame_response(&response)?.ok_or_else(|| "transport: empty native response".into())
+        Ok(read as usize)
+    })
 }
 
-/// Extracts one complete JSON line from a native response stream.
-fn frame_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    if let Some(at) = bytes.iter().position(|byte| *byte == b'\n') {
-        return Ok(Some(bytes[..at].to_vec()));
+/// Reads one newline-delimited JSON line by scanning only newly received chunks.
+fn read_framed_line(
+    mut read_chunk: impl FnMut(&mut [u8]) -> Result<usize, String>,
+) -> Result<Vec<u8>, String> {
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 16 << 10];
+    loop {
+        let read = read_chunk(&mut buffer)?;
+        if read == 0 {
+            return Err("transport: empty native response".into());
+        }
+        let chunk = &buffer[..read];
+        if let Some(pos) = chunk.iter().position(|byte| *byte == b'\n') {
+            if response.len() + pos > MAX_RESPONSE {
+                return Err(format!(
+                    "transport: native response exceeds {MAX_RESPONSE} bytes"
+                ));
+            }
+            response.extend_from_slice(&chunk[..pos]);
+            return Ok(response);
+        }
+        if response.len() + read > MAX_RESPONSE {
+            return Err(format!(
+                "transport: native response exceeds {MAX_RESPONSE} bytes"
+            ));
+        }
+        response.extend_from_slice(chunk);
     }
-    if bytes.len() > MAX_RESPONSE {
-        return Err(format!(
-            "transport: native response exceeds {MAX_RESPONSE} bytes"
-        ));
-    }
-    Ok(None)
 }

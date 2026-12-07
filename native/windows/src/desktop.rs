@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows::{
     Win32::{
@@ -504,6 +504,17 @@ impl Window {
 fn params(channel: &HostChannel, page: &str, show_window: bool) {
     channel.set_params(json!({"desktop":true,"nativeHost":true,"platform":"windows","nativeTitlebarInset":0,"nativeTitlebarHeight":38,"page":page,"showWindow":show_window}).as_object().unwrap().clone());
 }
+fn snapshot_summary_event(result: &Value) -> Value {
+    let mut value = serde_json::Map::new();
+    value.insert("prefs".into(), result["prefs"].clone());
+    if let Some(page) = result.get("page").filter(|page| page.is_string()) {
+        value.insert("page".into(), page.clone());
+    }
+    json!({
+        "kind": "snapshot",
+        "value": Value::Object(value),
+    })
+}
 fn post(hwnd: usize, value: Value) {
     let ptr = Box::into_raw(Box::new(value));
     if unsafe {
@@ -827,7 +838,7 @@ fn run_on_ui_thread() -> Result<(), String> {
                         .request(method, data["params"].clone())
                         .inspect(|reply| {
                             if method == "desktop.snapshot" && reply.get("error").is_none() {
-                                post(hwnd, json!({"kind":"snapshot","value":reply["result"]}));
+                                post(hwnd, snapshot_summary_event(&reply["result"]));
                             }
                         })
                 } else {
@@ -915,7 +926,7 @@ fn run_on_ui_thread() -> Result<(), String> {
         let mut after = 0;
         let mut failures = 0;
         while alive.load(Ordering::Acquire) {
-            match polling.result("host.events", json!({"after":after})) {
+            match polling.result("host.events", json!({"after": after, "waitMs": 15000})) {
                 Ok(events) => {
                     failures = 0;
                     for event in events.as_array().into_iter().flatten() {
@@ -935,9 +946,9 @@ fn run_on_ui_thread() -> Result<(), String> {
                         post(hwnd, json!({"kind":"quit"}));
                         break;
                     }
+                    thread::sleep(Duration::from_millis(400));
                 }
             }
-            thread::sleep(Duration::from_millis(400));
         }
     });
     for url in args
@@ -967,4 +978,27 @@ fn run_on_ui_thread() -> Result<(), String> {
         OleUninitialize();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_summary_keeps_only_prefs_and_page() {
+        let full = json!({
+            "page": "proxies",
+            "prefs": {"appearance": "dark", "closeToTrayAcknowledged": true},
+            "groups": [{"name": "Proxy", "all": ["a", "b"]}],
+            "connections": [{"id": "1"}],
+            "startup": {"showWindow": true},
+        });
+        let summary = snapshot_summary_event(&full);
+        assert_eq!(summary["kind"], "snapshot");
+        assert_eq!(summary["value"]["page"], "proxies");
+        assert_eq!(summary["value"]["prefs"], full["prefs"]);
+        assert!(summary["value"].get("groups").is_none());
+        assert!(summary["value"].get("connections").is_none());
+        assert!(summary["value"].get("startup").is_none());
+    }
 }
