@@ -3,7 +3,9 @@ import Foundation
 /// The desktop helper retains the original model, kernel and OS integration.
 /// Only JSON crosses the private socket; the helper never creates an old UI.
 final class DesktopBridge: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "io.github.gopurr.native.desktop", qos: .userInitiated)
+    private let openQueue = DispatchQueue(label: "io.github.gopurr.native.desktop.open", qos: .userInitiated)
+    private let rpcQueue = DispatchQueue(label: "io.github.gopurr.native.desktop.rpc", qos: .userInitiated, attributes: .concurrent)
+    private let delayQueue = DispatchQueue(label: "io.github.gopurr.native.desktop.delay", qos: .utility, attributes: .concurrent)
     private let trayQueue = DispatchQueue(label: "io.github.gopurr.native.tray", qos: .userInitiated)
     private let eventsQueue = DispatchQueue(label: "io.github.gopurr.native.events", qos: .userInitiated)
     private let lock = NSLock()
@@ -19,6 +21,12 @@ final class DesktopBridge: @unchecked Sendable {
         return (handle, closed)
     }
 
+    private func targetQueue(for method: String) -> DispatchQueue {
+        if method.hasPrefix("host.tray.") { return trayQueue }
+        if method == "desktop.node.delay" || method == "desktop.group.delay" { return delayQueue }
+        return rpcQueue
+    }
+
     init(home: URL) { self.home = home }
 
     func onReady(_ handler: @escaping () -> Void) {
@@ -32,25 +40,39 @@ final class DesktopBridge: @unchecked Sendable {
     }
 
     func dispatch(_ method: String, _ params: Any?, completion: @escaping (Result<Any, Error>) -> Void) {
-        // Menu queries must not wait behind an in-flight subscription download.
-        // Startup still uses the single serial queue so the helper opens once.
-        if method.hasPrefix("host.tray."), session().0 != 0 {
-            trayQueue.async { [self] in
-                let current = session()
-                guard !current.1, current.0 != 0 else { completion(.failure(BridgeError("The desktop service is closed"))); return }
-                do { completion(.success(try call(current.0, method, params))) }
-                catch { completion(.failure(error)) }
-            }
+        // Startup uses serial openQueue so the helper opens at most once; RPCs,
+        // tray actions, and delay tests then run on dedicated queues without HOL blocking.
+        let target = targetQueue(for: method)
+        let current = session()
+        if current.1 {
+            target.async { completion(.failure(BridgeError("The desktop service is closed"))) }
             return
         }
-        queue.async { [self] in
+        if current.0 != 0 {
+            runCall(method, params, on: target, completion: completion)
+            return
+        }
+        openQueue.async { [self] in
             do {
-                guard !session().1 else { throw BridgeError("The desktop service is closed") }
-                if session().0 == 0 { try open() }
-                let current = session()
-                guard !current.1 else { throw BridgeError("The desktop service is closed") }
-                completion(.success(try call(current.0, method, params)))
+                let initial = session()
+                guard !initial.1 else { throw BridgeError("The desktop service is closed") }
+                if initial.0 == 0 { try open() }
+                let ready = session()
+                guard !ready.1, ready.0 != 0 else { throw BridgeError("The desktop service is closed") }
+                runCall(method, params, on: target, completion: completion)
             } catch { completion(.failure(error)) }
+        }
+    }
+
+    private func runCall(_ method: String, _ params: Any?, on target: DispatchQueue, completion: @escaping (Result<Any, Error>) -> Void) {
+        target.async { [self] in
+            let current = session()
+            guard !current.1, current.0 != 0 else {
+                completion(.failure(BridgeError("The desktop service is closed")))
+                return
+            }
+            do { completion(.success(try call(current.0, method, params))) }
+            catch { completion(.failure(error)) }
         }
     }
 

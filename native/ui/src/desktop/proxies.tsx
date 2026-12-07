@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, computed, effect, keymap, List, Scroll, Text, View, signal, windowSize } from "nsh";
+import { batch, cleanup, colorScheme, computed, effect, keymap, List, Scroll, Text, View, signal, windowSize } from "nsh";
 import { Button } from "nsh/base";
 import { colors } from "./theme";
 import { tr } from "./i18n";
@@ -56,6 +56,42 @@ const focusedNode = signal("");
 const liveDelays = signal<Record<string, { delay: number; delayKnown: boolean }>>({});
 const testing = signal<{ active: boolean; done: number; total: number }>({ active: false, done: 0, total: 0 });
 let testRunSeq = 0;
+let pendingDelays: Record<string, { delay: number; delayKnown: boolean }> = {};
+let hasPendingDelays = false;
+let pendingDelayTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingDelayTimer() {
+  if (pendingDelayTimer !== null) {
+    clearTimeout(pendingDelayTimer);
+    pendingDelayTimer = null;
+  }
+}
+
+function flushPendingDelays() {
+  clearPendingDelayTimer();
+  if (!hasPendingDelays) return;
+  const chunk = pendingDelays;
+  pendingDelays = {};
+  hasPendingDelays = false;
+  liveDelays.set({ ...liveDelays(), ...chunk });
+}
+
+function discardPendingDelays() {
+  clearPendingDelayTimer();
+  pendingDelays = {};
+  hasPendingDelays = false;
+}
+
+function queueDelayResult(name: string, delay: number) {
+  pendingDelays[name] = { delay, delayKnown: true };
+  hasPendingDelays = true;
+  if (pendingDelayTimer === null) {
+    pendingDelayTimer = setTimeout(() => {
+      pendingDelayTimer = null;
+      flushPendingDelays();
+    }, 80);
+  }
+}
 
 function delayLabel(item: any): string {
   if (!item?.delayKnown) return tr("未测试", "Not tested");
@@ -148,14 +184,22 @@ export function ProxiesPage(p: PageProps) {
   effect(() => {
     const activeId = String(p.snapshot().activeProfile ?? "");
     if (activeId !== editorProfileLoaded()) {
-      liveDelays.set({});
+      testRunSeq++;
+      discardPendingDelays();
+      batch(() => {
+        if (testing().active) testing.set({ active: false, done: 0, total: 0 });
+        liveDelays.set({});
+      });
       void loadEditorModel(activeId, true);
     }
   });
 
   cleanup(() => {
     testRunSeq++;
-    if (testing().active) testing.set({ active: false, done: 0, total: 0 });
+    batch(() => {
+      flushPendingDelays();
+      if (testing().active) testing.set({ active: false, done: 0, total: 0 });
+    });
   });
 
   const groups = () => p.snapshot().groups ?? [];
@@ -164,18 +208,19 @@ export function ProxiesPage(p: PageProps) {
   const offlinePreview = () => !kernelRunning() || !!p.snapshot().groupsPreview;
   const activeProfile = () => (p.snapshot().profiles ?? []).find((x: any) => x.id === p.snapshot().activeProfile) ?? null;
 
-  const visibleGroups = () => groups().filter((v: any) => !v.hidden && ((mode() === "global") === (v.name === "GLOBAL")));
+  const visibleGroups = computed(() => groups().filter((v: any) => !v.hidden && ((mode() === "global") === (v.name === "GLOBAL"))));
   const isAllNodesView = () => groupName() === ALL_NODES_VIEW || mode() === "direct";
 
-  const selectedGroup = () => {
+  const selectedGroup = computed(() => {
     if (isAllNodesView()) return null;
+    const vg = visibleGroups();
     return (
-      visibleGroups().find((v: any) => v.name === groupName()) ??
-      (mode() === "global" ? visibleGroups().find((v: any) => v.name === "GLOBAL") : visibleGroups().find((v: any) => v.name !== "GLOBAL")) ??
-      visibleGroups()[0] ??
+      vg.find((v: any) => v.name === groupName()) ??
+      (mode() === "global" ? vg.find((v: any) => v.name === "GLOBAL") : vg.find((v: any) => v.name !== "GLOBAL")) ??
+      vg[0] ??
       null
     );
-  };
+  });
 
   // Map editor nodes & provider nodes by name for fast O(1) metadata lookups
   const editorNodeByName = computed(() => {
@@ -223,41 +268,53 @@ export function ProxiesPage(p: PageProps) {
     return [...byName.values()];
   });
 
-  const rawMembers = (): any[] => {
+  const rawMembers = computed<any[]>(() => {
     if (isAllNodesView()) return allNodesList();
     return selectedGroup()?.members ?? [];
-  };
+  });
+
+  const rawMemberByName = computed(() => {
+    const map = new Map<string, any>();
+    for (const item of rawMembers()) map.set(item.name, item);
+    return map;
+  });
 
   const latestMember = (name: string) => {
-    const base = rawMembers().find((item: any) => item.name === name) ?? { name, type: "", delay: 0, delayKnown: false };
+    const base = rawMemberByName().get(name) ?? { name, type: "", delay: 0, delayKnown: false };
     const override = liveDelays()[name];
     return override ? { ...base, ...override } : base;
   };
 
-  const availableProtocols = () => {
+  const availableProtocols = computed(() => {
+    const gSet = groupNameSet();
+    const enMap = editorNodeByName();
     const set = new Set<string>();
     for (const m of rawMembers()) {
-      if (isBuiltinNode(m.name) || groupNameSet().has(m.name)) continue;
-      const meta = editorNodeByName().get(m.name);
+      if (isBuiltinNode(m.name) || gSet.has(m.name)) continue;
+      const meta = enMap.get(m.name);
       const t = String(meta?.type || m.type || "").toLowerCase();
       if (t) set.add(t);
     }
     return [...set].sort();
-  };
+  });
 
-  const filtered = () => {
+  const filtered = computed(() => {
     const q = query().trim().toLowerCase();
     const fk = filterKind();
+    const s = sort();
     const enMap = editorNodeByName();
+    const delays = fk === "available" || s === "delay" ? liveDelays() : null;
     const list = rawMembers().filter((item: any) => {
       const meta = enMap.get(item.name);
-      const live = latestMember(item.name);
       if (q) {
         const hay = [item.name, item.type, meta?.type, meta?.server].filter(Boolean).join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (fk === "available") {
-        if (!live.delayKnown || !live.delay) return false;
+        const ov = delays?.[item.name];
+        const delayKnown = ov ? ov.delayKnown : item.delayKnown;
+        const delay = ov ? ov.delay : item.delay;
+        if (!delayKnown || !delay) return false;
       } else if (fk === "local_edited") {
         if (!meta || (meta.source && !meta.edited && !meta.missing)) return false;
       } else if (fk.startsWith("proto:")) {
@@ -267,17 +324,19 @@ export function ProxiesPage(p: PageProps) {
       }
       return true;
     });
-    if (sort() === "name") list.sort((a: any, b: any) => a.name.localeCompare(b.name));
-    if (sort() === "delay") {
-      list.sort((a: any, b: any) => {
-        const la = latestMember(a.name), lb = latestMember(b.name);
-        const da = la.delayKnown && la.delay > 0 ? la.delay : Infinity;
-        const db = lb.delayKnown && lb.delay > 0 ? lb.delay : Infinity;
-        return da - db;
+    if (s === "name") list.sort((a: any, b: any) => a.name.localeCompare(b.name));
+    if (s === "delay") {
+      const decorated = list.map((item: any) => {
+        const ov = delays?.[item.name];
+        const known = ov ? ov.delayKnown : item.delayKnown;
+        const d = ov ? ov.delay : item.delay;
+        return { item, delay: known && d > 0 ? d : Infinity };
       });
+      decorated.sort((a, b) => (a.delay === b.delay ? 0 : a.delay - b.delay));
+      return decorated.map((entry) => entry.item);
     }
     return list;
-  };
+  });
 
   // Preserve item identities across 1s snapshots so virtualized List never drifts scroll position!
   const listMembers = computed<any[]>((previous) => {
@@ -290,17 +349,20 @@ export function ProxiesPage(p: PageProps) {
 
   const testableInList = (items: any[]): string[] => {
     const gSet = groupNameSet();
+    const enMap = editorNodeByName();
     const seen = new Set<string>();
     for (const m of items) {
       if (!gSet.has(m.name) && !isBuiltinNode(m.name) && !seen.has(m.name)) {
-        const meta = editorNodeByName().get(m.name);
+        const meta = enMap.get(m.name);
         if (!meta?.missing) seen.add(m.name);
       }
     }
     return [...seen];
   };
 
-  const allTestableNames = (): string[] => {
+  const testableMembers = computed<string[]>(() => testableInList(rawMembers()));
+
+  const allTestableNames = computed<string[]>(() => {
     const gSet = groupNameSet();
     const seen = new Set<string>();
     for (const g of groups()) {
@@ -309,58 +371,71 @@ export function ProxiesPage(p: PageProps) {
       }
     }
     return [...seen];
-  };
+  });
 
   const stopTesting = () => {
     testRunSeq++;
-    testing.set({ active: false, done: 0, total: 0 });
+    batch(() => {
+      flushPendingDelays();
+      testing.set({ active: false, done: 0, total: 0 });
+    });
   };
 
   const runBatchDelay = async (names: string[]) => {
     if (!names.length || offlinePreview()) return;
+    flushPendingDelays();
     const seq = ++testRunSeq;
     const concurrency = Math.max(6, Math.min(8, Number(p.snapshot().prefs?.testConcurrency) || 6));
     testing.set({ active: true, done: 0, total: names.length });
-    await runConcurrentPool(
-      names,
-      concurrency,
-      async (name) => {
-        try {
-          const res = await p.call<{ delay?: number }>("desktop.node.delay", { name });
-          if (seq !== testRunSeq) return;
-          const d = Number(res?.delay ?? 0);
-          liveDelays.set({ ...liveDelays(), [name]: { delay: d, delayKnown: true } });
-        } catch {
-          if (seq !== testRunSeq) return;
-          liveDelays.set({ ...liveDelays(), [name]: { delay: 0, delayKnown: true } });
-        }
-      },
-      () => seq !== testRunSeq,
-      (done, total) => {
-        if (seq === testRunSeq) testing.set({ active: true, done, total });
-      },
-    );
-    if (seq === testRunSeq) {
-      testing.set({ active: false, done: names.length, total: names.length });
-      void p.refresh();
+    try {
+      await runConcurrentPool(
+        names,
+        concurrency,
+        async (name) => {
+          try {
+            const res = await p.call<{ delay?: number }>("desktop.node.delay", { name });
+            if (seq !== testRunSeq) return;
+            const d = Number(res?.delay ?? 0);
+            queueDelayResult(name, d);
+          } catch {
+            if (seq !== testRunSeq) return;
+            queueDelayResult(name, 0);
+          }
+        },
+        () => seq !== testRunSeq,
+        (done, total) => {
+          if (seq === testRunSeq) testing.set({ active: true, done, total });
+        },
+      );
+    } finally {
+      if (seq === testRunSeq) {
+        batch(() => {
+          flushPendingDelays();
+          testing.set({ active: false, done: names.length, total: names.length });
+        });
+        void p.refresh();
+      }
     }
   };
 
   const testSingleNode = async (name: string) => {
     if (offlinePreview() || isBuiltinNode(name)) return;
+    const profileAtStart = String(p.snapshot().activeProfile ?? "");
     try {
       const res = await p.call<{ delay?: number }>("desktop.node.delay", { name });
+      if (String(p.snapshot().activeProfile ?? "") !== profileAtStart) return;
       const d = Number(res?.delay ?? 0);
       liveDelays.set({ ...liveDelays(), [name]: { delay: d, delayKnown: true } });
       void p.refresh();
     } catch {
+      if (String(p.snapshot().activeProfile ?? "") !== profileAtStart) return;
       liveDelays.set({ ...liveDelays(), [name]: { delay: 0, delayKnown: true } });
     }
   };
 
   const testGroup = () => {
     if (testing().active) { stopTesting(); return; }
-    const names = testableInList(rawMembers());
+    const names = testableMembers();
     if (names.length) void runBatchDelay(names);
   };
 
@@ -713,7 +788,7 @@ export function ProxiesPage(p: PageProps) {
     const subText = () => {
       const parts: string[] = [];
       if (isSelected()) parts.push(tr("当前使用", "In use"));
-      parts.push(nodeKind(live()));
+      parts.push(nodeKind(rawMemberByName().get(name()) ?? item()));
       if (meta()?.server) parts.push(meta().server);
       if (isProvider()) parts.push(tr("来自外部节点集（只读）", "External provider (read-only)"));
       return parts.join(" · ");
@@ -890,7 +965,7 @@ export function ProxiesPage(p: PageProps) {
             primary
             icon={testing().active ? "stop" : undefined}
             label={testButtonLabel()}
-            disabled={!testing().active && (offlinePreview() || mode() === "direct" || !testableInList(rawMembers()).length)}
+            disabled={!testing().active && (offlinePreview() || mode() === "direct" || !testableMembers().length)}
             onPress={testGroup}
           />
         </If>
@@ -899,7 +974,7 @@ export function ProxiesPage(p: PageProps) {
             testID="test-group-btn"
             icon={testing().active ? "stop" : undefined}
             label={testButtonLabel()}
-            disabled={!testing().active && (offlinePreview() || mode() === "direct" || !testableInList(rawMembers()).length)}
+            disabled={!testing().active && (offlinePreview() || mode() === "direct" || !testableMembers().length)}
             onPress={testGroup}
           />
         </If>
