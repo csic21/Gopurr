@@ -20,4 +20,6 @@ java -ea -cp "$output" io.github.gopurr.nativeapp.HapticsTest
 java -ea -cp "$output" io.github.gopurr.nativeapp.NetworkTrackerTest
 java -ea -cp "$output" io.github.gopurr.nativeapp.SessionMachineTest
 java -ea -cp "$output" io.github.gopurr.nativeapp.TrafficTextTest
-java -ea -cp "$output" io.github.gopurr.nativeapp.UpdateProxyTest
+# preferIPv6Addresses makes getLoopbackAddress() return ::1, as Android does.
+# The update client must still dial 127.0.0.1, where mihomo is bound.
+java -ea -Djava.net.preferIPv6Addresses=true -cp "$output" io.github.gopurr.nativeapp.UpdateProxyTest

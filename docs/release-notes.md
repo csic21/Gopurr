@@ -1,13 +1,13 @@
-Gopurr 0.6.103 修复跟随系统语言时托盘菜单仍显示英文的问题。
+Gopurr 0.6.104 修复 Android 检查更新无法走本机代理的问题。
 
-- 语言选择「跟随系统」且系统为简体中文时，菜单栏和托盘右键菜单现在使用中文，与窗口一致。明确选择简体中文或英文时不变。不支持的系统语言（含繁体中文）仍使用英文。
-- macOS 上浮动保存条的玻璃更轻，与菜单和选择器一致。
+- 连接开启时，应用内检查更新和下载会通过正在运行的本地代理，再按当前订阅发出。不必关掉连接和组网，也不必改用其他客户端。
+- 只开组网、没有打开连接时，仍然没有可走的订阅节点。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.103-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.103-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.103-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.104-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.104-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.104-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 

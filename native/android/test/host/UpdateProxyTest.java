@@ -23,8 +23,10 @@ public final class UpdateProxyTest {
         Proxy proxy = UpdateProxy.localProxy(true, 17890);
         require(proxy != null && proxy.type() == Proxy.Type.HTTP, "Running engine must produce an HTTP proxy");
         InetSocketAddress address = (InetSocketAddress) proxy.address();
-        require(address.getAddress().isLoopbackAddress() && address.getPort() == 17890,
-                "Update proxy must target 127.0.0.1:17890");
+        byte[] raw = address.getAddress().getAddress();
+        require(raw.length == 4 && raw[0] == 127 && raw[1] == 0 && raw[2] == 0 && raw[3] == 1
+                        && address.getPort() == 17890,
+                "Update proxy must target 127.0.0.1:17890, never the IPv6 loopback");
     }
 
     private static void fallbackOnlyOnLoopbackConnectFailure() {

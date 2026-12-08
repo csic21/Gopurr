@@ -413,7 +413,7 @@ func BenchmarkManagerStatus(b *testing.B) {
 	body, _ := json.Marshal(core.DaemonStatus{
 		SecurityVersion:   core.SecurityVersion,
 		ControllerVersion: core.ControllerVersion,
-		Version:           "0.6.103",
+		Version:           "0.6.104",
 		PID:               os.Getpid(),
 		UID:               0,
 		Socket:            m.socket,
