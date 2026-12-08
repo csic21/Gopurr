@@ -13,25 +13,23 @@ import (
 )
 
 // clipLogger writes timestamped operational metadata lines to a bounded
-// rotating <dir>/clipboard.log file without ever logging clipboard contents.
+// rotating <dir>/clipboard.log file without holding an open file handle
+// across writes or ever logging clipboard contents.
 type clipLogger struct {
-	mu     sync.Mutex
-	w      *rotatelog.Writer
-	closed bool
+	mu       sync.Mutex
+	dir      string
+	closed   bool
+	hasLast  bool
+	lastMsg  string
+	repeats  int
+	lastTime time.Time
 }
 
 func openClipLogger(dir string) *clipLogger {
 	if dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil
-	}
-	w, err := rotatelog.Open(filepath.Join(dir, "clipboard.log"))
-	if err != nil {
-		return nil
-	}
-	return &clipLogger{w: w}
+	return &clipLogger{dir: dir}
 }
 
 func (l *clipLogger) Logf(now func() time.Time, format string, args ...any) {
@@ -49,14 +47,46 @@ func (l *clipLogger) Logf(now func() time.Time, format string, args ...any) {
 	if now != nil {
 		ts = now()
 	}
-	line := ts.Format("2006/01/02 15:04:05.000") + " clipboard: " + msg + "\n"
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed || l.w == nil {
+	if l.closed {
 		return
 	}
-	_, _ = l.w.Write([]byte(line))
+	if l.hasLast && msg == l.lastMsg && ts.Sub(l.lastTime) >= 0 && ts.Sub(l.lastTime) < 5*time.Second {
+		l.repeats++
+		return
+	}
+
+	var b strings.Builder
+	if l.repeats > 0 {
+		fmt.Fprintf(&b, "Previous log message repeated %d times\n", l.repeats)
+		l.repeats = 0
+	}
+	b.WriteString(ts.Format("2006/01/02 15:04:05.000"))
+	b.WriteString(" clipboard: ")
+	b.WriteString(msg)
+	b.WriteByte('\n')
+
+	l.hasLast = true
+	l.lastMsg = msg
+	l.lastTime = ts
+	l.appendStringLocked(b.String())
+}
+
+func (l *clipLogger) appendStringLocked(s string) {
+	if l.dir == "" || s == "" {
+		return
+	}
+	if err := os.MkdirAll(l.dir, 0o700); err != nil {
+		return
+	}
+	w, err := rotatelog.Open(filepath.Join(l.dir, "clipboard.log"))
+	if err != nil {
+		return
+	}
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
 }
 
 func (l *clipLogger) Close() {
@@ -64,15 +94,13 @@ func (l *clipLogger) Close() {
 		return
 	}
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.closed {
-		l.mu.Unlock()
 		return
 	}
 	l.closed = true
-	w := l.w
-	l.w = nil
-	l.mu.Unlock()
-	if w != nil {
-		_ = w.Close()
+	if l.repeats > 0 {
+		l.appendStringLocked(fmt.Sprintf("Previous log message repeated %d times\n", l.repeats))
+		l.repeats = 0
 	}
 }
