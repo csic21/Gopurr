@@ -561,7 +561,14 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 	}
 
 	// Build echo fingerprints from the materialized paths before committing.
-	filePayload, echoHashes := buildStagedFilePayload(manifest, rootPaths)
+	// A single raster image file is pasted as PNG/TIFF, same as a screenshot,
+	// so chat windows and Chrome can paste it. The original file stays staged.
+	filePayload, echoHashes := stagedClipboardPayload(manifest, rootPaths)
+	defer filePayload.Zero()
+	activity := fmt.Sprintf(localize.Text("已接收来自 %s 的文件 %s（%s）"), peer.Name, manifest.DisplayName, formatBytes64(manifest.TotalSize))
+	if filePayload.Kind == KindImage {
+		activity = fmt.Sprintf(localize.Text("已接收来自 %s 的图片（%s）"), peer.Name, formatBytes(len(filePayload.Data)))
+	}
 
 	if _, err := s.cache.CommitRecv(hdr.ItemID, peer.ID, stageDir, rootPaths, manifest.TotalSize); err != nil {
 		s.cache.AbortRecv(stageDir)
@@ -613,7 +620,7 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 			Total:    manifest.TotalSize,
 			Done:     true,
 		}
-		s.lastActivity = fmt.Sprintf(localize.Text("已接收来自 %s 的文件 %s（%s）"), peer.Name, manifest.DisplayName, formatBytes64(manifest.TotalSize))
+		s.lastActivity = activity
 	}
 	s.mu.Unlock()
 
@@ -628,7 +635,7 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 
 	if s.sys.SupportsAutoWatch() {
 		applied, writeErr := s.applyDesktopPayload(eventSeq, filePayload, echoHashes...)
-		s.logf("inbound file push peer=%s item=%s name=%q count=%d bytes=%d applied=%v err=%v", peer.ID, hdr.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, applied, writeErr)
+		s.logf("inbound file push peer=%s item=%s name=%q count=%d bytes=%d kind=%s applied=%v err=%v", peer.ID, hdr.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, filePayload.Kind, applied, writeErr)
 	} else {
 		s.logf("inbound file push peer=%s item=%s name=%q count=%d bytes=%d ready=true", peer.ID, hdr.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
 	}
@@ -868,17 +875,22 @@ func (s *Service) autoPullPendingFile(pf *pendingFileState) {
 		return
 	}
 
-	filePayload, echoHashes := buildStagedFilePayload(manifest, rootPaths)
+	filePayload, echoHashes := stagedClipboardPayload(manifest, rootPaths)
+	defer filePayload.Zero()
 	applied, writeErr := s.applyDesktopPayload(pf.eventSeq, filePayload, echoHashes...)
 	if writeErr != nil {
 		s.logf("write staged file %q to clipboard failed: %v", manifest.DisplayName, writeErr)
 		return
 	}
 	if applied {
-		s.logf("auto-pull applied item=%s name=%q count=%d bytes=%d", pf.itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
+		s.logf("auto-pull applied item=%s name=%q count=%d bytes=%d kind=%s", pf.itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, filePayload.Kind)
 		s.mu.Lock()
 		if s.pendingFile == pf {
-			s.lastActivity = fmt.Sprintf(localize.Text("已获取来自 %s 的文件 %s（%s）"), pf.meta.FromDevice, manifest.DisplayName, formatBytes64(manifest.TotalSize))
+			if filePayload.Kind == KindImage {
+				s.lastActivity = fmt.Sprintf(localize.Text("已接收来自 %s 的图片（%s）"), pf.meta.FromDevice, formatBytes(len(filePayload.Data)))
+			} else {
+				s.lastActivity = fmt.Sprintf(localize.Text("已获取来自 %s 的文件 %s（%s）"), pf.meta.FromDevice, manifest.DisplayName, formatBytes64(manifest.TotalSize))
+			}
 		}
 		s.mu.Unlock()
 	} else {
@@ -1172,6 +1184,21 @@ func (s *Service) applyDesktopPayload(eventSeq uint64, p Payload, echoHashes ...
 		return false, err
 	}
 	return true, nil
+}
+
+// stagedClipboardPayload prefers a screenshot-style image paste for a single
+// decodable raster file. Animated GIFs and every other file stay KindFile.
+func stagedClipboardPayload(manifest FileManifest, rootPaths []string) (Payload, [][32]byte) {
+	filePayload, echoes := buildStagedFilePayload(manifest, rootPaths)
+	if len(rootPaths) != 1 || manifest.FileCount != 1 || len(manifest.Entries) != 1 || manifest.Entries[0].IsDir {
+		return filePayload, echoes
+	}
+	img, ok, err := imagePayloadFromFile(rootPaths[0])
+	if err != nil || !ok {
+		return filePayload, echoes
+	}
+	echoes = append(echoes, img.SHA256)
+	return img, echoes
 }
 
 func buildStagedFilePayload(manifest FileManifest, rootPaths []string) (Payload, [][32]byte) {

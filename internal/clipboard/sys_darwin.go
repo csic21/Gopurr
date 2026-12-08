@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -30,10 +31,10 @@ var sensitiveUTIs = map[string]bool{
 }
 
 var darwinRichTextUTIs = map[string]bool{
-	"public.rtf":                                true,
-	"com.apple.flat-rtfd":                       true,
-	"org.openxmlformats.spreadsheetml.sheet":    true,
-	"com.microsoft.Object-Descriptor":           true,
+	"public.rtf":                             true,
+	"com.apple.flat-rtfd":                    true,
+	"org.openxmlformats.spreadsheetml.sheet": true,
+	"com.microsoft.Object-Descriptor":        true,
 }
 
 var darwinImageUTIs = []string{
@@ -54,39 +55,47 @@ type darwinPasteboardAPI struct {
 	clsNSURL          objc.Class
 	clsNSArray        objc.Class
 	clsNSMutableArray objc.Class
+	clsNSDictionary   objc.Class
+	clsNSImage        objc.Class
 
-	selGeneralPasteboard   objc.SEL
-	selPasteboardWithName  objc.SEL
-	selChangeCount         objc.SEL
-	selTypes               objc.SEL
-	selCount               objc.SEL
-	selObjectAtIndex       objc.SEL
-	selUTF8String          objc.SEL
-	selLenUTF8             objc.SEL
-	selStringForType       objc.SEL
-	selDataForType         objc.SEL
-	selPropertyListForType objc.SEL
-	selClearContents       objc.SEL
-	selSetStringForType    objc.SEL
-	selSetDataForType      objc.SEL
-	selAlloc               objc.SEL
-	selNew                 objc.SEL
-	selInitWithBytes       objc.SEL
-	selRelease             objc.SEL
-	selDataWithBytes       objc.SEL
-	selBytes               objc.SEL
-	selLength              objc.SEL
-	selPasteboardItems     objc.SEL
-	selWriteObjects        objc.SEL
-	selArrayWithObject     objc.SEL
-	selArrayWithCapacity   objc.SEL
-	selAddObject           objc.SEL
-	selURLWithString       objc.SEL
-	selFileURLWithPath     objc.SEL
-	selIsFileURL           objc.SEL
-	selFilePathURL         objc.SEL
-	selPath                objc.SEL
-	selIsKindOfClass       objc.SEL
+	selGeneralPasteboard     objc.SEL
+	selPasteboardWithName    objc.SEL
+	selChangeCount           objc.SEL
+	selTypes                 objc.SEL
+	selCount                 objc.SEL
+	selObjectAtIndex         objc.SEL
+	selUTF8String            objc.SEL
+	selLenUTF8               objc.SEL
+	selStringForType         objc.SEL
+	selDataForType           objc.SEL
+	selPropertyListForType   objc.SEL
+	selClearContents         objc.SEL
+	selSetStringForType      objc.SEL
+	selSetDataForType        objc.SEL
+	selAlloc                 objc.SEL
+	selNew                   objc.SEL
+	selInitWithBytes         objc.SEL
+	selRelease               objc.SEL
+	selDataWithBytes         objc.SEL
+	selBytes                 objc.SEL
+	selLength                objc.SEL
+	selPasteboardItems       objc.SEL
+	selWriteObjects          objc.SEL
+	selArrayWithObject       objc.SEL
+	selArrayWithCapacity     objc.SEL
+	selAddObject             objc.SEL
+	selURLWithString         objc.SEL
+	selFileURLWithPath       objc.SEL
+	selIsFileURL             objc.SEL
+	selFilePathURL           objc.SEL
+	selPath                  objc.SEL
+	selIsKindOfClass         objc.SEL
+	selReadObjectsForClasses objc.SEL
+	selStartAccessing        objc.SEL
+	selStopAccessing         objc.SEL
+	selDictionary            objc.SEL
+	selInitWithContentsOfURL objc.SEL
+	selTIFFRepresentation    objc.SEL
 }
 
 var loadDarwinPasteboard = sync.OnceValues(func() (api *darwinPasteboardAPI, err error) {
@@ -108,45 +117,53 @@ var loadDarwinPasteboard = sync.OnceValues(func() (api *darwinPasteboardAPI, err
 	}
 
 	a := &darwinPasteboardAPI{
-		clsPasteboard:          objc.GetClass("NSPasteboard"),
-		clsPasteboardItem:      objc.GetClass("NSPasteboardItem"),
-		clsNSString:            objc.GetClass("NSString"),
-		clsNSData:              objc.GetClass("NSData"),
-		clsNSURL:               objc.GetClass("NSURL"),
-		clsNSArray:             objc.GetClass("NSArray"),
-		clsNSMutableArray:      objc.GetClass("NSMutableArray"),
-		selGeneralPasteboard:   objc.RegisterName("generalPasteboard"),
-		selPasteboardWithName:  objc.RegisterName("pasteboardWithName:"),
-		selChangeCount:         objc.RegisterName("changeCount"),
-		selTypes:               objc.RegisterName("types"),
-		selCount:               objc.RegisterName("count"),
-		selObjectAtIndex:       objc.RegisterName("objectAtIndex:"),
-		selUTF8String:          objc.RegisterName("UTF8String"),
-		selLenUTF8:             objc.RegisterName("lengthOfBytesUsingEncoding:"),
-		selStringForType:       objc.RegisterName("stringForType:"),
-		selDataForType:         objc.RegisterName("dataForType:"),
-		selPropertyListForType: objc.RegisterName("propertyListForType:"),
-		selClearContents:       objc.RegisterName("clearContents"),
-		selSetStringForType:    objc.RegisterName("setString:forType:"),
-		selSetDataForType:      objc.RegisterName("setData:forType:"),
-		selAlloc:               objc.RegisterName("alloc"),
-		selNew:                 objc.RegisterName("new"),
-		selInitWithBytes:       objc.RegisterName("initWithBytes:length:encoding:"),
-		selRelease:             objc.RegisterName("release"),
-		selDataWithBytes:       objc.RegisterName("dataWithBytes:length:"),
-		selBytes:               objc.RegisterName("bytes"),
-		selLength:              objc.RegisterName("length"),
-		selPasteboardItems:     objc.RegisterName("pasteboardItems"),
-		selWriteObjects:        objc.RegisterName("writeObjects:"),
-		selArrayWithObject:     objc.RegisterName("arrayWithObject:"),
-		selArrayWithCapacity:   objc.RegisterName("arrayWithCapacity:"),
-		selAddObject:           objc.RegisterName("addObject:"),
-		selURLWithString:       objc.RegisterName("URLWithString:"),
-		selFileURLWithPath:     objc.RegisterName("fileURLWithPath:"),
-		selIsFileURL:           objc.RegisterName("isFileURL"),
-		selFilePathURL:         objc.RegisterName("filePathURL"),
-		selPath:                objc.RegisterName("path"),
-		selIsKindOfClass:       objc.RegisterName("isKindOfClass:"),
+		clsPasteboard:            objc.GetClass("NSPasteboard"),
+		clsPasteboardItem:        objc.GetClass("NSPasteboardItem"),
+		clsNSString:              objc.GetClass("NSString"),
+		clsNSData:                objc.GetClass("NSData"),
+		clsNSURL:                 objc.GetClass("NSURL"),
+		clsNSArray:               objc.GetClass("NSArray"),
+		clsNSMutableArray:        objc.GetClass("NSMutableArray"),
+		clsNSDictionary:          objc.GetClass("NSDictionary"),
+		clsNSImage:               objc.GetClass("NSImage"),
+		selGeneralPasteboard:     objc.RegisterName("generalPasteboard"),
+		selPasteboardWithName:    objc.RegisterName("pasteboardWithName:"),
+		selChangeCount:           objc.RegisterName("changeCount"),
+		selTypes:                 objc.RegisterName("types"),
+		selCount:                 objc.RegisterName("count"),
+		selObjectAtIndex:         objc.RegisterName("objectAtIndex:"),
+		selUTF8String:            objc.RegisterName("UTF8String"),
+		selLenUTF8:               objc.RegisterName("lengthOfBytesUsingEncoding:"),
+		selStringForType:         objc.RegisterName("stringForType:"),
+		selDataForType:           objc.RegisterName("dataForType:"),
+		selPropertyListForType:   objc.RegisterName("propertyListForType:"),
+		selClearContents:         objc.RegisterName("clearContents"),
+		selSetStringForType:      objc.RegisterName("setString:forType:"),
+		selSetDataForType:        objc.RegisterName("setData:forType:"),
+		selAlloc:                 objc.RegisterName("alloc"),
+		selNew:                   objc.RegisterName("new"),
+		selInitWithBytes:         objc.RegisterName("initWithBytes:length:encoding:"),
+		selRelease:               objc.RegisterName("release"),
+		selDataWithBytes:         objc.RegisterName("dataWithBytes:length:"),
+		selBytes:                 objc.RegisterName("bytes"),
+		selLength:                objc.RegisterName("length"),
+		selPasteboardItems:       objc.RegisterName("pasteboardItems"),
+		selWriteObjects:          objc.RegisterName("writeObjects:"),
+		selArrayWithObject:       objc.RegisterName("arrayWithObject:"),
+		selArrayWithCapacity:     objc.RegisterName("arrayWithCapacity:"),
+		selAddObject:             objc.RegisterName("addObject:"),
+		selURLWithString:         objc.RegisterName("URLWithString:"),
+		selFileURLWithPath:       objc.RegisterName("fileURLWithPath:"),
+		selIsFileURL:             objc.RegisterName("isFileURL"),
+		selFilePathURL:           objc.RegisterName("filePathURL"),
+		selPath:                  objc.RegisterName("path"),
+		selIsKindOfClass:         objc.RegisterName("isKindOfClass:"),
+		selReadObjectsForClasses: objc.RegisterName("readObjectsForClasses:options:"),
+		selStartAccessing:        objc.RegisterName("startAccessingSecurityScopedResource"),
+		selStopAccessing:         objc.RegisterName("stopAccessingSecurityScopedResource"),
+		selDictionary:            objc.RegisterName("dictionary"),
+		selInitWithContentsOfURL: objc.RegisterName("initWithContentsOfURL:"),
+		selTIFFRepresentation:    objc.RegisterName("TIFFRepresentation"),
 	}
 	if a.clsPasteboard == 0 || a.clsPasteboardItem == 0 || a.clsNSString == 0 || a.clsNSData == 0 || a.clsNSURL == 0 || a.clsNSArray == 0 || a.clsNSMutableArray == 0 {
 		return nil, errors.New("AppKit pasteboard classes unavailable")
@@ -353,6 +370,135 @@ func (c *darwinClipboard) collectFilePathsLocked(api *darwinPasteboardAPI, pb ob
 	return paths
 }
 
+func pathsEqual(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	aa, ea := filepath.EvalSymlinks(a)
+	bb, eb := filepath.EvalSymlinks(b)
+	return ea == nil && eb == nil && aa == bb
+}
+
+func (a *darwinPasteboardAPI) emptyDict() objc.ID {
+	if a.clsNSDictionary == 0 || a.selDictionary == 0 {
+		return 0
+	}
+	return objc.ID(a.clsNSDictionary).Send(a.selDictionary)
+}
+
+// scopedFileURL returns the pasteboard NSURL for path so a subsequent
+// startAccessingSecurityScopedResource can read a file the user copied from
+// a privacy-protected folder. A synthesized file URL is the fallback.
+func (c *darwinClipboard) scopedFileURL(api *darwinPasteboardAPI, pb objc.ID, path string) objc.ID {
+	classes := objc.ID(api.clsNSArray).Send(api.selArrayWithObject, objc.ID(api.clsNSURL))
+	if classes != 0 && api.selReadObjectsForClasses != 0 {
+		if urls := pb.Send(api.selReadObjectsForClasses, classes, api.emptyDict()); urls != 0 {
+			n := objc.Send[uint64](urls, api.selCount)
+			var matched, only objc.ID
+			count := 0
+			for i := uint64(0); i < n; i++ {
+				u := urls.Send(api.selObjectAtIndex, i)
+				if u == 0 || !objc.Send[bool](u, api.selIsFileURL) {
+					continue
+				}
+				if resolved := u.Send(api.selFilePathURL); resolved != 0 {
+					u = resolved
+				}
+				count++
+				only = u
+				if pathsEqual(api.goString(u.Send(api.selPath)), path) {
+					matched = u
+				}
+			}
+			if matched != 0 {
+				return matched
+			}
+			if count == 1 && only != 0 {
+				return only
+			}
+		}
+	}
+	nsPath := api.nsString(path)
+	url := objc.ID(api.clsNSURL).Send(api.selFileURLWithPath, nsPath)
+	nsPath.Send(api.selRelease)
+	return url
+}
+
+func (a *darwinPasteboardAPI) imageTIFF(url objc.ID) (raw []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			raw, err = nil, fmt.Errorf("NSImage: %v", r)
+		}
+	}()
+	if a.clsNSImage == 0 || url == 0 || a.selInitWithContentsOfURL == 0 || a.selTIFFRepresentation == 0 {
+		return nil, errors.New("NSImage unavailable")
+	}
+	img := objc.ID(a.clsNSImage).Send(a.selAlloc).Send(a.selInitWithContentsOfURL, url)
+	if img == 0 {
+		return nil, errors.New("NSImage decode failed")
+	}
+	defer img.Send(a.selRelease)
+	data := img.Send(a.selTIFFRepresentation)
+	if data == 0 {
+		return nil, errors.New("NSImage TIFF empty")
+	}
+	length := objc.Send[uint64](data, a.selLength)
+	if length == 0 || length > uint64(MaxRawImageBytes) {
+		return nil, errors.New("NSImage TIFF out of range")
+	}
+	ptr := objc.Send[*byte](data, a.selBytes)
+	if ptr == nil {
+		return nil, errors.New("NSImage TIFF bytes unavailable")
+	}
+	raw = make([]byte, int(length))
+	copy(raw, unsafe.Slice(ptr, int(length)))
+	return raw, nil
+}
+
+// readImageFile reads one copied raster file while holding any security scope
+// the pasteboard URL grants. The Finder thumbnail on the pasteboard is ignored.
+func (c *darwinClipboard) readImageFile(api *darwinPasteboardAPI, path string, expectedCount int64) (Payload, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.poolPush()
+	defer api.poolPop(pool)
+
+	pb := c.pasteboard(api)
+	if pb == 0 {
+		return Payload{}, false, false
+	}
+	if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
+		return Payload{}, false, true
+	}
+	url := c.scopedFileURL(api, pb, path)
+	if url != 0 && api.selStartAccessing != 0 && objc.Send[bool](url, api.selStartAccessing) {
+		defer url.Send(api.selStopAccessing)
+	}
+	img, decoded, _ := imagePayloadFromFile(path)
+	if !decoded && url != 0 {
+		if raw, nerr := api.imageTIFF(url); nerr == nil {
+			if alt, altOK := imagePayloadFromBytes(raw); altOK {
+				img = alt
+				decoded = true
+			}
+		}
+	}
+	if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
+		img.Zero()
+		return Payload{}, false, true
+	}
+	if !decoded {
+		img.Zero()
+		return Payload{}, false, false
+	}
+	return img, true, false
+}
+
 func (c *darwinClipboard) readUTIBytes(api *darwinPasteboardAPI, uti string, maxLen int, expectedCount int64) (raw []byte, ok bool, changed bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -509,8 +655,20 @@ func (c *darwinClipboard) Read() (Payload, error) {
 	}
 
 	// Step 2: file URLs (with WeChat/QQ internal .pic/temp image fallback).
+	// A copied image file has only a path, unlike a screenshot's bitmap.
+	// Read the file itself (not Finder's thumbnail) and return KindImage so
+	// chat windows paste it the same way they paste a screenshot.
 	if len(paths) > 0 {
 		if !(len(paths) == 1 && hasImage && shouldFallbackFileToImage(paths[0])) {
+			if len(paths) == 1 && isRasterImageName(paths[0]) {
+				img, decoded, changed := c.readImageFile(api, paths[0], startCount)
+				if changed {
+					return Payload{}, ErrEmpty
+				}
+				if decoded {
+					return img, nil
+				}
+			}
 			return Payload{
 				Kind:      KindFile,
 				MIME:      MIMEFile,

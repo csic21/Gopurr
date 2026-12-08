@@ -15,6 +15,39 @@ import (
 	"golang.org/x/image/tiff"
 )
 
+func TestImagePayloadFromBytesKeepsStaticGIFAndSkipsAnimation(t *testing.T) {
+	one := solidPaletted(color.NRGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, &gif.GIF{Image: []*image.Paletted{one}, Delay: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	payload, ok := imagePayloadFromBytes(append([]byte(nil), buf.Bytes()...))
+	if !ok || payload.Kind != KindImage || payload.MIME != MIMEImage || len(payload.Data) == 0 {
+		t.Fatalf("static GIF should paste as an image, ok=%v payload=%+v", ok, payload)
+	}
+
+	buf.Reset()
+	anim := &gif.GIF{
+		Image: []*image.Paletted{one, solidPaletted(color.NRGBA{G: 180, A: 255})},
+		Delay: []int{1, 1},
+	}
+	if err := gif.EncodeAll(&buf, anim); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := imagePayloadFromBytes(append([]byte(nil), buf.Bytes()...)); ok {
+		t.Fatal("animated GIF must stay a file so its frames are preserved")
+	}
+}
+
+func solidPaletted(c color.Color) *image.Paletted {
+	pal := color.Palette{color.Black, c}
+	img := image.NewPaletted(image.Rect(0, 0, 2, 2), pal)
+	for i := range img.Pix {
+		img.Pix[i] = 1
+	}
+	return img
+}
+
 func sampleImage(w, h int) image.Image {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -415,8 +448,8 @@ func TestPNGToDIBV5AlphaRoundTrip(t *testing.T) {
 
 func TestPNGToDIBWhiteCompositing(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(0, 0, 3, 1))
-	src.SetNRGBA(0, 0, color.NRGBA{R: 0, G: 0, B: 0, A: 0})       // fully transparent -> pure white
-	src.SetNRGBA(1, 0, color.NRGBA{R: 0, G: 0, B: 255, A: 128})   // ~50% blue over white -> (127, 127, 255, 255)
+	src.SetNRGBA(0, 0, color.NRGBA{R: 0, G: 0, B: 0, A: 0})        // fully transparent -> pure white
+	src.SetNRGBA(1, 0, color.NRGBA{R: 0, G: 0, B: 255, A: 128})    // ~50% blue over white -> (127, 127, 255, 255)
 	src.SetNRGBA(2, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 255}) // opaque -> unchanged
 
 	var pngBuf bytes.Buffer

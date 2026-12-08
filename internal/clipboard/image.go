@@ -2,12 +2,13 @@ package clipboard
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
-	_ "image/gif"
+	"image/gif"
 	_ "image/jpeg"
 	"image/png"
 	"math"
@@ -867,4 +868,87 @@ func shouldFallbackFileToImage(p string) bool {
 		}
 	}
 	return false
+}
+
+func isRasterImageName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAnimatedGIF(raw []byte) bool {
+	if len(raw) < 6 || !bytes.HasPrefix(raw, []byte("GIF8")) {
+		return false
+	}
+	g, err := gif.DecodeAll(bytes.NewReader(raw))
+	return err == nil && len(g.Image) > 1
+}
+
+// imagePayloadFromBytes turns a single raster file's bytes into the same
+// canonical PNG payload used for screenshots. Animated GIFs return ok=false
+// so the original file (and its animation) is transferred unchanged.
+func imagePayloadFromBytes(raw []byte) (Payload, bool) {
+	defer clear(raw)
+	if len(raw) == 0 || int64(len(raw)) > MaxRawImageBytes || isAnimatedGIF(raw) {
+		return Payload{}, false
+	}
+	norm, err := NormalizeImage(raw)
+	if err != nil {
+		return Payload{}, false
+	}
+	return Payload{
+		Kind:   KindImage,
+		MIME:   MIMEImage,
+		Data:   norm,
+		SHA256: sha256.Sum256(norm),
+	}, true
+}
+
+// imagePayloadFromFile reads one local raster image. A permission error is
+// returned so the caller can explain it; other mismatches return ok=false
+// and a nil error so the file can still be synced as a file.
+func imagePayloadFromFile(path string) (Payload, bool, error) {
+	if !isRasterImageName(path) {
+		return Payload{}, false, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Payload{}, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > MaxRawImageBytes {
+		return Payload{}, false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Payload{}, false, err
+	}
+	if int64(len(raw)) > MaxRawImageBytes {
+		clear(raw)
+		return Payload{}, false, nil
+	}
+	payload, ok := imagePayloadFromBytes(raw)
+	return payload, ok, nil
+}
+
+func friendlyFileReadError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return errors.New(localize.Text("无法读取该文件，请在系统设置的隐私与安全性中允许 Gopurr 访问此文件夹"))
+	}
+	return err
+}
+
+func imagePayloadFromManifest(m FileManifest) (Payload, bool, error) {
+	if len(m.Entries) != 1 || len(m.Sources) != 1 || m.Entries[0].IsDir {
+		return Payload{}, false, nil
+	}
+	if !isRasterImageName(m.Sources[0]) && !isRasterImageName(m.Entries[0].RelPath) {
+		return Payload{}, false, nil
+	}
+	return imagePayloadFromFile(m.Sources[0])
 }

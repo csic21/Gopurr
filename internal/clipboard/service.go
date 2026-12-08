@@ -90,7 +90,7 @@ type pendingFileState struct {
 //   - accessMu: serializes SetEnabled and meshLoop SetClipboardAccess calls.
 //   - applyMu:  serializes OS SystemClipboard.Write calls with epoch verification.
 //   - mu:       guards in-memory state ONLY; never held across transport.*,
-//               sys.*, network, or filesystem I/O.
+//     sys.*, network, or filesystem I/O.
 type Service struct {
 	accessMu sync.Mutex
 	applyMu  sync.Mutex
@@ -153,23 +153,23 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 	svcCtx, svcCancel := context.WithCancel(context.Background())
 	sessID, _ := randomToken()
 	s := &Service{
-		dir:         dir,
-		transport:   transport,
-		sys:         sys,
-		wake:        wake,
-		now:         time.Now,
-		logWriter:   openClipLogger(dir),
-		sessionID:   sessID,
+		dir:                  dir,
+		transport:            transport,
+		sys:                  sys,
+		wake:                 wake,
+		now:                  time.Now,
+		logWriter:            openClipLogger(dir),
+		sessionID:            sessID,
 		peerPurgeGen:         make(map[string]uint64),
 		lastPeerSeq:          make(map[string]peerSeqState),
 		tokenSeq:             make(map[string]uint64),
 		localOffers:          make(map[string]*localFileOffer),
 		activeInboundCancels: make(map[uint64]activeInboundPush),
 		pollWake:             make(chan struct{}),
-		outWakeCh:   make(chan struct{}, 1),
-		meshWakeCh:  make(chan struct{}, 1),
-		svcCtx:      svcCtx,
-		svcCancel:   svcCancel,
+		outWakeCh:            make(chan struct{}, 1),
+		meshWakeCh:           make(chan struct{}, 1),
+		svcCtx:               svcCtx,
+		svcCancel:            svcCancel,
 	}
 	s.cache = newStagingCache(dir, s.now)
 
@@ -796,6 +796,26 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 		if fromWatch && s.isEcho(manifest.Fingerprint) {
 			return nil
 		}
+		// A Finder/Explorer "copy image file" only puts a path on the clipboard.
+		// Screenshots already travel as bitmaps and paste straight into chat
+		// windows; promote a single decodable raster file onto that same path.
+		// Animated GIFs stay files so their frames are preserved.
+		if img, ok, readErr := imagePayloadFromManifest(manifest); readErr != nil {
+			friendly := friendlyFileReadError(readErr)
+			s.logf("local image file unreadable name=%q fromWatch=%v: %v", manifest.DisplayName, fromWatch, readErr)
+			s.mu.Lock()
+			s.lastActivity = fmt.Sprintf(localize.Text("跳过文件同步：%s"), friendly.Error())
+			s.mu.Unlock()
+			s.notify()
+			if fromWatch {
+				return nil
+			}
+			return friendly
+		} else if ok {
+			s.logf("local read: kind=file name=%q promoted to image bytes=%d fromWatch=%v", manifest.DisplayName, len(img.Data), fromWatch)
+			s.markLocalCopySupersede()
+			return s.SendPayload(ctx, img)
+		}
 		s.logf("local read: kind=file name=%q count=%d bytes=%d fromWatch=%v", manifest.DisplayName, manifest.FileCount, manifest.TotalSize, fromWatch)
 		// A genuine local copy supersedes any in-flight remote pull so the old
 		// download cannot clobber the user's new clipboard item.
@@ -1063,11 +1083,12 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 			}
 		}
 		if firstErr != nil {
+			shown := friendlyFileReadError(firstErr)
 			s.mu.Lock()
-			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), firstErr.Error())
+			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), shown.Error())
 			s.mu.Unlock()
 			s.notify()
-			return firstErr
+			return shown
 		}
 		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}
@@ -1127,11 +1148,12 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 	})
 	if sentCount == 0 {
 		if firstErr != nil {
+			shown := friendlyFileReadError(firstErr)
 			s.mu.Lock()
-			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), firstErr.Error())
+			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), shown.Error())
 			s.mu.Unlock()
 			s.notify()
-			return firstErr
+			return shown
 		}
 		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}

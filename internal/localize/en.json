@@ -2097,5 +2097,6 @@
   "已接收来自 %s 的图片（%s）": "Applied from %s: image (%s)",
   "已接收来自 %s 的文本（%s）": "Applied from %s: text (%s)",
   "收到来自 %s 的图片（%s，待复制）": "From %s: image (%s) ready to copy",
-  "收到来自 %s 的文本（%s，待复制）": "From %s: text (%s) ready to copy"
+  "收到来自 %s 的文本（%s，待复制）": "From %s: text (%s) ready to copy",
+  "无法读取该文件，请在系统设置的隐私与安全性中允许 Gopurr 访问此文件夹": "Can't read this file. Allow Gopurr to access the folder in System Settings > Privacy & Security"
 }

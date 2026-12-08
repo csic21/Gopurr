@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -523,7 +524,8 @@ func TestDarwinReadWeChatPicFileFallbackToImage(t *testing.T) {
 		t.Fatalf("missing file-url + TIFF read as %q, want KindImage", gotMissing.Kind)
 	}
 
-	// 3. Real Finder image file (photo.png) + icon public.tiff -> must stay KindFile.
+	// 3. Non-decodable photo.png bytes + icon public.tiff -> must stay KindFile.
+	//    A real PNG/JPEG is promoted by TestDarwinReadCopiedImageFileAsImageNotThumbnail.
 	realPhoto := filepath.Join(dir, "photo.png")
 	if err := os.WriteFile(realPhoto, []byte("png-file"), 0o600); err != nil {
 		t.Fatal(err)
@@ -539,6 +541,58 @@ func TestDarwinReadWeChatPicFileFallbackToImage(t *testing.T) {
 	}
 	if gotFinder.Kind != KindFile || gotFinder.FilePath != realPhoto {
 		t.Fatalf("Finder photo.png read as %+v, want KindFile(%q)", gotFinder, realPhoto)
+	}
+}
+
+func TestDarwinReadCopiedImageFileAsImageNotThumbnail(t *testing.T) {
+	dir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	photo := filepath.Join(dir, "vacation.png")
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, sampleImage(6, 4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(photo, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var thumb bytes.Buffer
+	if err := tiff.Encode(&thumb, sampleImage(2, 2), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	c := newTestDarwinClipboard(t)
+	writeRawPasteboardItem(t, c,
+		map[string]string{"public.file-url": (&url.URL{Scheme: "file", Path: photo}).String()},
+		map[string][]byte{"public.tiff": thumb.Bytes()},
+	)
+	got, err := c.Read()
+	if err != nil {
+		t.Fatalf("Read copied image file: %v", err)
+	}
+	if got.Kind != KindImage || got.MIME != MIMEImage {
+		t.Fatalf("copied image file read as kind=%q mime=%q path=%q, want KindImage", got.Kind, got.MIME, got.FilePath)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(got.Data))
+	if err != nil || format != "png" || cfg.Width != 6 || cfg.Height != 4 {
+		t.Fatalf("pasted thumbnail or wrong image: format=%s cfg=%+v err=%v", format, cfg, err)
+	}
+
+	cWrite := newTestDarwinClipboard(t)
+	if err := cWrite.Write(Payload{Kind: KindFile, MIME: MIMEFile, FilePath: photo}); err != nil {
+		t.Fatalf("Write image file: %v", err)
+	}
+	gotWrite, err := cWrite.Read()
+	if err != nil {
+		t.Fatalf("Read written image file: %v", err)
+	}
+	if gotWrite.Kind != KindImage {
+		t.Fatalf("NSURL image file read as %q, want KindImage", gotWrite.Kind)
+	}
+	cfg, format, err = image.DecodeConfig(bytes.NewReader(gotWrite.Data))
+	if err != nil || format != "png" || cfg.Width != 6 || cfg.Height != 4 {
+		t.Fatalf("NSURL image file decoded as format=%s cfg=%+v err=%v", format, cfg, err)
 	}
 }
 

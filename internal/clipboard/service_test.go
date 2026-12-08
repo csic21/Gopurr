@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"net"
 	"os"
@@ -680,9 +681,9 @@ func TestTier2DesktopAutoPullAndManualLargeOfferOver100MiB(t *testing.T) {
 // blockingConn delays reads/writes on a net.Conn until release is closed.
 type blockingConn struct {
 	net.Conn
-	gate     <-chan struct{}
-	once     sync.Once
-	onHit    func()
+	gate  <-chan struct{}
+	once  sync.Once
+	onHit func()
 }
 
 func (b *blockingConn) Read(p []byte) (int, error) {
@@ -1499,4 +1500,127 @@ func TestMeshReconcileRetriesTransientAccessFailure(t *testing.T) {
 		defer hub.mu.Unlock()
 		return tr.allow && attempts.Load() >= 2
 	})
+}
+
+func TestCopiedRasterImageFilePastesAsImage(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Air")
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, sampleImage(5, 4)); err != nil {
+		t.Fatal(err)
+	}
+	pngPath := filepath.Join(dir, "vacation.png")
+	if err := os.WriteFile(pngPath, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sysA.mu.Lock()
+	sysA.readFn = func() (Payload, error) {
+		return Payload{Kind: KindFile, MIME: MIMEFile, FilePath: pngPath, FilePaths: []string{pngPath}}, nil
+	}
+	sysA.mu.Unlock()
+	if err := svcA.SendFromSystem(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	writes := sysB.waitWrites(t, 1, 2*time.Second)
+	if writes[0].Kind != KindImage || writes[0].MIME != MIMEImage {
+		t.Fatalf("copied png file arrived as %+v, want KindImage", writes[0])
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(writes[0].Data))
+	if err != nil || format != "png" || cfg.Width != 5 || cfg.Height != 4 {
+		t.Fatalf("synced image format=%s cfg=%+v err=%v", format, cfg, err)
+	}
+
+	// Explicit file share of a PNG still arrives as pixels on a desktop pasteboard.
+	offered := filepath.Join(dir, "offered.png")
+	if err := os.WriteFile(offered, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.OfferFiles(context.Background(), []string{offered}, false); err != nil {
+		t.Fatal(err)
+	}
+	writes = sysB.waitWrites(t, 2, 2*time.Second)
+	if writes[1].Kind != KindImage {
+		t.Fatalf("offered png pasted as %s, want KindImage", writes[1].Kind)
+	}
+
+	pdfPath := filepath.Join(dir, "notes.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcA.OfferFiles(context.Background(), []string{pdfPath}, false); err != nil {
+		t.Fatal(err)
+	}
+	writes = sysB.waitWrites(t, 3, 2*time.Second)
+	if writes[2].Kind != KindFile || filepath.Base(writes[2].FilePath) != "notes.pdf" {
+		t.Fatalf("pdf pasted as %+v, want KindFile notes.pdf", writes[2])
+	}
+
+	var gifBuf bytes.Buffer
+	frameA := solidPaletted(color.NRGBA{R: 255, A: 255})
+	frameB := solidPaletted(color.NRGBA{B: 255, A: 255})
+	if err := gif.EncodeAll(&gifBuf, &gif.GIF{Image: []*image.Paletted{frameA, frameB}, Delay: []int{1, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	gifPath := filepath.Join(dir, "anim.gif")
+	if err := os.WriteFile(gifPath, gifBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sysA.mu.Lock()
+	sysA.readFn = func() (Payload, error) {
+		return Payload{Kind: KindFile, MIME: MIMEFile, FilePath: gifPath, FilePaths: []string{gifPath}}, nil
+	}
+	sysA.mu.Unlock()
+	if err := svcA.SendFromSystem(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	writes = sysB.waitWrites(t, 4, 2*time.Second)
+	if writes[3].Kind != KindFile || filepath.Base(writes[3].FilePath) != "anim.gif" {
+		t.Fatalf("animated gif pasted as %+v, want KindFile anim.gif", writes[3])
+	}
+
+	locked := filepath.Join(dir, "locked.png")
+	if err := os.WriteFile(locked, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o600)
+	if f, openErr := os.Open(locked); openErr == nil {
+		f.Close()
+		return
+	}
+	sysA.mu.Lock()
+	sysA.readFn = func() (Payload, error) {
+		return Payload{Kind: KindFile, MIME: MIMEFile, FilePath: locked, FilePaths: []string{locked}}, nil
+	}
+	sysA.mu.Unlock()
+	if err := svcA.SendFromSystem(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sysB.mu.Lock()
+	n := len(sysB.writes)
+	sysB.mu.Unlock()
+	if n != 4 {
+		t.Fatalf("unreadable image file was sent, writes=%d", n)
+	}
+	if act := svcA.Status().LastActivity; !strings.Contains(act, "无法读取该文件") && !strings.Contains(act, "Privacy") {
+		t.Fatalf("permission failure not shown: %q", act)
+	}
 }
