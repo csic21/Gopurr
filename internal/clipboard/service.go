@@ -120,6 +120,7 @@ type Service struct {
 	globalPurgeGen uint64
 	peerPurgeGen   map[string]uint64
 	lastPeerSeq    map[string]peerSeqState
+	peerRetryAt    map[string]time.Time
 	echoRing       []echoRecord
 
 	nextSeq              uint64
@@ -162,6 +163,7 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		sessionID:            sessID,
 		peerPurgeGen:         make(map[string]uint64),
 		lastPeerSeq:          make(map[string]peerSeqState),
+		peerRetryAt:          make(map[string]time.Time),
 		tokenSeq:             make(map[string]uint64),
 		localOffers:          make(map[string]*localFileOffer),
 		activeInboundCancels: make(map[uint64]activeInboundPush),
@@ -1057,7 +1059,9 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 		if sendErr == nil && usedOffer {
 			offeredCount.Add(1)
 		}
-		s.logf("send file peer=%s item=%s name=%q count=%d bytes=%d offer=%v err=%v", targetID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, usedOffer, sendErr)
+		if !errors.Is(sendErr, errPeerCoolingDown) {
+			s.logf("send file peer=%s item=%s name=%q count=%d bytes=%d offer=%v err=%v", targetID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, usedOffer, sendErr)
+		}
 		return sendErr
 	})
 
@@ -1143,7 +1147,9 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 
 	sentCount, firstErr := fanoutPeers(targets, func(targetID string) error {
 		sendErr := s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p)
-		s.logf("send %s peer=%s item=%s bytes=%d err=%v", p.Kind, targetID, itemID, len(p.Data), sendErr)
+		if !errors.Is(sendErr, errPeerCoolingDown) {
+			s.logf("send %s peer=%s item=%s bytes=%d err=%v", p.Kind, targetID, itemID, len(p.Data), sendErr)
+		}
 		return sendErr
 	})
 	if sentCount == 0 {

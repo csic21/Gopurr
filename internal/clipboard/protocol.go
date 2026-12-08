@@ -32,7 +32,10 @@ const (
 	msgAck       byte = 6 // [1:type][ackJSON]
 
 	dialHandshakeTimeout = 5 * time.Second
-	chunkIdleTimeout     = 30 * time.Second
+	// A peer that refuses or never answers is skipped for this long so the
+	// next copy is not held for another full handshake.
+	peerDialBackoff  = 30 * time.Second
+	chunkIdleTimeout = 30 * time.Second
 )
 
 type helloHeader struct {

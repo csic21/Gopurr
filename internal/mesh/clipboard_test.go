@@ -195,6 +195,73 @@ func (m *clipMockNode) getPrefsCalls() int {
 	return m.prefsCalls
 }
 
+func TestSetClipboardAccessSkipsPrefsWhenAlreadyOpen(t *testing.T) {
+	ctx := context.Background()
+	b := NewEmbedded(t.TempDir(), nil)
+	n := attachClipMockNode(t, b, "Running")
+	if err := b.SetClipboardAccess(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	before := n.getPrefsCalls()
+	if before == 0 {
+		t.Fatal("expected initial EditPrefs")
+	}
+	if err := b.SetClipboardAccess(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.getPrefsCalls(); got != before {
+		t.Fatalf("repeat SetClipboardAccess EditPrefs = %d, want %d", got, before)
+	}
+	if err := b.SetClipboardAccess(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetClipboardAccess(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if n.getPrefsCalls() <= before {
+		t.Fatal("re-enable did not confirm mesh prefs after clipboard access was closed")
+	}
+}
+
+func TestDialClipboardUnblocksWhenContextEnds(t *testing.T) {
+	ctx := context.Background()
+	b := NewEmbedded(t.TempDir(), nil)
+	m := attachClipMockNode(t, b, "Running")
+	if err := b.SetClipboardAccess(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	m.node.dial = func(context.Context, string, string) (net.Conn, error) {
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	dialCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	_, _, err := b.DialClipboard(dialCtx, "peer-A")
+	elapsed := time.Since(t0)
+	close(release)
+	if elapsed > time.Second {
+		t.Fatalf("DialClipboard blocked for %s after the context ended", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("DialClipboard err = %v, want deadline exceeded", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("dial was not started")
+	}
+}
+
 func TestClipboardDesiredSurvivesDisconnectAndReconnect(t *testing.T) {
 	ctx := context.Background()
 	b := NewEmbedded(t.TempDir(), nil)

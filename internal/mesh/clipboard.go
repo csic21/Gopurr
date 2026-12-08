@@ -66,6 +66,14 @@ func (b *Embedded) SetClipboardAccess(ctx context.Context, allow bool) error {
 		b.mu.Unlock()
 		return errors.New(localize.Text("请先连接内置组网"))
 	}
+	// Status refresh wakes clipboard reconcile every few seconds. Access is
+	// already open on this node; another EditPrefs churns ShieldsUp and can
+	// stall the userspace node. Disconnect and BlockNow clear clipAllow, so
+	// a reconnect still takes the full path below.
+	if b.clipAllow && b.clipDesired {
+		b.mu.Unlock()
+		return nil
+	}
 	epoch := b.clipEpoch
 	accEpoch := b.accessEpoch
 	b.mu.Unlock()
@@ -268,9 +276,31 @@ func (b *Embedded) DialClipboard(ctx context.Context, deviceID string) (net.Conn
 	if err != nil || !TailnetIP(addr) {
 		return nil, Device{}, errors.New(localize.Text("目标设备缺少有效的组网虚拟 IP"))
 	}
-	conn, err := dial(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(int(ClipboardPort))))
-	if err != nil {
-		return nil, Device{}, err
+	// tsnet's dial can ignore cancellation and block the clipboard send loop
+	// until the process is replaced. Return when ctx ends and drop a late conn.
+	type dialResult struct {
+		c   net.Conn
+		err error
+	}
+	done := make(chan dialResult, 1)
+	go func() {
+		c, err := dial(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(int(ClipboardPort))))
+		done <- dialResult{c, err}
+	}()
+	var conn net.Conn
+	select {
+	case <-ctx.Done():
+		go func() {
+			if r := <-done; r.c != nil {
+				_ = r.c.Close()
+			}
+		}()
+		return nil, Device{}, ctx.Err()
+	case r := <-done:
+		if r.err != nil {
+			return nil, Device{}, r.err
+		}
+		conn = r.c
 	}
 	wc := &trackedClipConn{Conn: conn, backend: b}
 	b.mu.Lock()

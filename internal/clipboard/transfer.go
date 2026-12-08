@@ -79,13 +79,58 @@ func (s *Service) localCaps() PeerCaps {
 	}
 }
 
+// A peer that just refused or timed out stays quiet until peerDialBackoff.
+// A newer copy cancels the parent context and must not start this cooldown.
+type peerCoolingDown struct{}
+
+func (peerCoolingDown) Error() string {
+	return localize.Text("对端暂时无法接收剪贴板")
+}
+
+var errPeerCoolingDown error = peerCoolingDown{}
+
+func (s *Service) peerDialReady(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.peerRetryAt[id]
+	return !ok || !s.now().Before(until)
+}
+
+func (s *Service) notePeerDial(id string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.peerRetryAt == nil {
+		s.peerRetryAt = map[string]time.Time{}
+	}
+	if ok {
+		delete(s.peerRetryAt, id)
+		return
+	}
+	s.peerRetryAt[id] = s.now().Add(peerDialBackoff)
+}
+
+func (s *Service) dialClipboardPeer(ctx context.Context, targetID string) (net.Conn, mesh.Device, error) {
+	if !s.peerDialReady(targetID) {
+		return nil, mesh.Device{}, errPeerCoolingDown
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, dialHandshakeTimeout)
+	conn, dev, err := s.transport.DialClipboard(dialCtx, targetID)
+	cancel()
+	if err != nil {
+		if ctx.Err() == nil {
+			s.notePeerDial(targetID, false)
+		}
+		return nil, mesh.Device{}, err
+	}
+	s.notePeerDial(targetID, true)
+	return conn, dev, nil
+}
+
 func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targetID, itemID string, originSeq uint64, p Payload) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, dialHandshakeTimeout)
-	conn, _, err := s.transport.DialClipboard(dialCtx, targetID)
-	cancel()
+	conn, _, err := s.dialClipboardPeer(ctx, targetID)
 	if err != nil {
 		return err
 	}
@@ -124,9 +169,7 @@ func (s *Service) sendManifestToPeer(
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, dialHandshakeTimeout)
-	conn, _, err := s.transport.DialClipboard(dialCtx, targetID)
-	cancel()
+	conn, _, err := s.dialClipboardPeer(ctx, targetID)
 	if err != nil {
 		return false, err
 	}
@@ -1064,9 +1107,7 @@ func (s *Service) executeFilePull(
 	}
 
 	s.logf("file pull start peer=%s offer=%s item=%s name=%q bytes=%d", fromID, offerID, itemID, displayName, expectedSize)
-	dialCtx, dialCancel := context.WithTimeout(ctx, dialHandshakeTimeout)
-	conn, _, err := s.transport.DialClipboard(dialCtx, fromID)
-	dialCancel()
+	conn, _, err := s.dialClipboardPeer(ctx, fromID)
 	if err != nil {
 		s.logf("file pull dial failed peer=%s offer=%s: %v", fromID, offerID, err)
 		return nil, FileManifest{}, err

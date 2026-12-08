@@ -1,14 +1,14 @@
-Gopurr 0.6.105 大幅缩小 macOS 安装包。
+Gopurr 0.6.106 修复用一段时间后无法连接组网、剪贴板也不再同步的问题。
 
-- macOS 界面主程序不再重复携带代理引擎，后端 `gopurr-desktop` 仍是唯一的引擎实例。
-- macOS 产物同时去除调试符号，安装后的应用约 162 MB，更新归档约 66 MB。
-- 代理、订阅、规则、组网、TUN、系统代理、托盘和应用内更新的行为不变。
+- 桌面后端退出后，界面会重新拉起它并继续当前操作。连接组网、刷新和共享剪贴板不再停在已取消的连接上。
+- 已经开启的共享剪贴板不再反复改写组网防护设置。
+- 一台设备暂时联系不上时，下一份复制不会再被它拖住。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.105-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.105-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.105-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.106-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.106-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.106-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 

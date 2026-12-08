@@ -1624,3 +1624,100 @@ func TestCopiedRasterImageFilePastesAsImage(t *testing.T) {
 		t.Fatalf("permission failure not shown: %q", act)
 	}
 }
+
+// flakyDial fails one peer immediately and forwards every other dial.
+type flakyDial struct {
+	*fakeMeshTransport
+	bad  string
+	hits atomic.Int32
+}
+
+func (f *flakyDial) DialClipboard(ctx context.Context, deviceID string) (net.Conn, mesh.Device, error) {
+	if deviceID == f.bad {
+		f.hits.Add(1)
+		return nil, mesh.Device{}, context.DeadlineExceeded
+	}
+	return f.fakeMeshTransport.DialClipboard(ctx, deviceID)
+}
+
+func TestUnreachablePeerDoesNotDelayLaterCopies(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+	trC := hub.add("dev-C", "Phone")
+	flaky := &flakyDial{fakeMeshTransport: trA, bad: "dev-C"}
+
+	sysB := &mockSysClipboard{autoWatch: true}
+	svcA := New(t.TempDir(), flaky, &mockSysClipboard{autoWatch: true}, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	svcC := New(t.TempDir(), trC, noopSystem{}, nil)
+	defer svcC.Close()
+
+	var clockMu sync.Mutex
+	now := time.Now()
+	svcA.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+
+	for _, s := range []*Service{svcA, svcB, svcC} {
+		if err := s.SetEnabled(context.Background(), true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("one")}); err != nil {
+		t.Fatal(err)
+	}
+	if hits := flaky.hits.Load(); hits != 1 {
+		t.Fatalf("first send dials to dead peer = %d, want 1", hits)
+	}
+	writes := sysB.waitWrites(t, 1, 2*time.Second)
+	if string(writes[0].Data) != "one" {
+		t.Fatalf("first payload = %q", writes[0].Data)
+	}
+
+	started := time.Now()
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("two")}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("cooled-down peer delayed the next copy by %s", elapsed)
+	}
+	if hits := flaky.hits.Load(); hits != 1 {
+		t.Fatalf("second send redialed dead peer, hits=%d", hits)
+	}
+	writes = sysB.waitWrites(t, 2, 2*time.Second)
+	if string(writes[1].Data) != "two" {
+		t.Fatalf("second payload = %q", writes[1].Data)
+	}
+
+	clockMu.Lock()
+	now = now.Add(peerDialBackoff + time.Second)
+	clockMu.Unlock()
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("three")}); err != nil {
+		t.Fatal(err)
+	}
+	if hits := flaky.hits.Load(); hits != 2 {
+		t.Fatalf("dial after backoff = %d, want 2", hits)
+	}
+	writes = sysB.waitWrites(t, 3, 2*time.Second)
+	if string(writes[2].Data) != "three" {
+		t.Fatalf("third payload = %q", writes[2].Data)
+	}
+
+	// A send whose only target is cooling down reports that peer, without dialing again.
+	trB.hub.mu.Lock()
+	trB.running = false
+	trB.hub.mu.Unlock()
+	err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("only-dead")})
+	if err == nil || !strings.Contains(err.Error(), "对端暂时无法接收剪贴板") {
+		t.Fatalf("cooled-down send err = %v", err)
+	}
+	if hits := flaky.hits.Load(); hits != 2 {
+		t.Fatalf("cooled-down send dialed again, hits=%d", hits)
+	}
+}

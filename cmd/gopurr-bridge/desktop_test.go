@@ -102,6 +102,26 @@ func TestDesktopHomePreflightWaitsForRelaunchAndRejectsOtherLiveModel(t *testing
 	}
 }
 
+func TestDesktopCallErrorDistinguishesDeadBackendFromSlowCall(t *testing.T) {
+	alive := &desktopProcess{done: make(chan struct{})}
+	body := desktopCallError(alive, context.Canceled)
+	var reply struct {
+		Error *nativehost.Error `json:"error"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "backend_exited" {
+		t.Fatalf("canceled dial = %s", body)
+	}
+	body = desktopCallError(alive, context.DeadlineExceeded)
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "transport" {
+		t.Fatalf("deadline = %s", body)
+	}
+	close(alive.done)
+	body = desktopCallError(alive, errors.New("dial unix /tmp/gp-nsh/rpc: connection refused"))
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "backend_exited" {
+		t.Fatalf("exited process = %s", body)
+	}
+}
+
 func TestDesktopCallTimeoutForHostEventsLongPoll(t *testing.T) {
 	if got := desktopCallTimeout("desktop.snapshot", nil); got != 155*time.Second {
 		t.Fatalf("non-event timeout = %v, want 155s", got)

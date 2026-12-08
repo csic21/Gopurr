@@ -212,6 +212,25 @@ func desktopAlreadyRunning(home string) []byte {
 	return body
 }
 
+func (p *desktopProcess) exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// A canceled dial means the backend process context is gone. The window must
+// start a new helper; retrying the same socket only repeats this error.
+// A deadline is a slow call, not a dead process.
+func desktopCallError(p *desktopProcess, err error) []byte {
+	if p.exited() || errors.Is(err, context.Canceled) {
+		return failure("backend_exited", "Desktop backend exited")
+	}
+	return failure("transport", err.Error())
+}
+
 func desktopCallTimeout(method string, params json.RawMessage) time.Duration {
 	if method != "host.events" {
 		return 155 * time.Second
@@ -243,12 +262,15 @@ func GopurrDesktopCall(handle C.uint64_t, request *C.char) *C.char {
 		if request == nil || json.Unmarshal([]byte(C.GoString(request)), &r) != nil || r.Method == "" {
 			return failure("invalid_request", "A desktop request is required")
 		}
+		if p.exited() {
+			return failure("backend_exited", "Desktop backend exited")
+		}
 		timeout := desktopCallTimeout(r.Method, r.Params)
 		ctx, cancel := context.WithTimeout(p.ctx, timeout)
 		defer cancel()
 		b, err := nativehost.Call(ctx, p.socket, p.token, r.Method, r.Params)
 		if err != nil {
-			return failure("transport", err.Error())
+			return desktopCallError(p, err)
 		}
 		return b
 	})
