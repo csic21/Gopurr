@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1362,5 +1363,140 @@ func TestCancelTier1FilePushSanitizedDisplayNameAndSensitiveSupersede(t *testing
 			}
 			svcB.Close()
 		}
+	})
+}
+
+func TestPersistentClipboardLogMetadataAndRedactsPayload(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	svcA := New(dirA, trA, sysA, nil)
+	svcB := New(dirB, trB, sysB, nil)
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	const secretText = "SUPER_SECRET_TEXT_DO_NOT_LOG"
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte(secretText)}); err != nil {
+		t.Fatalf("SendPayload: %v", err)
+	}
+	writes := sysB.waitWrites(t, 1, 2*time.Second)
+	if len(writes) != 1 || string(writes[0].Data) != secretText {
+		t.Fatalf("unexpected writes: %+v", writes)
+	}
+
+	svcA.Close()
+	svcB.Close()
+
+	logA, err := os.ReadFile(filepath.Join(dirA, "clipboard.log"))
+	if err != nil {
+		t.Fatalf("read A clipboard.log: %v", err)
+	}
+	logB, err := os.ReadFile(filepath.Join(dirB, "clipboard.log"))
+	if err != nil {
+		t.Fatalf("read B clipboard.log: %v", err)
+	}
+	if !strings.Contains(string(logA), "send text peer=dev-B") {
+		t.Fatalf("expected send metadata in A clipboard.log, got:\n%s", logA)
+	}
+	if !strings.Contains(string(logB), "inbound text peer=dev-A") {
+		t.Fatalf("expected inbound metadata in B clipboard.log, got:\n%s", logB)
+	}
+	if strings.Contains(string(logA), secretText) || strings.Contains(string(logB), secretText) {
+		t.Fatal("clipboard.log leaked raw clipboard text content")
+	}
+}
+
+func TestWriteFilePushStreamPreOpenFailsBeforeSendingHeader(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "MacB")
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	svcA := New(dirA, trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(dirB, trB, sysB, nil)
+	defer svcB.Close()
+
+	if err := svcA.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcB.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	srcPath := filepath.Join(t.TempDir(), "vanished.bin")
+	if err := os.WriteFile(srcPath, []byte("hello-file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := ValidateLocalFiles([]string{srcPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remove file after validation so writeFilePushStream pre-open fails.
+	if err := os.Remove(srcPath); err != nil {
+		t.Fatal(err)
+	}
+
+	err = svcA.sendManifest(context.Background(), manifest, false, nil)
+	if err == nil {
+		t.Fatal("expected sendManifest to fail when source file disappeared")
+	}
+
+	// Receiver must never have created any recv staging dir or set failed fileProgress.
+	entries, err := os.ReadDir(filepath.Join(dirB, "clip-cache", "recv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected empty recv cache on receiver, got %d entries", len(entries))
+	}
+	if prog := svcB.FileTransferProgress(); prog.Error != "" || prog.Active {
+		t.Fatalf("expected clean receiver fileProgress when header was never sent, got %+v", prog)
+	}
+}
+
+func TestMeshReconcileRetriesTransientAccessFailure(t *testing.T) {
+	hub := newFakeMeshHub()
+	tr := hub.add("dev-A", "Mac")
+	var attempts atomic.Int32
+	tr.onAccessHook = func(_ context.Context, allow bool) error {
+		if allow && attempts.Add(1) == 1 {
+			return errors.New("transient tsnet startup error")
+		}
+		return nil
+	}
+
+	svc := New(t.TempDir(), tr, &mockSysClipboard{autoWatch: true}, nil)
+	defer svc.Close()
+
+	// Persist enabled=true without failing SetEnabled by briefly turning mesh offline,
+	// or enable while running then simulate reconnect via OnMeshStateChanged.
+	hub.mu.Lock()
+	tr.running = false
+	hub.mu.Unlock()
+	if err := svc.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	hub.mu.Lock()
+	tr.running = true
+	hub.mu.Unlock()
+	svc.OnMeshStateChanged(true)
+
+	waitUntil(t, 4*time.Second, "clipboard access restored after transient failure retry", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return tr.allow && attempts.Load() >= 2
 	})
 }

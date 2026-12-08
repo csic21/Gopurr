@@ -446,6 +446,35 @@ func writeFilePushStream(ctx context.Context, ac *AEADConn, itemID string, origi
 		return errors.New("invalid file manifest")
 	}
 
+	// Pre-validate and pre-open every regular source file before emitting the
+	// header so missing/unreadable (e.g. macOS TCC EPERM) files fail cleanly on
+	// the sender instead of creating and aborting an empty staging directory on
+	// the receiver.
+	for i, e := range m.Entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if e.IsDir {
+			continue
+		}
+		srcPath := m.Sources[i]
+		info, err := os.Lstat(srcPath)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("source entry is no longer a regular file")
+		}
+		if info.Size() != e.Size {
+			return errors.New("file size changed during transfer")
+		}
+		f, err := os.Open(srcPath)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+	}
+
 	hdr := itemPushHeader{
 		ItemID:      itemID,
 		OriginSeq:   originSeq,

@@ -344,3 +344,57 @@ func TestCallRejectsInvalidJSONResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestAtDecoderBufferBoundaryDoesNotCancel(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "gp-boundary-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "rpc")
+	token := strings.Repeat("x", 64)
+
+	server, err := Listen(path, token, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+
+	for _, targetLen := range []int{511, 512, 513, 1024} {
+		baseParams, _ := json.Marshal(map[string]string{"pad": ""})
+		baseReq, _ := json.Marshal(Request{Token: token, Method: "ping", Params: baseParams})
+		padLen := targetLen - len(baseReq)
+		if padLen < 0 {
+			t.Fatalf("targetLen %d smaller than base request %d", targetLen, len(baseReq))
+		}
+		params, _ := json.Marshal(map[string]string{"pad": strings.Repeat("a", padLen)})
+		wireReq, _ := json.Marshal(Request{Token: token, Method: "ping", Params: params})
+		if len(wireReq) != targetLen {
+			t.Fatalf("wireReq len = %d, want %d", len(wireReq), targetLen)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		raw, callErr := Call(ctx, path, token, "ping", params)
+		cancel()
+		if callErr != nil {
+			t.Fatalf("targetLen=%d Call error: %v", targetLen, callErr)
+		}
+		var resp Response
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatalf("targetLen=%d unmarshal response: %v", targetLen, err)
+		}
+		if resp.Error != nil {
+			t.Fatalf("targetLen=%d unexpected response error: %+v", targetLen, resp.Error)
+		}
+	}
+}

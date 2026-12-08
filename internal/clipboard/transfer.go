@@ -207,15 +207,22 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 
 	helloRaw, err := readFrame(conn, handshakeMaxFrame, dialHandshakeTimeout)
 	if err != nil {
+		s.logf("inbound peer=%s hello read failed: %v", peer.ID, err)
 		return
 	}
 	var h helloHeader
-	if json.Unmarshal(helloRaw, &h) != nil || h.Version != protocolVersion || h.Mode != "sync" {
+	if err := json.Unmarshal(helloRaw, &h); err != nil {
+		s.logf("inbound peer=%s invalid hello JSON: %v", peer.ID, err)
+		return
+	}
+	if h.Version != protocolVersion || h.Mode != "sync" {
+		s.logf("inbound peer=%s protocol mismatch: got version=%d mode=%q want version=%d", peer.ID, h.Version, h.Mode, protocolVersion)
 		return
 	}
 
 	self, _, running, blocked := s.transport.ClipboardPeers()
 	if !running || self.ID == "" || slices.Contains(blocked, peer.ID) {
+		s.logf("inbound peer=%s rejected: running=%v self=%t blocked=%v", peer.ID, running, self.ID != "", slices.Contains(blocked, peer.ID))
 		return
 	}
 
@@ -231,15 +238,18 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 	}
 	s.mu.Unlock()
 	if err != nil || id == nil {
+		s.logf("inbound peer=%s identity unavailable (enabled=%v): %v", peer.ID, enabled, err)
 		return
 	}
 
 	ac, err := HandshakeSyncServer(conn, helloRaw, h, id, self.ID, peer.ID, nil, s.localCaps(), s.sessionID, s.now())
 	if err != nil {
+		s.logf("inbound peer=%s handshake failed: %v", peer.ID, err)
 		return
 	}
 	firstRaw, err := ac.ReadPlain()
 	if err != nil || len(firstRaw) == 0 {
+		s.logf("inbound peer=%s first frame read failed: %v", peer.ID, err)
 		return
 	}
 
@@ -261,6 +271,7 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 	clear(firstRaw)
 	if err != nil || hdr.ItemID == "" {
 		clear(inline)
+		s.logf("inbound push peer=%s malformed header: %v", peer.ID, err)
 		_ = writeAck(ac, false, "", "invalid_push", "invalid push header")
 		return
 	}
@@ -272,18 +283,21 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 	if closed || !enabled {
 		s.mu.Unlock()
 		clear(inline)
+		s.logf("inbound push peer=%s item=%s rejected: disabled (closed=%v enabled=%v)", peer.ID, hdr.ItemID, closed, enabled)
 		_ = writeAck(ac, false, hdr.ItemID, "disabled", "")
 		return
 	}
 	if !allowRecv {
 		s.mu.Unlock()
 		clear(inline)
+		s.logf("inbound push peer=%s item=%s rejected: receive_denied", peer.ID, hdr.ItemID)
 		_ = writeAck(ac, false, hdr.ItemID, "receive_denied", "")
 		return
 	}
 	if !s.acceptPeerOriginSeqLocked(peer.ID, ac.PeerSessionID(), hdr.OriginSeq) {
 		s.mu.Unlock()
 		clear(inline)
+		s.logf("inbound push peer=%s item=%s dropped: stale seq=%d", peer.ID, hdr.ItemID, hdr.OriginSeq)
 		_ = writeAck(ac, true, hdr.ItemID, "stale", "")
 		return
 	}
@@ -304,17 +318,20 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 		maxBytes = caps.MaxImageBytes
 	} else if hdr.Kind != KindText {
 		clear(inline)
+		s.logf("inbound push peer=%s item=%s unsupported kind=%q", peer.ID, hdr.ItemID, hdr.Kind)
 		_ = writeAck(ac, false, hdr.ItemID, "invalid_push", "unsupported kind")
 		return
 	}
 	if hdr.Size <= 0 || hdr.Size > int64(maxBytes) {
 		clear(inline)
+		s.logf("inbound push peer=%s item=%s kind=%s size=%d exceeds max=%d", peer.ID, hdr.ItemID, hdr.Kind, hdr.Size, maxBytes)
 		_ = writeAck(ac, false, hdr.ItemID, "size_exceeded", "")
 		return
 	}
 
 	push, err := readBlobPushStream(ctx, ac, hdr, inline, maxBytes)
 	if err != nil {
+		s.logf("inbound push peer=%s item=%s kind=%s stream failed: %v", peer.ID, hdr.ItemID, hdr.Kind, err)
 		_ = writeAck(ac, false, hdr.ItemID, "stream_failed", err.Error())
 		return
 	}
@@ -322,6 +339,7 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 
 	if push.Kind == KindImage {
 		if err := validateReceivedPNG(push.Data, maxBytes); err != nil {
+			s.logf("inbound image peer=%s item=%s invalid PNG: %v", peer.ID, hdr.ItemID, err)
 			_ = writeAck(ac, false, hdr.ItemID, "invalid_image", err.Error())
 			return
 		}
@@ -332,16 +350,19 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 	_, allowRecv = s.peerPermissionsLocked(peer.ID)
 	s.mu.Unlock()
 	if !stillOK {
+		s.logf("inbound push peer=%s item=%s discarded: service disabled", peer.ID, hdr.ItemID)
 		_ = writeAck(ac, false, hdr.ItemID, "disabled", "")
 		return
 	}
 	if !allowRecv {
+		s.logf("inbound push peer=%s item=%s discarded: receive_denied", peer.ID, hdr.ItemID)
 		_ = writeAck(ac, false, hdr.ItemID, "receive_denied", "")
 		return
 	}
 
 	if s.sys.SupportsAutoWatch() {
 		applied, writeErr := s.applyDesktopPayload(eventSeq, push, push.SHA256)
+		s.logf("inbound %s peer=%s item=%s bytes=%d applied=%v err=%v", push.Kind, peer.ID, hdr.ItemID, len(push.Data), applied, writeErr)
 		if writeErr != nil {
 			_ = writeAck(ac, false, hdr.ItemID, "write_failed", writeErr.Error())
 			return
@@ -417,26 +438,31 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, ac *AEADConn, hdr itemPushHeader, eventSeq uint64) {
 	caps := s.localCaps()
 	if caps.MaxInlineFileBytes <= 0 {
+		s.logf("inbound file push peer=%s item=%s rejected: offer_required", peer.ID, hdr.ItemID)
 		_ = writeAck(ac, false, hdr.ItemID, "offer_required", "")
 		return
 	}
 	preManifest, err := validateRemoteManifest(hdr.Roots, hdr.Entries, hdr.Size, caps.MaxInlineFileBytes)
 	if err != nil {
+		s.logf("inbound file push peer=%s item=%s invalid manifest: %v", peer.ID, hdr.ItemID, err)
 		_ = writeAck(ac, false, hdr.ItemID, "invalid_manifest", err.Error())
 		return
 	}
 	tok, err := randomToken()
 	if err != nil {
+		s.logf("inbound file push peer=%s item=%s randomToken failed: %v", peer.ID, hdr.ItemID, err)
 		_ = writeAck(ac, false, hdr.ItemID, "internal", "")
 		return
 	}
 	stageDir, err := s.cache.BeginRecv(hdr.ItemID)
 	if err != nil {
+		s.logf("inbound file push peer=%s item=%s BeginRecv failed: %v", peer.ID, hdr.ItemID, err)
 		_ = writeAck(ac, false, hdr.ItemID, "internal", err.Error())
 		return
 	}
 
 	displayName := preManifest.DisplayName
+	s.logf("inbound file push start peer=%s item=%s name=%q count=%d bytes=%d", peer.ID, hdr.ItemID, displayName, preManifest.FileCount, hdr.Size)
 	pushCtx, pushCancel := context.WithCancel(ctx)
 	defer pushCancel()
 	unbindPush := bindConnCancel(pushCtx, ac.conn)
@@ -444,8 +470,10 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 
 	s.mu.Lock()
 	if s.closed || !s.enabled || eventSeq != s.clipboardEpoch {
+		closedNow, enabledNow, epochMatch := s.closed, s.enabled, eventSeq == s.clipboardEpoch
 		s.mu.Unlock()
 		s.cache.AbortRecv(stageDir)
+		s.logf("inbound file push peer=%s item=%s aborted pre-stream: closed=%v enabled=%v epochMatch=%v", peer.ID, hdr.ItemID, closedNow, enabledNow, epochMatch)
 		_ = writeAck(ac, true, hdr.ItemID, "stale", "")
 		return
 	}
@@ -485,6 +513,8 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 		if pushCtx.Err() != nil {
 			err = pushCtx.Err()
 		}
+		s.logf("inbound file push peer=%s item=%s name=%q stream failed: %v", peer.ID, hdr.ItemID, displayName, err)
+		notifyErr := false
 		s.mu.Lock()
 		if s.clipboardEpoch == eventSeq && !errors.Is(err, context.Canceled) {
 			s.fileProgress = FileProgress{
@@ -493,23 +523,31 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 				Total:    hdr.Size,
 				Error:    err.Error(),
 			}
+			s.lastActivity = fmt.Sprintf(localize.Text("接收文件 %s 失败：%s"), displayName, err.Error())
+			notifyErr = true
 		} else if s.clipboardEpoch == eventSeq {
 			s.fileProgress.Active = false
 		}
 		s.mu.Unlock()
+		if notifyErr {
+			s.notify()
+		}
 		_ = writeAck(ac, false, hdr.ItemID, "stream_failed", err.Error())
 		return
 	}
 
 	s.mu.Lock()
-	stillOK := !s.closed && s.enabled && s.purgeGenForPeerLocked(peer.ID) == startPurgeGen
+	closedNow, enabledNow := s.closed, s.enabled
+	purgeMatch := s.purgeGenForPeerLocked(peer.ID) == startPurgeGen
+	stillOK := !closedNow && enabledNow && purgeMatch
 	_, allowRecv := s.peerPermissionsLocked(peer.ID)
 	superseded := eventSeq != s.clipboardEpoch
 	s.mu.Unlock()
 	if !stillOK || !allowRecv {
 		s.cache.AbortRecv(stageDir)
+		s.logf("inbound file push peer=%s item=%s discarded post-stream: closed=%v enabled=%v allowRecv=%v purgeMatch=%v", peer.ID, hdr.ItemID, closedNow, enabledNow, allowRecv, purgeMatch)
 		reason := "disabled"
-		if !s.closed && s.enabled && !allowRecv {
+		if !closedNow && enabledNow && !allowRecv {
 			reason = "receive_denied"
 		}
 		_ = writeAck(ac, false, hdr.ItemID, reason, "")
@@ -517,6 +555,7 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 	}
 	if superseded {
 		s.cache.AbortRecv(stageDir)
+		s.logf("inbound file push peer=%s item=%s discarded post-stream: epoch superseded", peer.ID, hdr.ItemID)
 		_ = writeAck(ac, true, hdr.ItemID, "stale", "")
 		return
 	}
@@ -526,13 +565,17 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 
 	if _, err := s.cache.CommitRecv(hdr.ItemID, peer.ID, stageDir, rootPaths, manifest.TotalSize); err != nil {
 		s.cache.AbortRecv(stageDir)
+		s.logf("inbound file push peer=%s item=%s CommitRecv failed: %v", peer.ID, hdr.ItemID, err)
 		_ = writeAck(ac, false, hdr.ItemID, "internal", err.Error())
 		return
 	}
 
 	s.mu.Lock()
 	_, allowRecv = s.peerPermissionsLocked(peer.ID)
-	superseded = s.closed || !s.enabled || !allowRecv || s.purgeGenForPeerLocked(peer.ID) != startPurgeGen || eventSeq != s.clipboardEpoch
+	closedNow, enabledNow = s.closed, s.enabled
+	purgeMatch = s.purgeGenForPeerLocked(peer.ID) == startPurgeGen
+	epochMatch := eventSeq == s.clipboardEpoch
+	superseded = closedNow || !enabledNow || !allowRecv || !purgeMatch || !epochMatch
 	if !superseded {
 		s.clearPendingFileSlotLocked(false)
 		s.nextSeq++
@@ -576,6 +619,7 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 
 	if superseded {
 		s.cache.Remove(hdr.ItemID)
+		s.logf("inbound file push peer=%s item=%s discarded post-commit: closed=%v enabled=%v allowRecv=%v purgeMatch=%v epochMatch=%v", peer.ID, hdr.ItemID, closedNow, enabledNow, allowRecv, purgeMatch, epochMatch)
 		_ = writeAck(ac, true, hdr.ItemID, "stale", "")
 		return
 	}
@@ -583,9 +627,10 @@ func (s *Service) handleInboundFilePush(ctx context.Context, peer mesh.Device, a
 	_ = writeAck(ac, true, hdr.ItemID, "", "")
 
 	if s.sys.SupportsAutoWatch() {
-		if _, writeErr := s.applyDesktopPayload(eventSeq, filePayload, echoHashes...); writeErr != nil {
-			s.logf("write staged file %q to clipboard failed: %v", manifest.DisplayName, writeErr)
-		}
+		applied, writeErr := s.applyDesktopPayload(eventSeq, filePayload, echoHashes...)
+		s.logf("inbound file push peer=%s item=%s name=%q count=%d bytes=%d applied=%v err=%v", peer.ID, hdr.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, applied, writeErr)
+	} else {
+		s.logf("inbound file push peer=%s item=%s name=%q count=%d bytes=%d ready=true", peer.ID, hdr.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
 	}
 	s.notify()
 }
@@ -595,6 +640,7 @@ func (s *Service) handleInboundItemOffer(peer mesh.Device, ac *AEADConn, raw []b
 	err := decodeTypedJSON(raw, msgItemOffer, &offer)
 	clear(raw)
 	if err != nil || offer.OfferID == "" || offer.ItemID == "" {
+		s.logf("inbound offer peer=%s malformed: %v", peer.ID, err)
 		_ = writeAck(ac, false, "", "invalid_offer", "malformed offer")
 		return
 	}
@@ -605,16 +651,19 @@ func (s *Service) handleInboundItemOffer(peer mesh.Device, ac *AEADConn, raw []b
 	_, allowRecv := s.peerPermissionsLocked(peer.ID)
 	s.mu.Unlock()
 	if closed || !enabled {
+		s.logf("inbound offer peer=%s offer=%s item=%s rejected: disabled (closed=%v enabled=%v)", peer.ID, offer.OfferID, offer.ItemID, closed, enabled)
 		_ = writeAck(ac, false, offer.ItemID, "disabled", "")
 		return
 	}
 	if !allowRecv {
+		s.logf("inbound offer peer=%s offer=%s item=%s rejected: receive_denied", peer.ID, offer.OfferID, offer.ItemID)
 		_ = writeAck(ac, false, offer.ItemID, "receive_denied", "")
 		return
 	}
 
 	manifest, err := validateRemoteManifest(offer.Roots, offer.Entries, offer.TotalSize, MaxFileBytes)
 	if err != nil {
+		s.logf("inbound offer peer=%s offer=%s item=%s invalid manifest: %v", peer.ID, offer.OfferID, offer.ItemID, err)
 		_ = writeAck(ac, false, offer.ItemID, "invalid_offer", err.Error())
 		return
 	}
@@ -652,6 +701,7 @@ func (s *Service) handleInboundItemOffer(peer mesh.Device, ac *AEADConn, raw []b
 	}
 	if !s.acceptPeerOriginSeqLocked(peer.ID, ac.PeerSessionID(), offer.OriginSeq) {
 		s.mu.Unlock()
+		s.logf("inbound offer peer=%s offer=%s item=%s dropped: stale seq=%d", peer.ID, offer.OfferID, offer.ItemID, offer.OriginSeq)
 		_ = writeAck(ac, true, offer.ItemID, "stale", "")
 		return
 	}
@@ -697,6 +747,7 @@ func (s *Service) handleInboundItemOffer(peer mesh.Device, ac *AEADConn, raw []b
 	s.mu.Unlock()
 
 	_ = writeAck(ac, true, offer.ItemID, "", "")
+	s.logf("inbound offer peer=%s offer=%s item=%s name=%q count=%d bytes=%d autoPull=%v", peer.ID, offer.OfferID, offer.ItemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, autoPull)
 	s.notify()
 }
 
@@ -705,6 +756,7 @@ func (s *Service) handleInboundOfferPull(ctx context.Context, peer mesh.Device, 
 	err := decodeTypedJSON(raw, msgOfferPull, &pull)
 	clear(raw)
 	if err != nil || pull.OfferID == "" {
+		s.logf("inbound pull peer=%s malformed: %v", peer.ID, err)
 		_ = writeAck(ac, false, "", "invalid_pull", "")
 		return
 	}
@@ -745,14 +797,17 @@ func (s *Service) handleInboundOfferPull(ctx context.Context, peer mesh.Device, 
 	}
 
 	if closed || !enabled {
+		s.logf("inbound pull peer=%s offer=%s rejected: disabled", peer.ID, pull.OfferID)
 		_ = writeAck(ac, false, "", "disabled", "")
 		return
 	}
 	if !allowSend {
+		s.logf("inbound pull peer=%s offer=%s rejected: send_denied", peer.ID, pull.OfferID)
 		_ = writeAck(ac, false, "", "send_denied", "")
 		return
 	}
 	if expired || offer == nil || !tracked {
+		s.logf("inbound pull peer=%s offer=%s rejected: expired=%v found=%v", peer.ID, pull.OfferID, expired, offer != nil)
 		_ = writeAck(ac, false, "", "expired", "")
 		return
 	}
@@ -780,12 +835,15 @@ func (s *Service) handleInboundOfferPull(ctx context.Context, peer mesh.Device, 
 	defer unbind()
 
 	if err := writeFilePushStream(pullCtx, ac, itemID, originSeq, manifest); err != nil {
+		s.logf("inbound pull peer=%s offer=%s item=%s write stream failed: %v", peer.ID, pull.OfferID, itemID, err)
 		return
 	}
 	ack, err := readAck(ac)
 	if err != nil || !ack.OK {
+		s.logf("inbound pull peer=%s offer=%s item=%s ack failed (ok=%v reason=%s): %v", peer.ID, pull.OfferID, itemID, ack.OK, ack.Reason, err)
 		return
 	}
+	s.logf("inbound pull served peer=%s offer=%s item=%s name=%q count=%d bytes=%d", peer.ID, pull.OfferID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
 	s.mu.Lock()
 	s.lastActivity = fmt.Sprintf(localize.Text("已向 %s 发送文件 %s（%s）"), peer.Name, manifest.DisplayName, formatBytes64(manifest.TotalSize))
 	s.mu.Unlock()
@@ -817,11 +875,14 @@ func (s *Service) autoPullPendingFile(pf *pendingFileState) {
 		return
 	}
 	if applied {
+		s.logf("auto-pull applied item=%s name=%q count=%d bytes=%d", pf.itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
 		s.mu.Lock()
 		if s.pendingFile == pf {
 			s.lastActivity = fmt.Sprintf(localize.Text("已获取来自 %s 的文件 %s（%s）"), pf.meta.FromDevice, manifest.DisplayName, formatBytes64(manifest.TotalSize))
 		}
 		s.mu.Unlock()
+	} else {
+		s.logf("auto-pull skipped apply (superseded) item=%s name=%q", pf.itemID, manifest.DisplayName)
 	}
 	s.notify()
 }
@@ -986,13 +1047,16 @@ func (s *Service) executeFilePull(
 	}
 	self, _, running, blocked := s.transport.ClipboardPeers()
 	if !running || self.ID == "" || slices.Contains(blocked, fromID) {
+		s.logf("file pull aborted peer=%s offer=%s: running=%v self=%t blocked=%v", fromID, offerID, running, self.ID != "", slices.Contains(blocked, fromID))
 		return nil, FileManifest{}, errors.New(localize.Text("组网未连接或目标设备已封禁"))
 	}
 
+	s.logf("file pull start peer=%s offer=%s item=%s name=%q bytes=%d", fromID, offerID, itemID, displayName, expectedSize)
 	dialCtx, dialCancel := context.WithTimeout(ctx, dialHandshakeTimeout)
 	conn, _, err := s.transport.DialClipboard(dialCtx, fromID)
 	dialCancel()
 	if err != nil {
+		s.logf("file pull dial failed peer=%s offer=%s: %v", fromID, offerID, err)
 		return nil, FileManifest{}, err
 	}
 	defer conn.Close()
@@ -1002,8 +1066,10 @@ func (s *Service) executeFilePull(
 	ac, err := HandshakeSyncClient(conn, id, self.ID, fromID, nil, s.localCaps(), s.sessionID, s.now())
 	if err != nil {
 		if ctx.Err() != nil {
+			s.logf("file pull handshake canceled peer=%s offer=%s: %v", fromID, offerID, ctx.Err())
 			return nil, FileManifest{}, ctx.Err()
 		}
+		s.logf("file pull handshake failed peer=%s offer=%s: %v", fromID, offerID, err)
 		return nil, FileManifest{}, err
 	}
 	pullRaw, err := encodeTypedJSON(msgOfferPull, offerPullMsg{OfferID: offerID})
@@ -1014,6 +1080,7 @@ func (s *Service) executeFilePull(
 		if ctx.Err() != nil {
 			return nil, FileManifest{}, ctx.Err()
 		}
+		s.logf("file pull request write failed peer=%s offer=%s: %v", fromID, offerID, err)
 		return nil, FileManifest{}, err
 	}
 
@@ -1022,6 +1089,7 @@ func (s *Service) executeFilePull(
 		if ctx.Err() != nil {
 			return nil, FileManifest{}, ctx.Err()
 		}
+		s.logf("file pull response read failed peer=%s offer=%s: %v", fromID, offerID, err)
 		return nil, FileManifest{}, err
 	}
 	if len(first) == 0 {
@@ -1034,17 +1102,21 @@ func (s *Service) executeFilePull(
 		if decErr != nil {
 			return nil, FileManifest{}, decErr
 		}
-		return nil, FileManifest{}, localizedAckError(ack)
+		ackErr := localizedAckError(ack)
+		s.logf("file pull rejected peer=%s offer=%s reason=%s err=%v", fromID, offerID, ack.Reason, ackErr)
+		return nil, FileManifest{}, ackErr
 	}
 	hdr, inline, err := decodeItemPushFrame(first)
 	clear(first)
 	clear(inline)
 	if err != nil || hdr.Kind != KindFile {
+		s.logf("file pull unexpected header peer=%s offer=%s err=%v", fromID, offerID, err)
 		return nil, FileManifest{}, errors.New("unexpected file pull header")
 	}
 
 	stageDir, err := s.cache.BeginRecv(itemID)
 	if err != nil {
+		s.logf("file pull BeginRecv failed peer=%s item=%s: %v", fromID, itemID, err)
 		return nil, FileManifest{}, err
 	}
 	manifest, rootPaths, err := readFilePushStream(ctx, ac, hdr, s.cache, stageDir, MaxFileBytes, func(received, total int64) {
@@ -1063,16 +1135,20 @@ func (s *Service) executeFilePull(
 	if err != nil {
 		s.cache.AbortRecv(stageDir)
 		if ctx.Err() != nil {
+			s.logf("file pull stream canceled peer=%s offer=%s item=%s: %v", fromID, offerID, itemID, ctx.Err())
 			return nil, FileManifest{}, ctx.Err()
 		}
+		s.logf("file pull stream failed peer=%s offer=%s item=%s: %v", fromID, offerID, itemID, err)
 		return nil, FileManifest{}, err
 	}
 
 	if _, err := s.cache.CommitRecv(itemID, fromID, stageDir, rootPaths, manifest.TotalSize); err != nil {
 		s.cache.AbortRecv(stageDir)
+		s.logf("file pull CommitRecv failed peer=%s item=%s: %v", fromID, itemID, err)
 		return nil, FileManifest{}, err
 	}
 	_ = writeAck(ac, true, itemID, "", "")
+	s.logf("file pull complete peer=%s offer=%s item=%s name=%q count=%d bytes=%d", fromID, offerID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize)
 	return rootPaths, manifest, nil
 }
 
@@ -1129,18 +1205,28 @@ func buildStagedFilePayload(manifest FileManifest, rootPaths []string) (Payload,
 	}, echoHashes
 }
 
-func fanoutPeers(targets []string, fn func(targetID string) error) int {
+func fanoutPeers(targets []string, fn func(targetID string) error) (int, error) {
 	var sent atomic.Int32
+	var errMu sync.Mutex
+	var firstErr error
 	var wg sync.WaitGroup
 	for _, targetID := range targets {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			if fn(id) == nil {
-				sent.Add(1)
+			if err := fn(id); err != nil {
+				if !errors.Is(err, context.Canceled) {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+				}
+				return
 			}
+			sent.Add(1)
 		}(targetID)
 	}
 	wg.Wait()
-	return int(sent.Load())
+	return int(sent.Load()), firstErr
 }

@@ -193,8 +193,12 @@ func EncodeTIFF(pngBytes []byte) ([]byte, error) {
 		encImg = toNRGBA(img)
 	}
 
+	comp := tiff.Deflate
+	if int64(cfg.Width)*int64(cfg.Height)*4 <= 64<<20 {
+		comp = tiff.Uncompressed
+	}
 	var buf bytes.Buffer
-	if err := tiff.Encode(&buf, encImg, &tiff.Options{Compression: tiff.Deflate}); err != nil {
+	if err := tiff.Encode(&buf, encImg, &tiff.Options{Compression: comp}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

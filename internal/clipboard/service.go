@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,6 +103,7 @@ type Service struct {
 	wake         func()
 	now          func() time.Time
 	logFn        func(string, ...any)
+	logWriter    *clipLogger
 
 	id           *identity
 	cache        *stagingCache
@@ -136,6 +136,9 @@ type Service struct {
 	outCancel  context.CancelFunc
 	meshWakeCh chan struct{}
 
+	meshRetryTimer   *time.Timer
+	meshRetryAttempt int
+
 	svcCtx      context.Context
 	svcCancel   context.CancelFunc
 	watchCancel context.CancelFunc
@@ -155,7 +158,8 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		sys:         sys,
 		wake:        wake,
 		now:         time.Now,
-		sessionID:            sessID,
+		logWriter:   openClipLogger(dir),
+		sessionID:   sessID,
 		peerPurgeGen:         make(map[string]uint64),
 		lastPeerSeq:          make(map[string]peerSeqState),
 		tokenSeq:             make(map[string]uint64),
@@ -195,6 +199,7 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 	s.startTaskLocked(s.outboundLoop)
 	s.mu.Unlock()
 
+	s.logf("service started: dir=%t watch=%v enabled=%v autoSend=%v initErr=%q", dir != "", sys.SupportsAutoWatch(), s.enabled, s.autoSend, s.initErr)
 	return s
 }
 
@@ -217,7 +222,7 @@ func (s *Service) logf(format string, args ...any) {
 		s.logFn(format, args...)
 		return
 	}
-	log.Printf("clipboard: "+format, args...)
+	s.logWriter.Logf(s.now, format, args...)
 }
 
 func (s *Service) notify() {
@@ -362,6 +367,16 @@ func (s *Service) meshLoop() {
 	}
 }
 
+func (s *Service) stopMeshRetryLocked(reset bool) {
+	if s.meshRetryTimer != nil {
+		s.meshRetryTimer.Stop()
+		s.meshRetryTimer = nil
+	}
+	if reset {
+		s.meshRetryAttempt = 0
+	}
+}
+
 func (s *Service) reconcileMeshState() {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
@@ -372,6 +387,7 @@ func (s *Service) reconcileMeshState() {
 	}
 	s.mu.Lock()
 	if s.closed {
+		s.stopMeshRetryLocked(true)
 		s.mu.Unlock()
 		return
 	}
@@ -380,12 +396,48 @@ func (s *Service) reconcileMeshState() {
 	if enabled && s.id == nil {
 		_, _ = s.ensureIdentityLocked()
 	}
+	if !enabled || !running {
+		s.stopMeshRetryLocked(true)
+	}
 	s.mu.Unlock()
 
 	if enabled && running && s.transport != nil {
 		ctx, cancel := context.WithTimeout(s.svcCtx, 5*time.Second)
-		_ = s.transport.SetClipboardAccess(ctx, true)
+		err := s.transport.SetClipboardAccess(ctx, true)
 		cancel()
+		if err != nil {
+			s.logf("mesh reconcile: running=%v enabled=%v accessErr=%v", running, enabled, err)
+			var (
+				attempt   int
+				scheduled bool
+			)
+			s.mu.Lock()
+			if !s.closed && s.enabled && s.meshRunning && s.meshRetryAttempt < 3 {
+				attempt = s.meshRetryAttempt
+				delay := time.Second << attempt
+				s.meshRetryAttempt = attempt + 1
+				if s.meshRetryTimer != nil {
+					s.meshRetryTimer.Stop()
+				}
+				s.meshRetryTimer = time.AfterFunc(delay, func() {
+					if s.svcCtx.Err() == nil {
+						s.OnMeshStateChanged(true)
+					}
+				})
+				scheduled = true
+			}
+			s.mu.Unlock()
+			if scheduled {
+				s.logf("mesh reconcile: scheduled retry attempt=%d", attempt+1)
+			}
+		} else {
+			s.logf("mesh reconcile: running=%v enabled=%v access=ok", running, enabled)
+			s.mu.Lock()
+			s.stopMeshRetryLocked(true)
+			s.mu.Unlock()
+		}
+	} else {
+		s.logf("mesh reconcile: running=%v enabled=%v", running, enabled)
 	}
 	s.syncWatcher()
 	s.notify()
@@ -425,6 +477,7 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 
 	if enabled && running && s.transport != nil {
 		if err := s.transport.SetClipboardAccess(opCtx, true); err != nil {
+			s.logf("SetEnabled(%v, autoSend=%v) access error: %v", enabled, nextAuto, err)
 			return err
 		}
 	}
@@ -433,6 +486,7 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 	}
 
 	if err := saveConfig(s.dir, configDisk{Version: 1, Enabled: enabled, AutoSend: nextAuto}); err != nil {
+		s.logf("SetEnabled(%v, autoSend=%v) saveConfig error: %v", enabled, nextAuto, err)
 		if enabled && s.transport != nil {
 			_ = s.transport.SetClipboardAccess(context.Background(), false)
 		}
@@ -448,6 +502,7 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 		}
 		return errors.New("clipboard service closed")
 	}
+	s.stopMeshRetryLocked(true)
 	s.enabled = enabled
 	s.autoSend = nextAuto
 	s.initErr = ""
@@ -471,6 +526,7 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 		s.cache.PurgePeer("")
 	}
 
+	s.logf("SetEnabled(%v, autoSend=%v) running=%v", enabled, nextAuto, running)
 	s.syncWatcher()
 	s.notify()
 	return nil
@@ -502,7 +558,9 @@ func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) err
 		return err
 	}
 	s.peers = next
+	allowS, allowR := next[idx].AllowSend, next[idx].AllowReceive
 	s.mu.Unlock()
+	s.logf("UpdatePeer device=%s allowSend=%v allowReceive=%v", deviceID, allowS, allowR)
 	s.notify()
 	return nil
 }
@@ -537,6 +595,7 @@ func (s *Service) onPeerRevoked(deviceID string) {
 	s.mu.Unlock()
 
 	s.cache.PurgePeer(deviceID)
+	s.logf("peer revoked: device=%s", deviceID)
 	s.notify()
 }
 
@@ -600,14 +659,16 @@ func (s *Service) outboundLoop() {
 				s.mu.Unlock()
 				continue
 			}
-			sendCtx, sendCancel := context.WithTimeout(s.svcCtx, 60*time.Second)
+			sendCtx, sendCancel := context.WithCancel(s.svcCtx)
 			if autoSend {
 				s.outCancel = sendCancel
 			}
 			s.mu.Unlock()
 
 			if autoSend {
-				_ = s.SendFromSystem(sendCtx, true)
+				if err := s.SendFromSystem(sendCtx, true); err != nil && !errors.Is(err, context.Canceled) {
+					s.logf("auto-send failed: %v", err)
+				}
 			} else {
 				s.checkLocalCopySupersedeOnly()
 			}
@@ -679,6 +740,7 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 	if err != nil {
 		if errors.Is(err, ErrSensitive) {
 			s.markLocalCopySupersede()
+			s.logf("local read skipped: sensitive content (fromWatch=%v)", fromWatch)
 			s.mu.Lock()
 			s.lastActivity = localize.Text("已跳过敏感剪贴板内容")
 			s.mu.Unlock()
@@ -694,6 +756,7 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 			}
 			return errors.New(localize.Text("当前剪贴板没有可发送的文本、图片或文件"))
 		}
+		s.logf("local read failed (fromWatch=%v): %v", fromWatch, err)
 		return err
 	}
 	defer p.Zero()
@@ -720,7 +783,12 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 		}
 		manifest, valErr := ValidateLocalFiles(paths)
 		if valErr != nil {
+			s.logf("local file validation failed (paths=%d fromWatch=%v): %v", len(paths), fromWatch, valErr)
 			if fromWatch {
+				s.mu.Lock()
+				s.lastActivity = fmt.Sprintf(localize.Text("跳过文件同步：%s"), valErr.Error())
+				s.mu.Unlock()
+				s.notify()
 				return nil
 			}
 			return valErr
@@ -728,6 +796,7 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 		if fromWatch && s.isEcho(manifest.Fingerprint) {
 			return nil
 		}
+		s.logf("local read: kind=file name=%q count=%d bytes=%d fromWatch=%v", manifest.DisplayName, manifest.FileCount, manifest.TotalSize, fromWatch)
 		// A genuine local copy supersedes any in-flight remote pull so the old
 		// download cannot clobber the user's new clipboard item.
 		s.markLocalCopySupersede()
@@ -742,6 +811,7 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 	if fromWatch && s.isEcho(sum) {
 		return nil
 	}
+	s.logf("local read: kind=%s bytes=%d fromWatch=%v", p.Kind, len(p.Data), fromWatch)
 	s.markLocalCopySupersede()
 	return s.SendPayload(ctx, p)
 }
@@ -962,11 +1032,12 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 	}
 
 	var offeredCount atomic.Int32
-	sentCount := fanoutPeers(targets, func(targetID string) error {
+	sentCount, firstErr := fanoutPeers(targets, func(targetID string) error {
 		usedOffer, sendErr := s.sendManifestToPeer(ctx, id, selfID, targetID, itemID, originSeq, manifest, ensureOffer)
 		if sendErr == nil && usedOffer {
 			offeredCount.Add(1)
 		}
+		s.logf("send file peer=%s item=%s name=%q count=%d bytes=%d offer=%v err=%v", targetID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, usedOffer, sendErr)
 		return sendErr
 	})
 
@@ -990,6 +1061,13 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 			if rmDir != "" {
 				s.cache.RemoveSendSnapshot(rmDir)
 			}
+		}
+		if firstErr != nil {
+			s.mu.Lock()
+			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), firstErr.Error())
+			s.mu.Unlock()
+			s.notify()
+			return firstErr
 		}
 		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}
@@ -1042,10 +1120,19 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 	}
 	originSeq := s.nextOriginSeq()
 
-	sentCount := fanoutPeers(targets, func(targetID string) error {
-		return s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p)
+	sentCount, firstErr := fanoutPeers(targets, func(targetID string) error {
+		sendErr := s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p)
+		s.logf("send %s peer=%s item=%s bytes=%d err=%v", p.Kind, targetID, itemID, len(p.Data), sendErr)
+		return sendErr
 	})
 	if sentCount == 0 {
+		if firstErr != nil {
+			s.mu.Lock()
+			s.lastActivity = fmt.Sprintf(localize.Text("发送剪贴板失败：%s"), firstErr.Error())
+			s.mu.Unlock()
+			s.notify()
+			return firstErr
+		}
 		return errors.New(localize.Text("没有其他已开启共享剪贴板的在线 Gopurr 设备"))
 	}
 
@@ -1180,9 +1267,11 @@ func (s *Service) FileTransferProgress() FileProgress {
 
 func (s *Service) CancelFileTransfer() {
 	s.mu.Lock()
+	s.stopMeshRetryLocked(true)
 	s.cancelActivePullLocked()
 	s.fileProgress.Active = false
 	s.mu.Unlock()
+	s.logf("file transfer canceled by user")
 	s.notify()
 }
 
@@ -1465,6 +1554,7 @@ func (s *Service) Close() {
 	}
 	s.closed = true
 	s.globalPurgeGen++
+	s.stopMeshRetryLocked(true)
 	watchCancel = s.watchCancel
 	s.watchCancel = nil
 	s.cancelOutboundLocked()
@@ -1493,6 +1583,7 @@ func (s *Service) Close() {
 		_ = s.transport.SetClipboardAccess(context.Background(), false)
 	}
 	s.accessMu.Unlock()
+	s.logWriter.Close()
 }
 
 func randomToken() (string, error) {

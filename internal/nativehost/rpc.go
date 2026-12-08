@@ -113,8 +113,25 @@ func (s *Server) serve(parent context.Context, c net.Conn) {
 	defer cancel()
 	// One request owns one connection. A disappearing frontend must cancel
 	// queued work and network reads rather than leaving them alive for 150s.
+	// json.NewDecoder may stop right at a 512-byte buffer boundary before the
+	// trailing '\n' written by json.NewEncoder, so ignore trailing JSON whitespace
+	// before treating a read as EOF or unexpected input.
 	// Atomic model transactions may finish their rollback before returning.
-	go func() { var extra [1]byte; _, _ = c.Read(extra[:]); cancel() }()
+	go func() {
+		var extra [1]byte
+		for {
+			n, err := c.Read(extra[:])
+			if err != nil {
+				cancel()
+				return
+			}
+			if n == 1 && (extra[0] == '\n' || extra[0] == '\r' || extra[0] == ' ' || extra[0] == '\t') {
+				continue
+			}
+			cancel()
+			return
+		}
+	}()
 	var response Response
 	func() {
 		defer func() {
