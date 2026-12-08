@@ -115,6 +115,17 @@ Run the real native AppKit renderer (one instance at a time):
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-rules-tabs.steps.js
 ```
 
+Liquid Glass needs the window server's composited picture: run the probe with
+`--foreground`, since the default background test host may fall back to
+in-process drawing, which does not show glass or backdrop blur. The probe
+compares solid, blur-only and native glass surfaces over a deliberately busy
+background; the modal probe checks the shared dialog's text contrast.
+
+```sh
+.cache/nsh/nsh/bin/nsh test native/ui/GlassProbePreview.tsx --target macos --foreground < native/ui/glass-probe.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/GlassModalPreview.tsx --target macos --foreground < native/ui/glass-modal.steps.js
+```
+
 `Desktop.test.tsx` and `DesktopEditors.test.tsx` exercise draft preservation,
 failed saves, explicit authorization of mesh ports, and animation reversal.
 `make native-desktop-smoke` verifies the shipped desktop helper with a real core,
