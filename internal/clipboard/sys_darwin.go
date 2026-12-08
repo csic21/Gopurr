@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -42,6 +44,17 @@ var darwinImageUTIs = []string{
 	"public.tiff",
 	"public.jpeg",
 	"org.webmproject.webp",
+}
+
+// pasteboardHasCopiedImage reports whether the pasteboard already holds the
+// picture the user copied. PNG, JPEG, and WebP are that picture. A lone
+// public.tiff beside a file URL is Finder's thumbnail, so the file is read.
+func pasteboardHasCopiedImage(have map[string]bool) bool {
+	return have["public.png"] || have["public.jpeg"] || have["org.webmproject.webp"]
+}
+
+func isGIFName(name string) bool {
+	return strings.EqualFold(filepath.Ext(name), ".gif")
 }
 
 type darwinPasteboardAPI struct {
@@ -460,7 +473,9 @@ func (a *darwinPasteboardAPI) imageTIFF(url objc.ID) (raw []byte, err error) {
 
 // readImageFile reads one copied raster file while holding any security scope
 // the pasteboard URL grants. The Finder thumbnail on the pasteboard is ignored.
-func (c *darwinClipboard) readImageFile(api *darwinPasteboardAPI, path string, expectedCount int64) (Payload, bool, bool) {
+// A non-nil error means the file could not be opened (permission or I/O);
+// decoded is false with a nil error when the bytes are not a still image.
+func (c *darwinClipboard) readImageFile(api *darwinPasteboardAPI, path string, expectedCount int64) (Payload, bool, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	runtime.LockOSThread()
@@ -470,16 +485,23 @@ func (c *darwinClipboard) readImageFile(api *darwinPasteboardAPI, path string, e
 
 	pb := c.pasteboard(api)
 	if pb == 0 {
-		return Payload{}, false, false
+		return Payload{}, false, false, nil
 	}
 	if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
-		return Payload{}, false, true
+		return Payload{}, false, true, nil
 	}
 	url := c.scopedFileURL(api, pb, path)
 	if url != 0 && api.selStartAccessing != 0 && objc.Send[bool](url, api.selStartAccessing) {
 		defer url.Send(api.selStopAccessing)
 	}
-	img, decoded, _ := imagePayloadFromFile(path)
+	img, decoded, ferr := imagePayloadFromFile(path)
+	if ferr != nil {
+		img.Zero()
+		if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
+			return Payload{}, false, true, nil
+		}
+		return Payload{}, false, false, ferr
+	}
 	if !decoded && url != 0 {
 		if raw, nerr := api.imageTIFF(url); nerr == nil {
 			if alt, altOK := imagePayloadFromBytes(raw); altOK {
@@ -490,13 +512,13 @@ func (c *darwinClipboard) readImageFile(api *darwinPasteboardAPI, path string, e
 	}
 	if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
 		img.Zero()
-		return Payload{}, false, true
+		return Payload{}, false, true, nil
 	}
 	if !decoded {
 		img.Zero()
-		return Payload{}, false, false
+		return Payload{}, false, false, nil
 	}
-	return img, true, false
+	return img, true, false, nil
 }
 
 func (c *darwinClipboard) readUTIBytes(api *darwinPasteboardAPI, uti string, maxLen int, expectedCount int64) (raw []byte, ok bool, changed bool) {
@@ -655,26 +677,43 @@ func (c *darwinClipboard) Read() (Payload, error) {
 	}
 
 	// Step 2: file URLs (with WeChat/QQ internal .pic/temp image fallback).
-	// A copied image file has only a path, unlike a screenshot's bitmap.
-	// Read the file itself (not Finder's thumbnail) and return KindImage so
-	// chat windows paste it the same way they paste a screenshot.
+	// Finder's copy of an image file is a path plus a TIFF thumbnail. Read
+	// the file so chat windows paste the original. PNG, JPEG, or WebP already
+	// on the pasteboard is the picture the user copied, including a chat-app
+	// screenshot whose file lives in another app's container, so that bitmap
+	// is used and the file is not opened. GIF stays on the file path so an
+	// animation is not replaced by a still frame. If macOS denies the file
+	// and any bitmap is present, that bitmap is used instead of skipping.
 	if len(paths) > 0 {
-		if !(len(paths) == 1 && hasImage && shouldFallbackFileToImage(paths[0])) {
+		fallback := len(paths) == 1 && hasImage && shouldFallbackFileToImage(paths[0])
+		copiedBitmap := len(paths) == 1 && hasImage && pasteboardHasCopiedImage(have) && !isGIFName(paths[0])
+		if !fallback && !copiedBitmap {
 			if len(paths) == 1 && isRasterImageName(paths[0]) {
-				img, decoded, changed := c.readImageFile(api, paths[0], startCount)
+				img, decoded, changed, readErr := c.readImageFile(api, paths[0], startCount)
 				if changed {
 					return Payload{}, ErrEmpty
 				}
 				if decoded {
 					return img, nil
 				}
+				// Permission denied: Step 3 syncs the bitmap already copied.
+				// Any other failure stays a file (a thumbnail must not replace it).
+				if !(hasImage && errors.Is(readErr, os.ErrPermission)) {
+					return Payload{
+						Kind:      KindFile,
+						MIME:      MIMEFile,
+						FilePath:  paths[0],
+						FilePaths: paths,
+					}, nil
+				}
+			} else {
+				return Payload{
+					Kind:      KindFile,
+					MIME:      MIMEFile,
+					FilePath:  paths[0],
+					FilePaths: paths,
+				}, nil
 			}
-			return Payload{
-				Kind:      KindFile,
-				MIME:      MIMEFile,
-				FilePath:  paths[0],
-				FilePaths: paths,
-			}, nil
 		}
 	}
 

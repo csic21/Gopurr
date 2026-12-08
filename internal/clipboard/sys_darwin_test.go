@@ -596,6 +596,79 @@ func TestDarwinReadCopiedImageFileAsImageNotThumbnail(t *testing.T) {
 	}
 }
 
+func TestDarwinReadUsesCopiedImageAndSkipsFile(t *testing.T) {
+	dir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	filePath := filepath.Join(dir, "企业微信截图.png")
+	var fileBuf bytes.Buffer
+	if err := png.Encode(&fileBuf, sampleImage(6, 4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, fileBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var copied bytes.Buffer
+	if err := png.Encode(&copied, sampleImage(12, 10)); err != nil {
+		t.Fatal(err)
+	}
+	fileURL := map[string]string{"public.file-url": (&url.URL{Scheme: "file", Path: filePath}).String()}
+
+	// The picture is already on the pasteboard. Its pixels win, and the file
+	// (which may live in another app's container) is not opened.
+	c := newTestDarwinClipboard(t)
+	writeRawPasteboardItem(t, c, fileURL, map[string][]byte{"public.png": copied.Bytes()})
+	got, err := c.Read()
+	if err != nil {
+		t.Fatalf("Read copied image: %v", err)
+	}
+	if got.Kind != KindImage || got.MIME != MIMEImage {
+		t.Fatalf("copied image read as kind=%q mime=%q path=%q, want KindImage", got.Kind, got.MIME, got.FilePath)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(got.Data))
+	if err != nil || format != "png" || cfg.Width != 12 || cfg.Height != 10 {
+		t.Fatalf("used the file instead of the copied image: format=%s cfg=%+v err=%v", format, cfg, err)
+	}
+
+	// Same choice when the file itself cannot be read.
+	if err := os.Chmod(filePath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filePath, 0o600) })
+	if f, openErr := os.Open(filePath); openErr == nil {
+		f.Close()
+		t.Fatal("chmod 000 file is still readable; cannot test the permission path")
+	}
+	cDenied := newTestDarwinClipboard(t)
+	writeRawPasteboardItem(t, cDenied, fileURL, map[string][]byte{"public.png": copied.Bytes()})
+	gotDenied, err := cDenied.Read()
+	if err != nil {
+		t.Fatalf("Read denied file with copied image: %v", err)
+	}
+	cfg, format, err = image.DecodeConfig(bytes.NewReader(gotDenied.Data))
+	if gotDenied.Kind != KindImage || err != nil || format != "png" || cfg.Width != 12 || cfg.Height != 10 {
+		t.Fatalf("denied file with copied image: kind=%s format=%s cfg=%+v err=%v", gotDenied.Kind, format, cfg, err)
+	}
+
+	// A TIFF-only thumbnail still prefers the file when the file is readable.
+	// When the file is blocked, the thumbnail is better than skipping the copy.
+	var thumb bytes.Buffer
+	if err := tiff.Encode(&thumb, sampleImage(3, 3), nil); err != nil {
+		t.Fatal(err)
+	}
+	cThumb := newTestDarwinClipboard(t)
+	writeRawPasteboardItem(t, cThumb, fileURL, map[string][]byte{"public.tiff": thumb.Bytes()})
+	gotThumb, err := cThumb.Read()
+	if err != nil {
+		t.Fatalf("Read denied file with thumbnail: %v", err)
+	}
+	cfg, format, err = image.DecodeConfig(bytes.NewReader(gotThumb.Data))
+	if gotThumb.Kind != KindImage || err != nil || format != "png" || cfg.Width != 3 || cfg.Height != 3 {
+		t.Fatalf("denied file with thumbnail: kind=%s format=%s cfg=%+v err=%v", gotThumb.Kind, format, cfg, err)
+	}
+}
+
 func TestDarwinFileMultiFileDirectoryZeroByteAndAntiEcho(t *testing.T) {
 	c := newTestDarwinClipboard(t)
 
