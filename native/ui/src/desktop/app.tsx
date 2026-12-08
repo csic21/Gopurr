@@ -82,7 +82,7 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  </View>
  <View style={{pointerEvents:"none",position:"absolute",right:14,top:(titlebarHeight()-26)/2,height:26,flexDirection:"row",alignItems:"center",gap:10}}>
  <If when={!!busy()&&!settled()}><Label text={tr("处理中…","Working…")} muted size={11}/></If>
- <View testID="desktop-top-kernel-status" style={{flexDirection:"row",alignItems:"center",gap:7,flexShrink:0,height:26,paddingHorizontal:10,borderRadius:999,borderWidth:1,borderColor:colorScheme()==="dark"?"#ffffff14":colors().border,backgroundColor:colorScheme()==="dark"?"#ffffff09":"#ffffffcc",...material("status")}}><StatusDot on={!!state().status.kernel} size={6} glow={!!state().status.kernel}/><Text style={{fontSize:11.5,fontWeight:"500",letterSpacing:0.1,color:state().status.kernel?colors().text:colors().muted,numberOfLines:1}}>{statusLabel()}</Text></View>
+ <View testID="desktop-top-kernel-status" style={{flexDirection:"row",alignItems:"center",gap:7,flexShrink:0,height:26,paddingHorizontal:10,borderRadius:999,borderWidth:1,borderColor:colorScheme()==="dark"?"#ffffff14":colors().border,...material("status")}}><StatusDot on={!!state().status.kernel} size={6} glow={!!state().status.kernel}/><Text style={{fontSize:11.5,fontWeight:"500",letterSpacing:0.1,color:state().status.kernel?colors().text:colors().muted,numberOfLines:1}}>{statusLabel()}</Text></View>
  </View>
  <View role="navigation" style={{pointerEvents:"box-none",position:"absolute",left:0,top:0,width:"100%",height:"100%"}}>
 

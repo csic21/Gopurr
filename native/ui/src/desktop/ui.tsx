@@ -78,7 +78,9 @@ export function material(role: MaterialRole, fill?: string) {
   const windows = platform.os === "windows";
   switch (role) {
     case "sidebar": return windows ? SIDEBAR_SOLID() : { backgroundColor: tint(colors().side, "c8"), ...GLASS };
-    case "status": return windows ? {} : { glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
+    case "status": return windows
+      ? { backgroundColor: colorScheme() === "dark" ? "#ffffff09" : "#ffffffcc" }
+      : { backgroundColor: colorScheme() === "dark" ? "#ffffff12" : "#ffffffb8", glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
     case "popover": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
     case "floating": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "d4"), ...GLASS };
     case "dialog": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "c8"), ...GLASS };
