@@ -76,8 +76,8 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v2-${{ runner.os }}-
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          restore-keys: windows-cargo-v3-${{ runner.os }}-
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
@@ -178,8 +178,8 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v2-${{ runner.os }}-
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          restore-keys: windows-cargo-v3-${{ runner.os }}-
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .cache/go/bin
@@ -390,8 +390,8 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v2-${{ runner.os }}-
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          restore-keys: windows-cargo-v3-${{ runner.os }}-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-nsh-build-${{ github.run_id }}-${{ github.run_attempt }}

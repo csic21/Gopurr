@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.99
+
+- 修复 `clipboard.log` 跨写入常驻文件句柄导致 Windows 临时目录清理与测试失败的问题，并按写入开关文件同时保留重复日志合并。
+- Windows NSH 宿主发布配置改为 `lto = false` 并保留 Cargo crate 缓存，解决回归测试链接 `LNK1136` 错误并显著缩短 Windows 宿主链接与回归验证耗时（随本版本合并发布 `0.6.97` 与 `0.6.98` 变更）。
+
 ## 0.6.98
 
 - 全面优化 CI 与 Release 构建流水线（稀疏检出、Go/NSH/Cargo/Android SDK 缓存、Android 迁移至 `ubuntu-latest` 并发构建、Windows 接受链路并发化与多核 ThinLTO、`klauspost/compress/gzip` 并行打包、离线 geodata 基线按 commit 跳过重复拉取）。

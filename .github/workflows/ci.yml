@@ -201,7 +201,7 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
           lookup-only: true
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         id: nsh-lookup
@@ -218,8 +218,8 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v2-${{ runner.os }}-
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          restore-keys: windows-cargo-v3-${{ runner.os }}-
       - name: Install pinned Rust
         if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
         shell: pwsh
@@ -236,7 +236,6 @@ jobs:
         run: |
           cargo build --locked --release --manifest-path native/windows/Cargo.toml
           if ($LASTEXITCODE) { throw 'Warm Windows Rust release build failed' }
-          Remove-Item '.cache/cargo/registry/cache' -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item '.cache/cargo-target/release/incremental' -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item '.cache/cargo-target/release/*.pdb' -Force -ErrorAction SilentlyContinue
           Remove-Item '.cache/cargo-target/release/deps/*.pdb' -Force -ErrorAction SilentlyContinue
@@ -247,7 +246,7 @@ jobs:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
       - name: Warm Windows NSH SDK and TypeScript 7 cache
         if: ${{ steps.nsh-lookup.outputs.cache-hit != 'true' }}
         shell: pwsh

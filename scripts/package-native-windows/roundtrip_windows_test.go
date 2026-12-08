@@ -163,8 +163,8 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := append(os.Environ(), "GOPURR_VERSION="+fx.version, "GOPURR_WINDOWS_ICON="+filepath.Join(fx.app, "Gopurr.ico"), "RUSTFLAGS=-C target-feature=+crt-static", "LIBCLANG_PATH=C:/Program Files/LLVM/bin")
-		// Reuse cached release dependency crates and skip ThinLTO/opt for fast fixture host binaries.
-		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "rustc", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--bin", "Gopurr", "--", "-C", "lto=off", "-C", "opt-level=0")
+		// Reuse cached release dependency crates and skip optimization for fast fixture host binaries.
+		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "rustc", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--bin", "Gopurr", "--", "-C", "opt-level=0")
 		body, err := os.ReadFile(filepath.Join(cargoTarget, "release/Gopurr.exe"))
 		if err != nil {
 			t.Fatal(err)
