@@ -15,6 +15,16 @@ test("desktop proxy mode and bulk testing stay explicit",async()=>{
 test("failed desktop subscription imports preserve editable draft",async()=>{
  const app=await open("./Desktop.tsx",{host:host(true),width:840,height:560,locale:"zh-CN"});await app.press("id:desktop-nav-subs");await app.press("id:add-profile");await app.type("id:profile-url","https://example.invalid/bad.yaml");await app.press("text:添加");await app.waitFor("text:Download failed; draft retained.");expect(app.value("id:profile-url")).toBe("https://example.invalid/bad.yaml");
 });
+test("a helper restart during startup never leaves a stale EOF banner",async()=>{
+ const dispatch=desktopFixtureTransport();let failures=2;
+ const host={handlers:{"desktop.window.dirty":()=>{},"desktop.dispatch":async(value:unknown)=>{const request=value as {method:string;params:any};if(request.method==="desktop.snapshot"&&failures>0){failures--;throw new Error("transport: EOF");}return {result:await dispatch(request.method,request.params)};}}};
+ const app=await open("./Desktop.tsx",{host,width:840,height:560,locale:"zh-CN",clock:{}});
+ await app.waitFor("text:桌面服务正在重新连接；这项操作没有生效，请稍后重试。");
+ await app.wait(1500);
+ expect(app.shows("text:桌面服务正在重新连接；这项操作没有生效，请稍后重试。")).toBe(true);
+ expect(app.shows("text:EOF")).toBe(false);
+ expect(app.texts()).toContain("概览");
+});
 test("connection search and closing a connection use its stable id",async()=>{
  const app=await open("./Desktop.tsx",{host:host(),width:840,height:560,locale:"zh-CN"});await app.press("id:desktop-nav-conns");await app.type("id:connections-search","youtube");await app.press("id:connection-conn-1");await app.press("text:断开连接");await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==="desktop.connections.close"&&(c.data as any)?.params?.id==="conn-1"));
 });

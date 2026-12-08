@@ -8,6 +8,7 @@ import (
 	"errors"
 	"gopurr/internal/nativehost"
 	"gopurr/internal/securefs"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -114,6 +115,14 @@ func TestDesktopCallErrorDistinguishesDeadBackendFromSlowCall(t *testing.T) {
 	body = desktopCallError(alive, context.DeadlineExceeded)
 	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "transport" {
 		t.Fatalf("deadline = %s", body)
+	}
+	body = desktopCallError(alive, io.EOF)
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "backend_exited" {
+		t.Fatalf("eof = %s", body)
+	}
+	body = desktopCallError(alive, io.ErrUnexpectedEOF)
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Error == nil || reply.Error.Code != "backend_exited" {
+		t.Fatalf("partial reply = %s", body)
 	}
 	close(alive.done)
 	body = desktopCallError(alive, errors.New("dial unix /tmp/gp-nsh/rpc: connection refused"))

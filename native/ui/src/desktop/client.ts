@@ -1,5 +1,5 @@
 import { host, signal, setColorScheme, cleanup } from "nsh";
-import { language } from "./i18n";
+import { language, tr } from "./i18n";
 import { mergeDesktopSnapshot } from "./snapshot";
 import type { DesktopSnapshot, Page } from "./types";
 export const desktopPlatform = signal(String(host.params.platform??"darwin"));
@@ -8,6 +8,8 @@ export const state = signal<DesktopSnapshot>({apiVersion:2,status:{traffic:{}},p
 export const snapshot = state;
 export const busy = signal("");
 export const error = signal("");
+export const transientError = signal("");
+let transientFailure: string | null = null;
 export const loaded = signal(false);
 export const pendingImport = signal<{url:string;name?:string}|null>(null);
 export const pendingProxiesFilter = signal<string|null>(null);
@@ -61,19 +63,35 @@ export async function refresh():Promise<void> {
     const merged=mergeDesktopSnapshot(state(),next,requestedPage);
     if(merged!==state())state.set(merged);
     loaded.set(true);
+    if(transientFailure!==null){transientFailure=null;transientError.set("");}
     const appearance=next.prefs?.appearance;
     if(["system","light","dark"].includes(appearance)) setColorScheme(appearance);
     const lang=next.prefs?.language;
     if(["system","zh-Hans","en"].includes(lang)) language.set(lang);
   } finally {refreshing=false;}
 }
+function isTransientFailure(message:string) {
+  return message==="EOF" || message.startsWith("transport:") || message.includes("Desktop backend exited") || message.includes("desktop service exited again");
+}
+export function showDesktopFailure(message:string) {
+  if(isTransientFailure(message)) {
+    transientFailure=message;
+    if(!transientError()) transientError.set(tr("桌面服务正在重新连接；这项操作没有生效，请稍后重试。","The desktop service is reconnecting; this request was not applied. Try again shortly."));
+  } else {
+    error.set(message);
+  }
+}
 export async function run(key:string,fn:()=>Promise<any>):Promise<void> {
   if(busy()) return;
   busy.set(key); error.set("");
-  try { await fn(); await refresh(); } catch(e) {error.set(e instanceof Error?e.message:String(e));} finally {busy.set("");}
+  try { await fn(); await refresh(); } catch(e) {showDesktopFailure(e instanceof Error?e.message:String(e));} finally {busy.set("");}
 }
 export function invoke(method:string,params:any={}) {return run(method,()=>call(method,params));}
 export function navigate(value:Page) { page.set(value); void refresh().catch(e=>error.set(String(e))); }
+export function clearTransientError() {
+  transientFailure = null;
+  transientError.set("");
+}
 export function listenDesktopEvents() {
  cleanup(host.on("desktop.event",(payload)=>{const e=payload as {kind:string;value:any};if(e.kind==="show"&&e.value?.page)navigate(e.value.page);if(e.kind==="import"){pendingImport.set(e.value);navigate("subs");}if(e.kind==="closeRequested")closeRequested.set(true);if(e.kind==="chrome"){if(typeof e.value?.left==="number"&&Number.isFinite(e.value.left))chromeInset.set(Math.max(0,e.value.left));if(typeof e.value?.height==="number"&&Number.isFinite(e.value.height))chromeHeight.set(Math.max(38,e.value.height));}if(e.kind==="error")error.set(String(e.value));if(e.kind==="prefs")void refresh().catch(v=>error.set(String(v)));}));
 }

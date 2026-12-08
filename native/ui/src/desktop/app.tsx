@@ -2,7 +2,7 @@ import { batch, Canvas, cleanup, createAnimatedValue, effect, host, Image, keyma
 import { Button, Tabs as NativeTabs, Tab } from "nsh/base";
 import { colors } from "./theme";
 import { language, tr } from "./i18n";
-import { busy, call, chromeHeight, chromeInset, closeRequested, error, listenDesktopEvents, navigate, nativeCall, page, refresh, run, sidebarCollapsed, state } from "./client";
+import { busy, call, chromeHeight, chromeInset, clearTransientError, closeRequested, error, listenDesktopEvents, navigate, nativeCall, page, refresh, run, showDesktopFailure, sidebarCollapsed, state, transientError } from "./client";
 import { Action, Feedback, Icon, Label, material, Modal, Row, StatusDot, tint } from "./ui";
 import { OverviewPage } from "./overview";
 import { ProfilesPage } from "./profiles";
@@ -54,7 +54,7 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  }sidebarSave=sidebarSave.then(()=>call("desktop.prefs.save",{prefs:{sidebarCollapsed:value}})).catch(e=>error.set(e instanceof Error?e.message:String(e)));};
  const goto=(value:Page)=>{navigate(value);void call("desktop.page.set",{page:value}).catch(e=>error.set(String(e)));};
  const p:PageProps={snapshot:state,call,refresh,busy,run,navigate:goto};
- const reload=(clearError=false)=>void refresh().then(()=>{if(clearError)error.set("");if(!initial()){collapsed.set(!!state().prefs.sidebarCollapsed);settled.set(collapsed());navProgress.set(collapsed()?1:0);initial.set(true);}}).catch(e=>error.set(e instanceof Error?e.message:String(e)));
+ const reload=(clearError=false)=>void refresh().then(()=>{if(clearError){error.set("");transientError.set("");}if(!initial()){collapsed.set(!!state().prefs.sidebarCollapsed);settled.set(collapsed());navProgress.set(collapsed()?1:0);initial.set(true);}}).catch(e=>showDesktopFailure(e instanceof Error?e.message:String(e)));
  reload();
  listenDesktopEvents();
  const timer=setInterval(()=>{if(lifecycle()!=="background"&&!busy())reload();},1000);cleanup(()=>clearInterval(timer));
@@ -78,7 +78,7 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  return <View style={{flex:1,height:"100%",overflow:"hidden",backgroundColor:colors().bg,backgroundImage:"radial-gradient(ellipse 980px 520px at 90% 0%, "+colors().accent+(colorScheme()==="dark"?"0c":"09")+", transparent 64%)"}}>
  <View style={{pointerEvents:"none",position:"absolute",left:0,top:0,bottom:0,width:184,borderRightWidth:1,borderColor:colors().border,opacity:!settled()&&!moving()?1:0,...material("sidebar")}}/>
  <View style={{flex:1,minWidth:0,pointerEvents:moving()?"none":"auto"}}><View style={{height:titlebarHeight()}}/>
- <View testID="desktop-content" style={{flex:1,minWidth:0,marginLeft:collapsed()?0:184,opacity:contentOpacity(),transform:contentTransform()}}><If when={!!error()}><View style={{paddingHorizontal:windowSize().width<960?16:24,paddingBottom:10,gap:8}}><Feedback text={error()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={()=>error.set("")}/></Row></View></If><If when={colorScheme()==="light"}><DesktopPageStack page={page()} p={p}/></If><If when={colorScheme()==="dark"}><DesktopPageStack page={page()} p={p}/></If></View>
+ <View testID="desktop-content" style={{flex:1,minWidth:0,marginLeft:collapsed()?0:184,opacity:contentOpacity(),transform:contentTransform()}}><If when={!!transientError()}><View style={{paddingHorizontal:windowSize().width<960?16:24,paddingBottom:10,gap:8}}><Feedback text={transientError()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={clearTransientError}/></Row></View></If><If when={!!error()}><View style={{paddingHorizontal:windowSize().width<960?16:24,paddingBottom:10,gap:8}}><Feedback text={error()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={()=>error.set("")}/></Row></View></If><If when={colorScheme()==="light"}><DesktopPageStack page={page()} p={p}/></If><If when={colorScheme()==="dark"}><DesktopPageStack page={page()} p={p}/></If></View>
  </View>
  <View style={{pointerEvents:"none",position:"absolute",right:14,top:(titlebarHeight()-26)/2,height:26,flexDirection:"row",alignItems:"center",gap:10}}>
  <If when={!!busy()&&!settled()}><Label text={tr("处理中…","Working…")} muted size={11}/></If>

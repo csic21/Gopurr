@@ -8,14 +8,22 @@ final class DesktopBridge: @unchecked Sendable {
     private let delayQueue = DispatchQueue(label: "io.github.gopurr.native.desktop.delay", qos: .utility, attributes: .concurrent)
     private let trayQueue = DispatchQueue(label: "io.github.gopurr.native.tray", qos: .userInitiated)
     private let eventsQueue = DispatchQueue(label: "io.github.gopurr.native.events", qos: .userInitiated)
-    private let recoverQueue = DispatchQueue(label: "io.github.gopurr.native.desktop.recover")
     private let lock = NSLock()
     private let home: URL
     private var handle: UInt64 = 0
     private var closed = false
+    private var recovery: Recovery?
+    private var recoveryFailures = 0
+    private var lastRecoveryFailure = Date.distantPast
     private var lastEvent: UInt64 = 0 // eventsQueue only
     private var pollInFlight = false // lock
     private var onReadyHandler: (() -> Void)? // lock
+
+    private final class Recovery {
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: Result<UInt64, Error>?
+        init() {}
+    }
 
     private func session() -> (UInt64, Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -140,13 +148,17 @@ final class DesktopBridge: @unchecked Sendable {
         guard shouldRecover(reply) else { return reply }
         // One replacement. A helper that exits again surfaces the error instead of looping.
         let replacement = try recover(after: currentHandle)
-        return try invoke(replacement, method, params)
+        let retried = try invoke(replacement, method, params)
+        if (retried["error"] as? [String: Any])?["code"] as? String == "backend_exited" {
+            throw BridgeError("The desktop service exited again. Quit Gopurr and reopen it.")
+        }
+        return retried
     }
 
     /// `closed` is the handle recover already dropped. Retry it unless the app is quitting.
     private func shouldRecover(_ reply: [String: Any]) -> Bool {
         let code = (reply["error"] as? [String: Any])?["code"] as? String
-        if code == "backend_exited" { return true }
+        if code == "backend_exited" || code == "transport" { return true }
         return code == "closed" && !session().1
     }
 
@@ -156,23 +168,68 @@ final class DesktopBridge: @unchecked Sendable {
     }
 
     /// Starts a new desktop helper after the previous process exited. Concurrent
-    /// callers share one restart. Quit sets `closed` first and must not reopen.
+    /// callers share one restart, including its failure. A failed helper may
+    /// release its home lock before it writes a diagnostic, so retrying once
+    /// per independent operation is enough; the periodic refresh must not
+    /// spawn another process on every tick while the problem persists.
+    /// Quit sets `closed` first and must not reopen.
     private func recover(after dead: UInt64) throws -> UInt64 {
-        try recoverQueue.sync {
-            let current = session()
-            if current.1 { throw BridgeError("The desktop service is closed") }
-            if current.0 != 0 && current.0 != dead { return current.0 }
-            lock.lock()
-            if !closed && (handle == dead || handle == 0) { handle = 0 }
-            let stillClosed = closed
-            lock.unlock()
-            if stillClosed { throw BridgeError("The desktop service is closed") }
-            if dead != 0 { GopurrDesktopClose(dead) }
-            try open()
-            let next = session()
-            if next.1 || next.0 == 0 { throw BridgeError("The desktop service is closed") }
-            return next.0
+        lock.lock()
+        let current = (handle, closed)
+        if current.1 { lock.unlock(); throw BridgeError("The desktop service is closed") }
+        if current.0 != 0 && current.0 != dead { let ready = current.0; lock.unlock(); return ready }
+        if let existing = recovery { lock.unlock(); return try recoveryResult(existing) }
+        // A successful request, or a calm interval without another failure,
+        // resets this budget. Periodic polling must not keep spawning while a
+        // broken helper exits immediately.
+        if Date().timeIntervalSince(lastRecoveryFailure) >= 30 {
+            recoveryFailures = 0
         }
+        if recoveryFailures >= 3 {
+            lock.unlock()
+            throw BridgeError("The desktop service exited again. Quit Gopurr and reopen it.")
+        }
+        let attempt = Recovery()
+        recovery = attempt
+        if handle == dead || handle == 0 { handle = 0 }
+        lock.unlock()
+        if dead != 0 { GopurrDesktopClose(dead) }
+        attempt.result = Result { try openHandle() }
+        lock.lock()
+        if recovery === attempt { recovery = nil }
+        if case .success = attempt.result {
+            recoveryFailures = 0
+        } else {
+            recoveryFailures += 1
+            lastRecoveryFailure = Date()
+        }
+        lock.unlock()
+        attempt.semaphore.signal()
+        return try recoveryResult(attempt)
+    }
+
+    private func recoveryResult(_ attempt: Recovery) throws -> UInt64 {
+        attempt.semaphore.wait()
+        attempt.semaphore.signal()
+        switch attempt.result {
+        case .success(let value): return value
+        case .failure(let error): throw error
+        case nil: throw BridgeError("Desktop recovery ended without a result")
+        }
+    }
+
+    private func openHandle() throws -> UInt64 {
+        lock.lock()
+        let quitting = closed
+        lock.unlock()
+        if quitting { throw BridgeError("The desktop service is closed") }
+        try open()
+        let next = session()
+        if next.1 || next.0 == 0 { throw BridgeError("The desktop service is closed") }
+        lock.lock()
+        recoveryFailures = 0
+        lock.unlock()
+        return next.0
     }
 
     private func decode(_ pointer: UnsafeMutablePointer<CChar>?) throws -> [String: Any] {

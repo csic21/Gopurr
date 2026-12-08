@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,9 +224,11 @@ func (p *desktopProcess) exited() bool {
 
 // A canceled dial means the backend process context is gone. The window must
 // start a new helper; retrying the same socket only repeats this error.
+// EOF after a request means the helper died before its reply; classify it as
+// an exited backend so the next operation can recover instead of showing EOF.
 // A deadline is a slow call, not a dead process.
 func desktopCallError(p *desktopProcess, err error) []byte {
-	if p.exited() || errors.Is(err, context.Canceled) {
+	if p.exited() || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "use of closed network connection") {
 		return failure("backend_exited", "Desktop backend exited")
 	}
 	return failure("transport", err.Error())
