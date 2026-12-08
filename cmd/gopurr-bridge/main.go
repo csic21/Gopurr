@@ -1,4 +1,4 @@
-//go:build cgo
+//go:build cgo && !desktoponly
 
 // Command gopurr-bridge exposes the Go engine to native NSH hosts. Build it as
 // a C archive on Apple platforms, or a shared library for JNI/other hosts.
@@ -30,22 +30,6 @@ var bridge = struct {
 	next    uint64
 	engines map[uint64]*engine.Engine
 }{engines: make(map[uint64]*engine.Engine)}
-
-func failure(code, message string) []byte {
-	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
-	return body
-}
-
-// returnedString contains panics at the ABI boundary. Every returned pointer
-// belongs to the caller and must be released with GopurrFree, even on errors.
-func returnedString(fn func() []byte) (result *C.char) {
-	defer func() {
-		if recover() != nil {
-			result = C.CString(string(failure("internal", "The native engine call failed")))
-		}
-	}()
-	return C.CString(string(fn()))
-}
 
 // GopurrOpen accepts {"home":"/absolute/private/path","mixedPort":17890}.
 // The host must choose its own app data directory; desktop profiles are never
@@ -203,8 +187,5 @@ func GopurrClose(handle C.uint64_t) {
 		delete(bridge.engines, uint64(handle))
 	}
 }
-
-//export GopurrFree
-func GopurrFree(value *C.char) { C.free(unsafe.Pointer(value)) }
 
 func main() {}

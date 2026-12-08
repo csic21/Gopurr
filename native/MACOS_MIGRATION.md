@@ -8,6 +8,8 @@
 
 正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 12 部署下限。独立预览 `make native-bundle` 仍生成 `bin/native/Gopurr Native.app`，使用独立身份与数据目录。
 
+Catalyst 的 `libgopurr.a` 使用 `desktoponly` 构建标签，只导出 `GopurrDesktopOpen`、`GopurrDesktopCall`、`GopurrDesktopClose` 和 `GopurrFree`，不链接 `sdk/engine`。代理引擎只存在于 `Contents/Resources/gopurr-desktop`；如果 Catalyst 桥再次导出进程内引擎接口，Apple 构建会直接失败。两个 macOS Go 产物都使用 Go linker 的 `-s -w` 去除调试符号，发布打包器依赖的 build info 与 `-ldflags` 仍保留。
+
 ## 旧数据接管
 
 正式包继续使用 `~/Library/Application Support/Gopurr/`，保持原始 schema、订阅凭据与文件来源路径；提供器和内核缓存也留在原处。避免搬动目录造成绝对路径、恢复记录或组网身份失效。默认目录使用与旧版相同的 mygo 单实例锁，原生后台另有按目录的 OS 文件锁。

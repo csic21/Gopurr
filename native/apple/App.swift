@@ -16,7 +16,9 @@ enum GopurrNative {
 
 @MainActor
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    #if !targetEnvironment(macCatalyst)
     private(set) var engine: EngineBridge?
+    #endif
     private(set) var desktop: DesktopBridge?
     private(set) var home: URL?
     var onDesktopEvent: (([String: Any]) -> Void)?
@@ -154,7 +156,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func setWindowVisible(_ visible: Bool) {
         if visible, let window = mainScene?.windows.first, window.rootViewController == nil, let home {
+            #if targetEnvironment(macCatalyst)
+            window.rootViewController = GopurrController(desktop: desktop, home: home)
+            #else
             window.rootViewController = GopurrController(engine: engine, desktop: desktop, home: home)
+            #endif
         }
         windowVisible = visible
         desktop?.dispatch("host.visible", ["visible":visible]) { _ in }
@@ -206,7 +212,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private func showDesktop() {
         releaseTimer?.invalidate(); releaseTimer = nil
         if let window = mainScene?.windows.first, let home {
+            #if targetEnvironment(macCatalyst)
+            if window.rootViewController == nil { window.rootViewController = GopurrController(desktop: desktop, home: home) }
+            #else
             if window.rootViewController == nil { window.rootViewController = GopurrController(engine: engine, desktop: desktop, home: home) }
+            #endif
             setWindowVisible(true); GopurrDesktopShowWindow()
         } else {
             UIApplication.shared.requestSceneSessionActivation(nil, userActivity: nil, options: nil)
@@ -252,7 +262,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
+        #if !targetEnvironment(macCatalyst)
         engine?.close()
+        #endif
         desktop?.close()
     }
 }
@@ -274,7 +286,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         let window = UIWindow(windowScene: scene)
         application.mainScene = scene
+        #if targetEnvironment(macCatalyst)
+        window.rootViewController = GopurrController(desktop: application.desktop, home: home)
+        #else
         window.rootViewController = GopurrController(engine: application.engine, desktop: application.desktop, home: home)
+        #endif
         window.makeKeyAndVisible()
         self.window = window
         #if targetEnvironment(macCatalyst)
@@ -307,17 +323,27 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 @MainActor
 final class GopurrController: UIViewController {
+    #if !targetEnvironment(macCatalyst)
     private let engine: EngineBridge?
+    #endif
     private let desktop: DesktopBridge?
     private let home: URL
     private let app = NshAppView()
 
+    #if targetEnvironment(macCatalyst)
+    init(desktop: DesktopBridge?, home: URL) {
+        self.desktop = desktop
+        self.home = home
+        super.init(nibName: nil, bundle: nil)
+    }
+    #else
     init(engine: EngineBridge?, desktop: DesktopBridge?, home: URL) {
         self.engine = engine
         self.desktop = desktop
         self.home = home
         super.init(nibName: nil, bundle: nil)
     }
+    #endif
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -396,15 +422,19 @@ final class GopurrController: UIViewController {
             (UIApplication.shared.delegate as? AppDelegate)?.onDesktopEvent = { [weak self] event in
                 self?.app.send("desktop.event", event)
             }
-        } else if let engine {
-          app.handle("engine.dispatch") { request, reply in
-            engine.dispatch(request) { result in
-                switch result {
-                case .success(let value): reply.resolve(value)
-                case .failure(let error): reply.reject(error.localizedDescription)
+        } else {
+            #if !targetEnvironment(macCatalyst)
+            if let engine {
+                app.handle("engine.dispatch") { request, reply in
+                    engine.dispatch(request) { result in
+                        switch result {
+                        case .success(let value): reply.resolve(value)
+                        case .failure(let error): reply.reject(error.localizedDescription)
+                        }
+                    }
                 }
             }
-          }
+            #endif
         }
         view.addSubview(app)
         NSLayoutConstraint.activate([

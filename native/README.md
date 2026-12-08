@@ -8,7 +8,7 @@
 native/ui             Desktop.tsx 八页桌面；App.tsx 四页手机
 native/android        Java Activity、VpnService 和 JNI
 native/apple          Swift / UIKit 宿主（Mac Catalyst、iOS Simulator）
-cmd/gopurr-bridge     Go C ABI；原生宿主调用，不开放 HTTP 控制端口
+cmd/gopurr-bridge     Go C ABI；iOS/Android 进程内引擎与 Catalyst 桌面桥，不开放 HTTP 控制端口
 sdk/engine            手机进程内业务接口，复用 profile、patch、mihomo
 internal/workflow     桌面/手机共享配置提交、订阅导入更新与失败恢复
 internal/app/native_*  桌面完整业务协议，复用现有事务、系统服务与恢复逻辑
@@ -17,7 +17,7 @@ internal/nativehost   私有 Unix socket、会话认证和托盘/快捷键事件
 
 手机业务调用 `host.call("engine.dispatch", {method, params})`。Android 用 `NshView.handle` 接入 JNI；Apple 用 `NshAppView.handle` 接入 C archive。Android 连接意图由进程级 SessionController 管理，状态查询、配置下载和连接控制分开调度；配置写入与内核应用仍保持串行，耗时下载/测速不阻塞 UI 状态和断开。
 
-桌面界面调用 `desktop.dispatch`，Swift 宿主通过 C ABI 启动包内 `gopurr-desktop --native-backend`。它保留原桌面的业务模型、托盘、全局快捷键、特权服务与独立内核进程，但不创建旧窗口。每次会话使用随机认证令牌、0700 目录与 0600 Unix socket，不开放额外 TCP 控制口。文件选择、剪贴板与外部客户端调用通过单独授权的宿主通道。
+桌面界面调用 `desktop.dispatch`，Swift 宿主通过 C ABI 启动包内 `gopurr-desktop --native-backend`。Catalyst 构建使用 `desktoponly` 标签，C archive 只包含桌面进程桥，不重复链接 `sdk/engine`。它保留原桌面的业务模型、托盘、全局快捷键、特权服务与独立内核进程，但不创建旧窗口。每次会话使用随机认证令牌、0700 目录与 0600 Unix socket，不开放额外 TCP 控制口。文件选择、剪贴板与外部客户端调用通过单独授权的宿主通道。
 
 ## 构建
 

@@ -1,3 +1,4 @@
+#if !targetEnvironment(macCatalyst)
 import Foundation
 
 /// Owns one Go runtime with serialized startup and concurrent RPC/delay workers.
@@ -120,8 +121,4 @@ final class EngineBridge: @unchecked Sendable {
     }
 }
 
-struct BridgeError: LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
+#endif

@@ -101,7 +101,17 @@ if [[ "$target" == catalyst ]]; then
 fi
 
 # Compile independent Go targets, NSH UI, Objective-C host glue, and icons concurrently.
-go build -buildmode=c-archive -o "$build_dir/libgopurr.a" ./cmd/gopurr-bridge &
+# The Catalyst archive only carries the desktop process bridge; the engine stays
+# in gopurr-desktop. Keep the iOS simulator on the full engine bridge.
+bridge_tags="$GOFLAGS"
+if [[ "$target" == catalyst ]]; then
+  if [[ "$bridge_tags" == *"-tags="* ]]; then
+    bridge_tags="${bridge_tags/-tags=/-tags=desktoponly,}"
+  else
+    bridge_tags="$bridge_tags -tags=desktoponly"
+  fi
+fi
+GOFLAGS="$bridge_tags" go build -buildmode=c-archive -ldflags="-s -w" -o "$build_dir/libgopurr.a" ./cmd/gopurr-bridge &
 pid_bridge=$!
 
 "$nsh" build "$ui_entry" --release --out "$build_dir/ui" &
@@ -122,7 +132,7 @@ if [[ "$target" == catalyst ]]; then
   # The NSH window never loads the legacy desktop UI.
   (
     env GOOS=darwin CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
-      go build -ldflags "$helper_ldflags" \
+      go build -ldflags "$helper_ldflags -s -w" \
       -o "$build_dir/gopurr-desktop" .
   ) &
   pid_helper=$!
@@ -182,6 +192,18 @@ if (( status_bridge != 0 || status_ui != 0 || status_objc != 0 || status_helper 
 fi
 
 if [[ "$target" == catalyst ]]; then
+  exported="$(nm -gU "$build_dir/libgopurr.a" 2>/dev/null || true)"
+  if grep -q 'GopurrOpen\|GopurrCall\|GopurrStartVPN' <<<"$exported"; then
+    echo 'Catalyst bridge unexpectedly exports the Go engine API' >&2
+    exit 1
+  fi
+  if ! grep -q 'GopurrDesktopOpen' <<<"$exported"; then
+    echo 'Catalyst bridge is missing GopurrDesktopOpen' >&2
+    exit 1
+  fi
+fi
+
+if [[ "$target" == catalyst ]]; then
   executable_dir="$app_path/Contents/MacOS"
   resource_dir="$app_path/Contents/Resources"
   plist_path="$app_path/Contents/Info.plist"
@@ -226,7 +248,7 @@ if [[ "$target" == catalyst ]]; then
     -L "$sdk_path/System/iOSSupport/usr/lib"
   )
 fi
-xcrun swiftc "${swift_args[@]}" native/apple/EngineBridge.swift native/apple/DesktopBridge.swift native/apple/App.swift \
+xcrun swiftc "${swift_args[@]}" native/apple/BridgeError.swift native/apple/EngineBridge.swift native/apple/DesktopBridge.swift native/apple/App.swift \
   "$build_dir/libgopurr.a" "$build_dir/DesktopWindow.o" "$build_dir/DesktopTray.o" -o "$executable_dir/$app_name"
 
 cat > "$plist_path" <<EOF
