@@ -54,7 +54,8 @@ type MaterialRole =
   | "sidebar"     // 侧栏和导航外壳
   | "floating"    // 菜单、选择器、浮动保存条
   | "dialog"      // 对话框面板
-  | "scrim";      // 对话框背后的遮罩
+  | "scrim"       // 对话框背后的遮罩
+  | "status";     // 标题栏的持续状态胶囊
 
 type MaterialSpec = {
   backgroundColor: string;
@@ -74,11 +75,12 @@ function material(role: MaterialRole): MaterialSpec;
 适配规则：
 
 - `surface`、`canvas`：永远返回可读的实色或近乎实色的表面；玻璃不是默认值。
-- `sidebar`：macOS 26+ 可用玻璃；Windows 和旧 macOS 使用实色/轻透明表面。若使用整窗 `Backdrop::Sidebar`，这里的表面必须半透明，才能露出整窗材质。
+- `sidebar`：macOS 26+ 可用玻璃；Windows 和旧 macOS 使用实色/轻透明表面。若使用整窗 `Backdrop::Sidebar`，这里的表面必须半透明，才能露出整窗材质。当前主窗口没有开启整窗 backdrop，侧栏后面是同色的窗口画布，因此继续使用 `c8` 的高不透明度前景层；把它调成更透明的“肉眼可见玻璃”只会得到灰雾，且会降低导航文字的长期可读性。
 - `floating`、`dialog`：macOS 26+ 使用 `glassEffect` + `backdropFilter`；旧 macOS 只使用 `backdropFilter`；Windows 只使用实色表面和投影。
 - `scrim`：所有平台都保留遮罩色；只有 macOS 26+ 叠加玻璃，Windows 不加模糊。
+- `status`：只用于标题栏右上角的固定状态胶囊。macOS 26+ 使用 `regular` 玻璃和 16 像素回退模糊，亮色 `b8`、深色 `12` 的填充保证 11.5 号文字与 6 像素状态点可读；Windows 保留亮色 `cc`、深色 `09` 的实色微透底，不复制系统玻璃。
 
-当前 `native/ui/src/desktop/ui.tsx` 的 `glassFill()` 和 `dialogBackdrop()` 已经是这个模型的雏形。下一步不是重写页面，而是把平台分支收进一个明确的 material 适配层，并让所有浮层通过角色取材质。
+当前 `native/ui/src/desktop/ui.tsx` 已把侧栏、状态胶囊、菜单/选择器、浮动保存条、对话框和遮罩收进 `material(role)`；`app.tsx` 与 `nav-flight.tsx` 不再自己判断平台材质。后续新增表面应先补角色和平台回退，再由页面按用途取材质。
 
 主窗口的系统材质不是一个单独的视图组件：在独立桌面应用里，它来自 `nsh.json` 的 `window.backdrop`，也可以在 `<Window backdrop="...">` 上设置。`MainWindowOptions` 会读取 `window` 下的 `backdrop`，并在首帧把窗口属性下发给已经创建的主窗口；因此两种入口最终走同一个 `WindowAttributes.backdrop`。
 
@@ -86,16 +88,16 @@ function material(role: MaterialRole): MaterialSpec;
 
 ## 落地顺序
 
-1. **先统一语义层**：把 `glassFill` / `dialogBackdrop` 的平台判断收敛到 `material(role)`，保留现有 Windows 实色行为。
-2. **只改浮动表面**：先用于共享 Modal、菜单/选择器、浮动保存条和标题栏状态胶囊；不要给所有卡片加玻璃。
-3. **再评估侧栏**：侧栏是持续大面积表面，玻璃会降低文字对比度并增加滚动时的视觉噪声；没有实际截图收益时保持实色更稳。
+1. **统一语义层**：已完成。`glassFill` / `dialogBackdrop` 的平台判断已收敛到 `material(role)`，Windows 保持实色行为。
+2. **浮动表面**：已完成共享 Modal、菜单/选择器、浮动保存条和标题栏状态胶囊。不要给所有卡片加玻璃。
+3. **侧栏**：已按真实 AppKit 合成图评估。当前侧栏使用 `c8` 填充加玻璃，但在同色窗口画布上没有可透出的内容层次；继续降低不透明度不会产生有意义的折射，只会让导航变灰。保持现状，等窗口级材质可用后再重新评估。
 4. **窗口级材质单独立项**：先做一个可回退的主窗口 `backdrop` 试验，macOS 用 `window`，Windows 11 用 `window`；侧栏再评估整窗 `sidebar`（Windows 为 Mica Alt）。这项试验只改窗口属性，不与视图级 `glassEffect` 混在同一个开关里。
    试验时必须临时让根背景和左栏背景透出整窗材质，并验证所有页面卡片仍然不透明可读；否则新增的 `backdrop` 只会被现有不透明根背景完全盖住，看起来像没有生效。
    两种等价入口：在 `native/ui/nsh.json` 增加 `"window": { "backdrop": "window" }`，或在 `native/ui/Windows.tsx` 的主 `<Window>` 传 `backdrop="window"`。两者都走 `WindowAttributes.backdrop`，优先选一个作为单一事实来源，不要同时维护两份不同的值。
    还要验证 NSH 的页面/对话框默认背景：macOS 与 Windows 的导航层都会为每个页面铺不透明的 `window_color`；若主窗口 backdrop 开启而页面仍画这层，系统材质会被完全遮住。当前 `ScreenConfig` 只暴露 header 的 `background_color`，没有页面底透明的公开开关，所以本项在验证通过前只能标为“探测项 / 需上游支持”，不能宣称已经可用。
 5. **最后做平台细节**：Windows 的 Mica 只用于窗口背景，不用于对话框内部；Android/iOS 使用各自系统控件和 sheet。
 
-当前的平台分支很少，应作为一次“只重构、不改视觉”的预置改动：`ui.tsx` 的 `glassFill` / `dialogBackdrop`、`app.tsx` 的侧栏与状态胶囊、`nav-flight.tsx` 的飞行侧栏。重构后运行全部 `native/ui` 测试并比对 1060×720 与 840×560 的明暗截图；截图没有预期变化时才能进入真正的材质调参。这样后续一次调 `material("floating")` 就能统一所有弹层，而不是八页各改一遍。
+平台分支集中在 `ui.tsx`；`app.tsx` 与 `nav-flight.tsx` 只请求角色。新增或调整材质时运行全部 `native/ui` 测试，并比对 1060×720 与 840×560 的明暗截图。调整一个角色就能统一所有同类表面，不需要八页各改一遍。
 
 ## 无障碍与回退
 
