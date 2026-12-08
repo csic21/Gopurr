@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
@@ -16,7 +15,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
 
 	"gopurr/internal/geodata"
 )
@@ -42,41 +44,84 @@ func run() error {
 		}
 		*ref = fields[0]
 	}
+	if existingCommit() == *ref && baselineReady() {
+		fmt.Printf("Geodata baseline already at %s\n", *ref)
+		return nil
+	}
 	client := &http.Client{Timeout: 3 * time.Minute}
-	compressed := map[string][]byte{}
-	manifest := struct {
-		Repository string            `json:"repository"`
-		Commit     string            `json:"commit"`
-		SHA256     map[string]string `json:"sha256"`
-	}{"https://github.com/MetaCubeX/meta-rules-dat", *ref, map[string]string{}}
 	names := make([]string, 0, len(geodata.Files))
 	for name := range geodata.Files {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		data, err := download(client, geodataSources(*ref, geodata.Files[name]))
-		if err != nil {
+
+	type result struct {
+		name        string
+		compressed  []byte
+		sumHex      string
+		downloadErr error
+		err         error
+	}
+	results := make([]result, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func(idx int, fileName string) {
+			defer wg.Done()
+			data, err := download(client, geodataSources(*ref, geodata.Files[fileName]))
+			if err != nil {
+				results[idx] = result{name: fileName, downloadErr: err}
+				return
+			}
+			if err := geodata.Validate(fileName, data); err != nil {
+				results[idx] = result{name: fileName, err: fmt.Errorf("invalid %s: %w", fileName, err)}
+				return
+			}
+			var buf bytes.Buffer
+			w, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			if _, err := w.Write(data); err != nil {
+				results[idx] = result{name: fileName, err: err}
+				return
+			}
+			if err := w.Close(); err != nil {
+				results[idx] = result{name: fileName, err: err}
+				return
+			}
+			results[idx] = result{
+				name:       fileName,
+				compressed: buf.Bytes(),
+				sumHex:     fmt.Sprintf("%x", sha256.Sum256(data)),
+			}
+		}(i, name)
+	}
+	wg.Wait()
+
+	for _, r := range results {
+		if r.downloadErr != nil {
 			if baselineReady() {
-				fmt.Fprintf(os.Stderr, "warning: keeping the existing offline geodata baseline: %v\n", err)
+				fmt.Fprintf(os.Stderr, "warning: keeping the existing offline geodata baseline: %v\n", r.downloadErr)
 				return nil
 			}
-			return err
+			return r.downloadErr
 		}
-		if err := geodata.Validate(name, data); err != nil {
-			return fmt.Errorf("invalid %s: %w", name, err)
-		}
-		var buf bytes.Buffer
-		w, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-		if _, err := w.Write(data); err != nil {
-			return err
-		}
-		if err := w.Close(); err != nil {
-			return err
-		}
-		compressed[name] = buf.Bytes()
-		manifest.SHA256[name] = fmt.Sprintf("%x", sha256.Sum256(data))
 	}
+	for _, r := range results {
+		if r.err != nil {
+			return r.err
+		}
+	}
+
+	compressed := make(map[string][]byte, len(results))
+	manifest := struct {
+		Repository string            `json:"repository"`
+		Commit     string            `json:"commit"`
+		SHA256     map[string]string `json:"sha256"`
+	}{"https://github.com/MetaCubeX/meta-rules-dat", *ref, map[string]string{}}
+	for _, r := range results {
+		compressed[r.name] = r.compressed
+		manifest.SHA256[r.name] = r.sumHex
+	}
+
 	// Download and validate everything before replacing any checked-in asset.
 	dir := filepath.Join("internal", "geodata", "data")
 	for _, name := range names {
@@ -87,6 +132,20 @@ func run() error {
 	}
 	data, _ := json.MarshalIndent(manifest, "", "  ")
 	return os.WriteFile(filepath.Join(dir, "manifest.json"), append(data, '\n'), 0o644)
+}
+
+func existingCommit() string {
+	raw, err := os.ReadFile(filepath.Join("internal", "geodata", "data", "manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var manifest struct {
+		Commit string `json:"commit"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil {
+		return ""
+	}
+	return manifest.Commit
 }
 
 func geodataSources(ref, name string) []string {

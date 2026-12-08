@@ -4,7 +4,6 @@ package main
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -27,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
 )
 
 const manifestName = "update-native-darwin-arm64.json"
@@ -58,6 +59,7 @@ type options struct {
 	app, out, configPath, bundleID, nshID, keyEnv, notes string
 	sign, printFlags                                     bool
 	production                                           bool
+	compressionLevel                                     int
 }
 type inspectors struct {
 	buildInfo func(string) (*debug.BuildInfo, error)
@@ -539,7 +541,7 @@ func packageBundle(o options, c config, key ed25519.PrivateKey) (manifest, strin
 	}
 	hash := sha256.New()
 	counter := &countWriter{w: io.MultiWriter(f, hash)}
-	err = writeArchive(counter, o.app)
+	err = writeArchive(counter, o.app, o.compressionLevel)
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -632,8 +634,11 @@ func (c *countWriter) Write(b []byte) (int, error) {
 	c.n += int64(n)
 	return n, e
 }
-func writeArchive(w io.Writer, app string) error {
-	gz, e := gzip.NewWriterLevel(w, gzip.BestCompression)
+func writeArchive(w io.Writer, app string, level int) error {
+	if level == 0 {
+		level = gzip.DefaultCompression
+	}
+	gz, e := gzip.NewWriterLevel(w, level)
 	if e != nil {
 		return e
 	}

@@ -3,23 +3,22 @@
 ## Android APK releases
 
 `.github/workflows/android.yml` is shared by ordinary CI and the existing
-Release workflow. CI builds development APKs for `arm64-v8a` and `x86_64`
+Release workflow. CI builds development APKs for `arm64-v8a`
 without production secrets. Pushing a `vX.Y.Z` tag (including prereleases),
-or dispatching Release with a tag, builds both signed release APKs:
+or dispatching Release with a tag, builds the signed release APK:
 
 - `gopurr-X.Y.Z-android-arm64-v8a.apk` for modern ARM phones/tablets.
-- `gopurr-X.Y.Z-android-x86_64.apk` for x86_64 devices/emulators.
 
 The tag must contain the Android sources and match `mygo.json`. Android APK
 releases start at v0.6.22; v0.6.20 and earlier contain desktop packages only.
 The APKs target Android 9/API 28 and later. Release waits for Android, macOS
-and Windows to succeed, requires both APKs, and includes them in `SHA256SUMS`
+and Windows to succeed, requires the `arm64-v8a` APK, and includes it in `SHA256SUMS`
 before publishing. Already-public releases retain their assets.
 
 The publish job also writes `update-android.json`, the Android in-app update
 feed, and uploads it with the release. It contains the release version, the
-same `versionCode` used by both APKs, the summary from
-`docs/release-notes.md`, and per-ABI URL, size and SHA-256 values. Its stable
+`versionCode` used by the APK, the summary from
+`docs/release-notes.md`, and the `arm64-v8a` URL, size and SHA-256 values. Its stable
 address is:
 
 ```text
@@ -64,7 +63,7 @@ The generated release manifest has `android:debuggable="false"`; the source
 manifest and development package remain debuggable for instrumentation.
 The build checks the signed APK's application ID, version, debuggable flag,
 native libraries, pinned signing certificate, 16 KB ZIP alignment and ELF load
-alignment. Both ABIs have the same application ID and certificate. The package remains
+alignment. The package remains
 `io.github.gopurr.nativeapp`; uninstall an existing debug-signed build before
 the first release install (uninstalling deletes its data). Subsequent official
 APKs install over earlier official APKs without changing signing identity.
@@ -83,11 +82,10 @@ integer greater than previous shipped codes, at most 2100000000), then run:
 
 ```sh
 make native-android-release NATIVE_ANDROID_VERSION=vX.Y.Z
-make native-android-release NATIVE_ANDROID_VERSION=vX.Y.Z NATIVE_ANDROID_ABI=x86_64
 ```
 
-Outputs live in `dist/android-<ABI>/`. The pinned NSH compiler requires macOS
-Apple Silicon; the workflow selects JDK 17, SDK 36, Build Tools 36.1.0 and
+Outputs live in `dist/android-<ABI>/`. The pinned NSH compiler supports macOS
+Apple Silicon and Linux x86_64; the workflow selects JDK 17, SDK 36, Build Tools 36.1.0 and
 NDK 29.0.14206865. Native Android long-running VPN and hardware/network
 handover acceptance still require real-device testing; these build checks
 do not replace that work.

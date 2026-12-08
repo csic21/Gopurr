@@ -18,56 +18,99 @@ $env:GOTOOLCHAIN = 'go1.27.4'
 $env:GOFLAGS = '-tags=with_gvisor'
 $env:CARGO_HOME = "$root/.cache/cargo"
 $env:CARGO_TARGET_DIR = "$root/.cache/cargo-target"
-& rustup toolchain install 1.99.1 --profile minimal
-if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
+
+$toolchains = @(& rustup toolchain list 2>$null) -join "`n"
+if ($LASTEXITCODE -or ($toolchains -notmatch '(?m)^1\.99\.1\b')) {
+    & rustup toolchain install 1.99.1 --profile minimal
+    if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
+}
+
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 $env:GOPURR_VERSION = $Version
 $env:GOPURR_WINDOWS_ICON = "$stage/Gopurr.ico"
 $env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'
 $env:PATH = "C:/Program Files/LLVM/bin;$env:PATH"
-$sdk = "$root/.cache/nsh-windows"
-$nsh = "$sdk/nsh/bin/nsh.exe"
-$hash = 'fb6fcd2b3822572dfbfe55170c3b1013b41209948bc19a164e53e102bd5d5761'
-if (-not (Test-Path "$sdk/verified-0.8.0")) {
-    New-Item $sdk -ItemType Directory -Force | Out-Null
-    $archive = "$sdk/nsh-windows-x86_64.zip"
-    if (-not (Test-Path $archive) -or (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) {
-        & gh release download v0.8.0 --repo longbridge/nsh --pattern nsh-windows-x86_64.zip --output "$archive.part" --clobber
-        if ($LASTEXITCODE) { throw 'Download the official pinned NSH Windows SDK failed' }
-        if ((Get-FileHash "$archive.part" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'NSH Windows SDK checksum mismatch' }
-        Move-Item "$archive.part" $archive -Force
-    }
-    Expand-Archive $archive -DestinationPath $sdk -Force
-    if (-not (Test-Path $nsh)) { throw 'NSH SDK executable missing' }
-    $sdkVersion = & $nsh --version
-    if ($LASTEXITCODE -or $sdkVersion -notmatch '0\.8\.0.*9a8afff') { throw "Unexpected NSH SDK: $sdkVersion" }
-    Set-Content "$sdk/verified-0.8.0" $hash
-}
+
+$nsh = (& "$PSScriptRoot/bootstrap-nsh-windows.ps1" | Select-Object -Last 1)
+if (-not $nsh -or -not (Test-Path $nsh)) { throw 'NSH SDK executable missing' }
+
 & python native/ui/sync-assets.py
 if ($LASTEXITCODE) { throw 'Sync NSH assets failed' }
-& $nsh build native/ui/Windows.tsx --release --out "$stage/nsh"
-if ($LASTEXITCODE) { throw 'Build shared desktop UI failed' }
-# Runtime and installer share the rendered brand, with real ICO dimensions.
-& go run ./scripts/windows-icon -out "$stage/Gopurr.ico"
+
+# Build windows-icon once and emit Gopurr.ico before Cargo build.rs starts.
+$iconTool = "$root/.cache/windows-icon.exe"
+$previousCgo = $env:CGO_ENABLED
+$env:CGO_ENABLED = '0'
+try {
+    & go build -o $iconTool ./scripts/windows-icon
+    if ($LASTEXITCODE) { throw 'Build Windows icon helper failed' }
+} finally {
+    if ($null -eq $previousCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $previousCgo }
+}
+& $iconTool -out "$stage/Gopurr.ico"
 if ($LASTEXITCODE) { throw 'Build Windows icon failed' }
 # The notification-area icons are explicit light/dark badges, not templates.
-& go run ./scripts/windows-icon -source internal/brand/tray-windows-light.png -sizes "16,20,24,32" -out "$stage/tray-windows-light.ico"
+& $iconTool -source internal/brand/tray-windows-light.png -sizes '16,20,24,32' -out "$stage/tray-windows-light.ico"
 if ($LASTEXITCODE) { throw 'Build light Windows tray icon failed' }
-& go run ./scripts/windows-icon -source internal/brand/tray-windows-dark.png -sizes "16,20,24,32" -out "$stage/tray-windows-dark.ico"
+& $iconTool -source internal/brand/tray-windows-dark.png -sizes '16,20,24,32' -out "$stage/tray-windows-dark.ico"
 if ($LASTEXITCODE) { throw 'Build dark Windows tray icon failed' }
-$env:CGO_ENABLED = '0'
+
+function Format-WinArg([string]$Arg) {
+    if ($Arg -ne '' -and $Arg -notmatch '[\s"]') { return $Arg }
+    $escaped = $Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+$logDir = "$root/.cache/win-build-logs"
+New-Item $logDir -ItemType Directory -Force | Out-Null
+function Start-ParallelStep([string]$Name, [string]$Exe, [string[]]$ArgList) {
+    $stdout = Join-Path $logDir "$Name.stdout.log"
+    $stderr = Join-Path $logDir "$Name.stderr.log"
+    Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+    $argLine = ($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' '
+    $proc = Start-Process -FilePath $Exe -ArgumentList $argLine -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
+    return [pscustomobject]@{ Name = $Name; Proc = $proc; Stdout = $stdout; Stderr = $stderr }
+}
+
+$jobs = @()
+$jobs += Start-ParallelStep 'nsh-ui' $nsh @('build', 'native/ui/Windows.tsx', '--release', '--out', "$stage/nsh")
+
 $flags = "-s -w -H=windowsgui -X gopurr/internal/buildinfo.Version=$Version -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=Gopurr -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X github.com/egoist/mygo.packageURLSchemes=gopurr,clash -X github.com/egoist/mygo.packageVersion=$Version -X gopurr/internal/update.feed=$UpdateFeed -X gopurr/internal/update.publicKey=$($config.updates.publicKey)"
 # Preserve Go linker provenance: -trimpath omits -ldflags from build info,
 # which prevents the packager from verifying the embedded updater feed/key.
-& go build -ldflags $flags -o "$stage/gopurr-desktop.exe" .
-if ($LASTEXITCODE) { throw 'Build desktop backend failed' }
+$env:CGO_ENABLED = '0'
+try {
+    $jobs += Start-ParallelStep 'go-backend' 'go' @('build', '-ldflags', $flags, '-o', "$stage/gopurr-desktop.exe", '.')
+} finally {
+    if ($null -eq $previousCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $previousCgo }
+}
+
 # The frontend's bridge starts gopurr-desktop.exe and speaks its private
 # authenticated Unix-socket protocol directly. No Go runtime or C ABI DLL
 # is loaded into the UI process.
 if (-not $SkipRust) {
-    & cargo +1.99.1 build --locked --release --manifest-path native/windows/Cargo.toml
-    if ($LASTEXITCODE) { throw 'Build NSH Windows frontend failed' }
+    $jobs += Start-ParallelStep 'cargo-host' 'cargo' @('+1.99.1', 'build', '--locked', '--release', '--manifest-path', 'native/windows/Cargo.toml')
 }
+
+$failed = @()
+foreach ($job in $jobs) {
+    $job.Proc.WaitForExit()
+    if (Test-Path $job.Stdout) {
+        $out = Get-Content $job.Stdout -Raw
+        if ($out) { Write-Host $out.TrimEnd() }
+    }
+    if (Test-Path $job.Stderr) {
+        $err = Get-Content $job.Stderr -Raw
+        if ($err) { Write-Host $err.TrimEnd() }
+    }
+    if ($job.Proc.ExitCode -ne 0) {
+        $failed += "$($job.Name) (exit $($job.Proc.ExitCode))"
+    }
+}
+if ($failed.Count -gt 0) {
+    throw "Parallel Windows build failed: $($failed -join ', ')"
+}
+
 & cargo +1.99.1 metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc --manifest-path native/windows/Cargo.toml | Set-Content "$root/.cache/windows-cargo-metadata.json" -Encoding utf8NoBOM
 if ($LASTEXITCODE) { throw 'Read locked Rust dependency metadata failed' }
 & python scripts/cargo-notices.py --metadata "$root/.cache/windows-cargo-metadata.json" --out "$stage/licenses/rust"

@@ -241,8 +241,12 @@ func newMeshTestEngine(t *testing.T, backend mesh.Backend) *Engine {
 		e.CancelPending()
 		e.mu.Lock()
 		ctrl := e.mesh
+		clipSvc := e.clipboard
 		e.closed = true
 		e.mu.Unlock()
+		if clipSvc != nil {
+			clipSvc.Close()
+		}
 		if ctrl != nil {
 			_ = ctrl.Shutdown()
 		}

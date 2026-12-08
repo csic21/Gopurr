@@ -10,7 +10,13 @@ if [[ ! "$serial" =~ ^emulator-[0-9]+$ ]]; then
   echo "Refusing native smoke test: only an explicit emulator-* serial is accepted." >&2
   exit 2
 fi
-android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+if [[ "$(uname -s)" == Darwin ]]; then
+  android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+  java_home="${GOPURR_JAVA_HOME:-${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}}"
+else
+  android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+  java_home="${GOPURR_JAVA_HOME:-${JAVA_HOME:-${JAVA_HOME_17_X64:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}}}"
+fi
 build_tools="${ANDROID_BUILD_TOOLS:-$android_sdk/build-tools/36.1.0}"
 android_jar="$android_sdk/platforms/android-36/android.jar"
 adb="$android_sdk/platform-tools/adb"
@@ -18,12 +24,11 @@ adb="$android_sdk/platform-tools/adb"
 # cannot tear down this instrumentation connection. Never auto-connect Wi-Fi.
 export ADB_SERVER_SOCKET="tcp:localhost:${GOPURR_TEST_ADB_PORT:-5039}"
 export ADB_MDNS_AUTO_CONNECT=0
-java_home="${GOPURR_JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
 export JAVA_HOME="$java_home"
 export PATH="$JAVA_HOME/bin:$PATH"
 debug_key="$project_dir/.cache/nsh/android-debug.keystore"
 abi="${GOPURR_TEST_ANDROID_ABI:-arm64-v8a}"
-case "$abi" in arm64-v8a|x86_64) ;; *) echo "Unsupported test ABI: $abi" >&2; exit 2 ;; esac
+case "$abi" in arm64-v8a) ;; *) echo "Unsupported test ABI: $abi" >&2; exit 2 ;; esac
 main_apk="$project_dir/bin/native/gopurr-native-$abi-debug.apk"
 main_classes="$project_dir/bin/native/android/$abi/classes.jar"
 for required in "$adb" "$android_jar" "$build_tools/aapt2" "$build_tools/d8" "$build_tools/apksigner" "$main_apk" "$main_classes" "$debug_key"; do

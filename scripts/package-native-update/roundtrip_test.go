@@ -20,9 +20,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
 
 	"gopurr/internal/nativehost"
 	"gopurr/internal/patch"
@@ -102,34 +105,71 @@ func TestNativeDesktopMigrationRoundtrip(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	for _, version := range []string{"0.0.1", "0.0.2"} {
-		app := filepath.Join(work, "build-"+version, "Gopurr.app")
-		os.MkdirAll(filepath.Dir(app), 0700)
-		runFixtureCommand(t, repo, "/bin/cp", "-R", source, app)
-		plist := filepath.Join(app, "Contents/Info.plist")
-		for field, value := range map[string]string{"CFBundleIdentifier": testBundleID, "CFBundleName": "Gopurr", "CFBundleDisplayName": "Gopurr", "CFBundleExecutable": "Gopurr", "CFBundleShortVersionString": version, "GopurrDataDirectory": "Gopurr", "LSMinimumSystemVersion": "12.0"} {
-			runFixtureCommand(t, repo, "/usr/libexec/PlistBuddy", "-c", "Set :"+field+" "+value, plist)
-		}
-		if err := os.Rename(filepath.Join(app, "Contents/MacOS", sourceExecutable), filepath.Join(app, "Contents/MacOS/Gopurr")); err != nil {
-			t.Fatal(err)
-		}
-		c := config{Name: "Gopurr", Slug: "gopurr", Version: version}
-		// Only the in-memory test config permits loopback HTTP. The production
-		// config reader and release builder continue to require HTTPS.
-		c.Updates.URL = server.URL
-		c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
-		helper := filepath.Join(app, "Contents/Resources/gopurr-desktop")
-		runFixtureCommand(t, repo, "go", "build", "-ldflags", linkFlags(c, testBundleID), "-o", helper, ".")
-		marker := nativeBuild{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Version: version, UpdateFeed: feed(c), UpdatePublicKey: c.Updates.PublicKey, UpdateEnabled: true, DataDirectory: "Gopurr"}
-		b, _ := json.Marshal(marker)
-		os.WriteFile(filepath.Join(app, "Contents/Resources/native-build.json"), b, 0644)
-		runFixtureCommand(t, repo, "/usr/bin/codesign", "--force", "--sign", "-", helper)
-		runFixtureCommand(t, repo, "/usr/bin/codesign", "--force", "--sign", "-", app)
-		o := options{app: app, out: filepath.Join(artifacts, version), bundleID: testBundleID, nshID: "io.github.gopurr.nsh.preview", production: true}
-		if err := validateBundle(o, c, inspectors{buildinfo.ReadFile, verifyCodeSign}); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, _, err := packageBundle(o, c, key); err != nil {
+	versions := []string{"0.0.1", "0.0.2"}
+	buildErrs := make([]error, len(versions))
+	var wg sync.WaitGroup
+	for i, version := range versions {
+		wg.Add(1)
+		go func(idx int, ver string) {
+			defer wg.Done()
+			app := filepath.Join(work, "build-"+ver, "Gopurr.app")
+			if err := os.MkdirAll(filepath.Dir(app), 0700); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			if err := runFixtureCommandErr(repo, "/bin/cp", "-R", source, app); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			plist := filepath.Join(app, "Contents/Info.plist")
+			for field, value := range map[string]string{"CFBundleIdentifier": testBundleID, "CFBundleName": "Gopurr", "CFBundleDisplayName": "Gopurr", "CFBundleExecutable": "Gopurr", "CFBundleShortVersionString": ver, "GopurrDataDirectory": "Gopurr", "LSMinimumSystemVersion": "12.0"} {
+				if err := runFixtureCommandErr(repo, "/usr/libexec/PlistBuddy", "-c", "Set :"+field+" "+value, plist); err != nil {
+					buildErrs[idx] = err
+					return
+				}
+			}
+			if err := os.Rename(filepath.Join(app, "Contents/MacOS", sourceExecutable), filepath.Join(app, "Contents/MacOS/Gopurr")); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			c := config{Name: "Gopurr", Slug: "gopurr", Version: ver}
+			// Only the in-memory test config permits loopback HTTP. The production
+			// config reader and release builder continue to require HTTPS.
+			c.Updates.URL = server.URL
+			c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
+			helper := filepath.Join(app, "Contents/Resources/gopurr-desktop")
+			if err := runFixtureCommandErr(repo, "go", "build", "-ldflags", linkFlags(c, testBundleID), "-o", helper, "."); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			marker := nativeBuild{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Version: ver, UpdateFeed: feed(c), UpdatePublicKey: c.Updates.PublicKey, UpdateEnabled: true, DataDirectory: "Gopurr"}
+			b, _ := json.Marshal(marker)
+			if err := os.WriteFile(filepath.Join(app, "Contents/Resources/native-build.json"), b, 0644); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			if err := runFixtureCommandErr(repo, "/usr/bin/codesign", "--force", "--sign", "-", helper); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			if err := runFixtureCommandErr(repo, "/usr/bin/codesign", "--force", "--sign", "-", app); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			o := options{app: app, out: filepath.Join(artifacts, ver), bundleID: testBundleID, nshID: "io.github.gopurr.nsh.preview", production: true, compressionLevel: gzip.BestSpeed}
+			if err := validateBundle(o, c, inspectors{buildinfo.ReadFile, verifyCodeSign}); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+			if _, _, _, err := packageBundle(o, c, key); err != nil {
+				buildErrs[idx] = err
+				return
+			}
+		}(i, version)
+	}
+	wg.Wait()
+	for _, err := range buildErrs {
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -356,12 +396,18 @@ func assertFixtureData(t *testing.T, s fixtureSession, home string, seed map[str
 		t.Fatalf("durable overrides changed: %s (%v)", b, e)
 	}
 }
-func runFixtureCommand(t *testing.T, dir, name string, args ...string) {
-	t.Helper()
+func runFixtureCommandErr(dir, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	if b, e := cmd.CombinedOutput(); e != nil {
-		t.Fatalf("%s failed: %v\n%s", name, e, b)
+		return fmt.Errorf("%s failed: %v\n%s", name, e, b)
+	}
+	return nil
+}
+func runFixtureCommand(t *testing.T, dir, name string, args ...string) {
+	t.Helper()
+	if err := runFixtureCommandErr(dir, name, args...); err != nil {
+		t.Fatal(err)
 	}
 }
 

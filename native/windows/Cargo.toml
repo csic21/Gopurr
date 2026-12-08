@@ -23,5 +23,4 @@ winresource = "0.1.23"
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
 strip = "debuginfo"

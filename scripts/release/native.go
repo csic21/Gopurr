@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // The production macOS entry point ships the complete Catalyst host plus its
@@ -37,19 +38,36 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 	if err = build.Run(); err != nil {
 		return err
 	}
-	if !skipDMG {
-		if err = nativeDMG(app, filepath.Join(stage, "gopurr-"+version+"-arm64.dmg")); err != nil {
-			return err
-		}
-	}
 	if !release {
+		if !skipDMG {
+			return nativeDMG(app, filepath.Join(stage, "gopurr-"+version+"-arm64.dmg"))
+		}
 		return nil
 	}
 	destination := filepath.Join("dist", "darwin-arm64")
+	dmgPath := filepath.Join(stage, "gopurr-"+version+"-arm64.dmg")
 	pack := exec.Command("go", "run", "./scripts/package-native-update", "-production", "-app", app, "-out", destination, "-sign", "-key-env", "MYGO_UPDATER_PRIVATE_KEY", "-notes", "docs/release-notes.md")
 	pack.Env, pack.Stdout, pack.Stderr = env, os.Stdout, os.Stderr
-	if err = pack.Run(); err != nil {
-		return err
+	var dmgErr, packErr error
+	var wg sync.WaitGroup
+	if !skipDMG {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dmgErr = nativeDMG(app, dmgPath)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		packErr = pack.Run()
+	}()
+	wg.Wait()
+	if dmgErr != nil {
+		return dmgErr
+	}
+	if packErr != nil {
+		return packErr
 	}
 	if err = verifyUpdate(destination, version, "darwin-arm64", publicKey); err != nil {
 		return err
@@ -66,7 +84,7 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 		return errors.New("legacy and native update feeds disagree")
 	}
 	if !skipDMG {
-		return copyFile(filepath.Join(stage, "gopurr-"+version+"-arm64.dmg"), filepath.Join(destination, "gopurr-"+version+"-arm64.dmg"))
+		return copyFile(dmgPath, filepath.Join(destination, "gopurr-"+version+"-arm64.dmg"))
 	}
 	return nil
 }

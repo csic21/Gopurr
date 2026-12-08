@@ -31,7 +31,9 @@ PY
 fi
 sdk_root="$project_dir/.cache/nsh/nsh"
 nsh="$sdk_root/bin/nsh"
-[[ -x "$nsh" ]] || "$project_dir/scripts/bootstrap-nsh.sh" >/dev/null
+if [[ ! -x "$nsh" || ! -d "$sdk_root/embed/ios/NativeShell.xcframework" ]]; then
+  NSH_BOOTSTRAP_EMBEDS=ios "$project_dir/scripts/bootstrap-nsh.sh" >/dev/null
+fi
 
 export GOPATH="$project_dir/.cache/go"
 export GOMODCACHE="$project_dir/.cache/mod"
@@ -80,8 +82,10 @@ export CC="$cc_wrapper"
 export CGO_CFLAGS="-fmodules -fmodules-cache-path=$project_dir/.cache/clang"
 export CGO_LDFLAGS="-target $triple -isysroot $sdk_path"
 
-go build -buildmode=c-archive -o "$build_dir/libgopurr.a" ./cmd/gopurr-bridge
+rm -rf "$build_dir/ui"
+
 ui_entry="native/ui/App.tsx"
+helper_ldflags=""
 if [[ "$target" == catalyst ]]; then
   ui_entry="native/ui/Desktop.tsx"
   helper_ldflags="-X gopurr/internal/buildinfo.Version=$app_version"
@@ -94,46 +98,50 @@ if [[ "$target" == catalyst ]]; then
     helper_ldflags+=" -X gopurr/internal/update.feed=$update_feed"
     helper_ldflags+=" -X gopurr/internal/update.publicKey=$update_public_key"
   fi
+fi
+
+# Compile independent Go targets, NSH UI, Objective-C host glue, and icons concurrently.
+go build -buildmode=c-archive -o "$build_dir/libgopurr.a" ./cmd/gopurr-bridge &
+pid_bridge=$!
+
+"$nsh" build "$ui_entry" --release --out "$build_dir/ui" &
+pid_ui=$!
+
+(
+  "$cc_wrapper" -fobjc-arc -fmodules -fmodules-cache-path="$project_dir/.cache/clang" \
+    -c native/apple/DesktopWindow.m -o "$build_dir/DesktopWindow.o"
+  "$cc_wrapper" -fobjc-arc -fmodules -fmodules-cache-path="$project_dir/.cache/clang" \
+    -c native/apple/DesktopTray.m -o "$build_dir/DesktopTray.o"
+) &
+pid_objc=$!
+
+pid_helper=""
+pid_icons=""
+if [[ "$target" == catalyst ]]; then
   # This executable also implements --core and the privileged service flags.
   # The NSH window never loads the legacy desktop UI.
-  env GOOS=darwin CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
-    go build -ldflags "$helper_ldflags" \
-    -o "$build_dir/gopurr-desktop" .
-fi
-"$nsh" build "$ui_entry" --release --out "$build_dir/ui"
+  (
+    env GOOS=darwin CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
+      go build -ldflags "$helper_ldflags" \
+      -o "$build_dir/gopurr-desktop" .
+  ) &
+  pid_helper=$!
 
-if [[ "$target" == catalyst ]]; then
-  executable_dir="$app_path/Contents/MacOS"
-  resource_dir="$app_path/Contents/Resources"
-  plist_path="$app_path/Contents/Info.plist"
-else
-  executable_dir="$app_path"
-  resource_dir="$app_path"
-  plist_path="$app_path/Info.plist"
-fi
-mkdir -p "$executable_dir" "$resource_dir/nsh"
-cp -R "$build_dir/ui/." "$resource_dir/nsh/"
-if [[ "$target" == catalyst ]]; then
-  cp "$build_dir/gopurr-desktop" "$resource_dir/gopurr-desktop"
-  codesign --force --sign - "$resource_dir/gopurr-desktop"
-  python3 - "$resource_dir/native-build.json" "$app_version" "$update_feed" "$update_public_key" "$data_directory" <<'PY'
-import json, pathlib, sys
-path, version, feed, key, home = sys.argv[1:]
-pathlib.Path(path).write_text(json.dumps(dict(schema=1,ui='nsh-desktop',backend='desktop-v2',version=version,updateFeed=feed,updatePublicKey=key,updateEnabled=bool(feed),dataDirectory=home),indent=2)+'\n')
-PY
-fi
-cp internal/brand/tray.png "$resource_dir/TrayTemplate.png"
-cp LICENSE THIRD_PARTY_NOTICES.md "$resource_dir/"
-cp -R licenses "$resource_dir/"
-if [[ "$target" == catalyst ]]; then
-  iconset="$build_dir/AppIcon.iconset"
-  mkdir -p "$iconset"
-  for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" internal/brand/icon-master.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    retina_size=$((size * 2))
-    sips -z "$retina_size" "$retina_size" internal/brand/icon-master.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-  done
-  python3 - "$iconset" "$resource_dir/AppIcon.icns" <<'PY'
+  (
+    iconset="$build_dir/AppIcon.iconset"
+    mkdir -p "$iconset"
+    sips_pids=()
+    for size in 16 32 128 256 512; do
+      sips -z "$size" "$size" internal/brand/icon-master.png --out "$iconset/icon_${size}x${size}.png" >/dev/null &
+      sips_pids+=($!)
+      retina_size=$((size * 2))
+      sips -z "$retina_size" "$retina_size" internal/brand/icon-master.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null &
+      sips_pids+=($!)
+    done
+    for p in "${sips_pids[@]}"; do
+      wait "$p"
+    done
+    python3 - "$iconset" "$build_dir/AppIcon.icns" <<'PY'
 import pathlib
 import struct
 import sys
@@ -151,12 +159,53 @@ for kind, filename in entries.items():
     payload += kind + struct.pack(">I", len(image) + 8) + image
 pathlib.Path(sys.argv[2]).write_bytes(b"icns" + struct.pack(">I", len(payload) + 8) + payload)
 PY
+  ) &
+  pid_icons=$!
 fi
+
+set +e
+wait "$pid_bridge"; status_bridge=$?
+wait "$pid_ui"; status_ui=$?
+wait "$pid_objc"; status_objc=$?
+status_helper=0
+status_icons=0
+if [[ -n "$pid_helper" ]]; then
+  wait "$pid_helper"; status_helper=$?
+fi
+if [[ -n "$pid_icons" ]]; then
+  wait "$pid_icons"; status_icons=$?
+fi
+set -e
+if (( status_bridge != 0 || status_ui != 0 || status_objc != 0 || status_helper != 0 || status_icons != 0 )); then
+  echo "Apple native build workers failed (bridge=$status_bridge, ui=$status_ui, objc=$status_objc, helper=$status_helper, icons=$status_icons)" >&2
+  exit 1
+fi
+
+if [[ "$target" == catalyst ]]; then
+  executable_dir="$app_path/Contents/MacOS"
+  resource_dir="$app_path/Contents/Resources"
+  plist_path="$app_path/Contents/Info.plist"
+else
+  executable_dir="$app_path"
+  resource_dir="$app_path"
+  plist_path="$app_path/Info.plist"
+fi
+mkdir -p "$executable_dir" "$resource_dir/nsh"
+cp -R "$build_dir/ui/." "$resource_dir/nsh/"
+if [[ "$target" == catalyst ]]; then
+  cp "$build_dir/gopurr-desktop" "$resource_dir/gopurr-desktop"
+  codesign --force --sign - "$resource_dir/gopurr-desktop"
+  cp "$build_dir/AppIcon.icns" "$resource_dir/AppIcon.icns"
+  python3 - "$resource_dir/native-build.json" "$app_version" "$update_feed" "$update_public_key" "$data_directory" <<'PY'
+import json, pathlib, sys
+path, version, feed, key, home = sys.argv[1:]
+pathlib.Path(path).write_text(json.dumps(dict(schema=1,ui='nsh-desktop',backend='desktop-v2',version=version,updateFeed=feed,updatePublicKey=key,updateEnabled=bool(feed),dataDirectory=home),indent=2)+'\n')
+PY
+fi
+cp internal/brand/tray.png "$resource_dir/TrayTemplate.png"
+cp LICENSE THIRD_PARTY_NOTICES.md "$resource_dir/"
+cp -R licenses "$resource_dir/"
 framework_dir="$sdk_root/embed/ios/NativeShell.xcframework/$framework_slice"
-"$cc_wrapper" -fobjc-arc -fmodules -fmodules-cache-path="$project_dir/.cache/clang" \
-  -c native/apple/DesktopWindow.m -o "$build_dir/DesktopWindow.o"
-"$cc_wrapper" -fobjc-arc -fmodules -fmodules-cache-path="$project_dir/.cache/clang" \
-  -c native/apple/DesktopTray.m -o "$build_dir/DesktopTray.o"
 cat > "$build_dir/host.h" <<EOF
 #include "libgopurr.h"
 #include "$project_dir/native/apple/DesktopWindow.h"

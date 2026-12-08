@@ -11,7 +11,7 @@ import tempfile
 
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-ABIS = ("arm64-v8a", "x86_64")
+ABIS = ("arm64-v8a",)
 MAX_APK_BYTES = 320 * 1024 * 1024
 MAX_NOTES_BYTES = 256 * 1024
 

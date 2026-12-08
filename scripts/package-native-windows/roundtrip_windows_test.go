@@ -19,9 +19,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
 
 	"gopurr/internal/nativehost"
 	"gopurr/internal/securefs"
@@ -103,48 +106,20 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	for _, version := range []string{"0.0.1", "0.0.2"} {
-		t.Logf("Building isolated Windows update fixture %s", version)
+	type fixtureConfig struct {
+		version string
+		app     string
+		cfg     config
+	}
+	var fixtures [2]fixtureConfig
+	for i, version := range []string{"0.0.1", "0.0.2"} {
 		app := filepath.Join(work, "build-"+version)
 		copyFixtureTree(t, source, app)
 		var c config
 		c.Name, c.Slug, c.Version = "Gopurr", "gopurr", version
 		c.Updates.URL = server.URL
 		c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
-		flags := "-H=windowsgui -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=Gopurr -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X github.com/egoist/mygo.packageVersion=" + version + " -X gopurr/internal/buildinfo.Version=" + version + " -X gopurr/internal/update.feed=" + feed(c) + " -X gopurr/internal/update.publicKey=" + c.Updates.PublicKey
-		fixtureCommand(t, repo, nil, "go", "build", "-ldflags", flags, "-o", filepath.Join(app, "gopurr-desktop.exe"), ".")
-		if err := os.WriteFile(filepath.Join(app, "tray-windows-light.ico"), []byte("tray light fixture"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(app, "tray-windows-dark.ico"), []byte("tray dark fixture"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		env := append(os.Environ(), "GOPURR_VERSION="+version, "GOPURR_WINDOWS_ICON="+filepath.Join(app, "Gopurr.ico"), "RUSTFLAGS=-C target-feature=+crt-static", "LIBCLANG_PATH=C:/Program Files/LLVM/bin")
-		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "build", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml")
-		cargoTarget := os.Getenv("CARGO_TARGET_DIR")
-		if cargoTarget == "" {
-			t.Fatal("CARGO_TARGET_DIR must use the workspace cache")
-		}
-		body, err := os.ReadFile(filepath.Join(cargoTarget, "release/Gopurr.exe"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(filepath.Join(app, "Gopurr.exe"), body, 0755); err != nil {
-			t.Fatal(err)
-		}
-		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: version, UpdateFeed: feed(c), UpdatePublicKey: c.Updates.PublicKey, UpdateEnabled: true, DataDirectory: "Gopurr"}
-		body, _ = json.Marshal(m)
-		if err = os.WriteFile(filepath.Join(app, "native-build.json"), body, 0644); err != nil {
-			t.Fatal(err)
-		}
-		// Only the in-memory test config permits loopback. Production config
-		// parsing still requires HTTPS and the established production key.
-		if err := validate(app, c); err != nil {
-			t.Fatal(err)
-		}
-		if err := packageDirectory(app, filepath.Join(artifacts, version), c, key, ""); err != nil {
-			t.Fatal(err)
-		}
+		fixtures[i] = fixtureConfig{version: version, app: app, cfg: c}
 	}
 	installed := filepath.Join(work, "installed")
 	if err := os.MkdirAll(installed, 0700); err != nil {
@@ -158,8 +133,78 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	if err := os.WriteFile(sourcePath, []byte(windowsLegacyFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	flags := "-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X gopurr/internal/update.feed=" + server.URL + "/update-windows-amd64.json -X gopurr/internal/update.publicKey=" + base64.StdEncoding.EncodeToString(pub)
-	fixtureCommand(t, repo, nil, "go", "build", "-ldflags", flags, "-o", binary, sourcePath)
+	legacyFlags := "-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X gopurr/internal/update.feed=" + server.URL + "/update-windows-amd64.json -X gopurr/internal/update.publicKey=" + base64.StdEncoding.EncodeToString(pub)
+
+	goErrCh := make([]chan error, 2)
+	for i, fx := range fixtures {
+		ch := make(chan error, 1)
+		goErrCh[i] = ch
+		go func(f fixtureConfig, outCh chan<- error) {
+			flags := "-H=windowsgui -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=Gopurr -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X github.com/egoist/mygo.packageVersion=" + f.version + " -X gopurr/internal/buildinfo.Version=" + f.version + " -X gopurr/internal/update.feed=" + feed(f.cfg) + " -X gopurr/internal/update.publicKey=" + f.cfg.Updates.PublicKey
+			outCh <- fixtureCommandErr(repo, nil, "go", "build", "-ldflags", flags, "-o", filepath.Join(f.app, "gopurr-desktop.exe"), ".")
+		}(fx, ch)
+	}
+	legacyErrCh := make(chan error, 1)
+	go func() {
+		legacyErrCh <- fixtureCommandErr(repo, nil, "go", "build", "-ldflags", legacyFlags, "-o", binary, sourcePath)
+	}()
+
+	cargoTarget := os.Getenv("CARGO_TARGET_DIR")
+	if cargoTarget == "" {
+		t.Fatal("CARGO_TARGET_DIR must use the workspace cache")
+	}
+	pkgErrCh := make([]chan error, 2)
+	for i, fx := range fixtures {
+		t.Logf("Building isolated Windows update fixture %s", fx.version)
+		if err := os.WriteFile(filepath.Join(fx.app, "tray-windows-light.ico"), []byte("tray light fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fx.app, "tray-windows-dark.ico"), []byte("tray dark fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		env := append(os.Environ(), "GOPURR_VERSION="+fx.version, "GOPURR_WINDOWS_ICON="+filepath.Join(fx.app, "Gopurr.ico"), "RUSTFLAGS=-C target-feature=+crt-static", "LIBCLANG_PATH=C:/Program Files/LLVM/bin")
+		// Reuse cached release dependency crates and skip ThinLTO/opt for fast fixture host binaries.
+		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "rustc", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--bin", "Gopurr", "--", "-C", "lto=off", "-C", "opt-level=0")
+		body, err := os.ReadFile(filepath.Join(cargoTarget, "release/Gopurr.exe"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(fx.app, "Gopurr.exe"), body, 0755); err != nil {
+			t.Fatal(err)
+		}
+		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: fx.version, UpdateFeed: feed(fx.cfg), UpdatePublicKey: fx.cfg.Updates.PublicKey, UpdateEnabled: true, DataDirectory: "Gopurr"}
+		body, _ = json.Marshal(m)
+		if err = os.WriteFile(filepath.Join(fx.app, "native-build.json"), body, 0644); err != nil {
+			t.Fatal(err)
+		}
+		ch := make(chan error, 1)
+		pkgErrCh[i] = ch
+		go func(f fixtureConfig, goCh <-chan error, outCh chan<- error) {
+			if err := <-goCh; err != nil {
+				outCh <- err
+				return
+			}
+			// Only the in-memory test config permits loopback. Production config
+			// parsing still requires HTTPS and the established production key.
+			if err := validate(f.app, f.cfg); err != nil {
+				outCh <- err
+				return
+			}
+			outCh <- packageDirectoryWithLevel(f.app, filepath.Join(artifacts, f.version), f.cfg, key, "", gzip.BestSpeed)
+		}(fx, goErrCh[i], ch)
+	}
+	var buildWG sync.WaitGroup
+	errs := make([]error, 3)
+	buildWG.Add(3)
+	go func() { defer buildWG.Done(); errs[0] = <-pkgErrCh[0] }()
+	go func() { defer buildWG.Done(); errs[1] = <-pkgErrCh[1] }()
+	go func() { defer buildWG.Done(); errs[2] = <-legacyErrCh }()
+	buildWG.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	sessionPath := filepath.Join(work, "session.json")
 	old := exec.Command(binary, "--gopurr-home", home)
 	old.Env = append(os.Environ(), "PATH="+filepath.Join(os.Getenv("SystemRoot"), "System32"), "APPDATA="+fixtureAppData, "GOPURR_NATIVE_SESSION_OUTPUT="+sessionPath, "GOPURR_AUTOSTART=1", "GOPURR_TUN=0")
@@ -436,15 +481,21 @@ func assertWindowsData(t *testing.T, s windowsSession, home string, seed map[str
 		}
 	}
 }
-func fixtureCommand(t *testing.T, dir string, env []string, name string, args ...string) {
-	t.Helper()
+func fixtureCommandErr(dir string, env []string, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	if env != nil {
 		cmd.Env = env
 	}
 	if body, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", name, err, body)
+		return fmt.Errorf("%s: %v\n%s", name, err, body)
+	}
+	return nil
+}
+func fixtureCommand(t *testing.T, dir string, env []string, name string, args ...string) {
+	t.Helper()
+	if err := fixtureCommandErr(dir, env, name, args...); err != nil {
+		t.Fatal(err)
 	}
 }
 func copyFixtureTree(t *testing.T, source, dest string) {

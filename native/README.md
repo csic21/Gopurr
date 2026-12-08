@@ -37,7 +37,7 @@ make native-run           # 构建并打开 Mac Catalyst 预览
 make bundle               # 正式身份的 macOS NSH 应用包（不发布）
 ```
 
-Android 构建需要 JDK 17、Android SDK 36、Build Tools 36.1.0 和 NDK。可通过 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`ANDROID_BUILD_TOOLS`、`GOPURR_JAVA_HOME` 指定已有安装。`NATIVE_ANDROID_ABI=x86_64` 可构建对应模拟器 APK。
+Android 构建需要 JDK 17、Android SDK 36、Build Tools 36.1.0 和 NDK。可通过 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`ANDROID_BUILD_TOOLS`、`GOPURR_JAVA_HOME` 指定已有安装。
 
 Android 专用构建启用 mihomo 的 `cmfa` 嵌入模式及 `with_gvisor`。Android 包选择和系统路由由 `VpnService.Builder` 管理，不使用独立命令行核心中需要 root 的系统包清单读取路径；桌面构建标签保持原样。
 
@@ -47,7 +47,7 @@ Android 专用构建启用 mihomo 的 `cmfa` 嵌入模式及 `with_gvisor`。And
 - `bin/native/Gopurr Native.app`
 - `bin/native/ios-simulator/Gopurr Native.app`（`make native-bundle NATIVE_TARGET=ios-simulator`）
 
-`make native-android` 使用 `.cache/nsh/android-debug.keystore` 的开发签名，仅用于开发验证。普通 CI 构建 arm64-v8a 和 x86_64 开发 APK，并运行 Android 会话、共享业务和 NSH 测试。
+`make native-android` 使用 `.cache/nsh/android-debug.keystore` 的开发签名，仅用于开发验证。普通 CI 构建 `arm64-v8a` 开发 APK，并运行 Android 会话、共享业务和 NSH 测试。
 
 版本标签发布流程会额外构建关闭调试的正式 APK，使用独立 Android keystore 签名，与桌面安装包一起上传并纳入 `SHA256SUMS`；任一平台失败都不会发布。配置与本地发布命令见 [Android 发布说明](RELEASING.md#android-apk-releases)。它不读取或替换桌面更新签名密钥。已有开发包与正式包签名不同，首次安装正式包前须卸载开发包，应用数据随卸载删除；后续正式版本保留同一签名即可覆盖升级。
 

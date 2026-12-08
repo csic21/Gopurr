@@ -20,14 +20,43 @@ case "$mode" in
     [[ -f "$GOPURR_ANDROID_KEYSTORE" ]] || { echo "Android signing keystore is missing" >&2; exit 1; }
     version_code="$GOPURR_ANDROID_VERSION_CODE"
     ;;
-  *) echo "Usage: $0 [arm64-v8a|x86_64] [debug|release] [version]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [arm64-v8a] [debug|release] [version]" >&2; exit 1 ;;
 esac
 
 case "$abi" in
   arm64-v8a) go_arch=arm64; clang_target=aarch64-linux-android28 ;;
-  x86_64) go_arch=amd64; clang_target=x86_64-linux-android28 ;;
-  *) echo "Usage: $0 [arm64-v8a|x86_64] [debug|release] [version]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [arm64-v8a] [debug|release] [version]" >&2; exit 1 ;;
 esac
+
+host_os="$(uname -s)"
+case "$host_os" in
+  Darwin)
+    ndk_host="darwin-x86_64"
+    default_android_sdk="$HOME/Library/Android/sdk"
+    java_home="${GOPURR_JAVA_HOME:-${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}}"
+    ;;
+  Linux)
+    ndk_host="linux-x86_64"
+    default_android_sdk="$HOME/Android/Sdk"
+    java_home="${GOPURR_JAVA_HOME:-${JAVA_HOME:-${JAVA_HOME_17_X64:-}}}"
+    if [[ -z "$java_home" ]]; then
+      for candidate in /usr/lib/jvm/temurin-17-* /usr/lib/jvm/java-17-*; do
+        if [[ -d "$candidate" && -x "$candidate/bin/javac" ]]; then
+          java_home="$candidate"
+          break
+        fi
+      done
+    fi
+    if [[ -z "$java_home" ]] && command -v javac >/dev/null 2>&1; then
+      java_home="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+    fi
+    ;;
+  *)
+    echo "Unsupported host OS for Android build: $host_os" >&2
+    exit 1
+    ;;
+esac
+
 build_dir="$project_dir/bin/native/android/$abi"
 if [[ "$mode" == release ]]; then
   build_dir="$build_dir/release"
@@ -36,21 +65,22 @@ metadata="$(python3 scripts/prepare-android-manifest.py --mode "$mode" \
   --version "$requested_version" --version-code "$version_code" --out "$build_dir/AndroidManifest.xml")"
 read -r app_version version_code <<< "$metadata"
 python3 native/ui/sync-assets.py
-android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$default_android_sdk}}"
 build_tools="${ANDROID_BUILD_TOOLS:-$android_sdk/build-tools/36.1.0}"
 android_jar="$android_sdk/platforms/android-36/android.jar"
 ndk="${ANDROID_NDK_HOME:-$android_sdk/ndk/29.0.14206865}"
 if [[ ! -d "$ndk" ]]; then
   ndk="$(find "$android_sdk/ndk" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
 fi
-java_home="${GOPURR_JAVA_HOME:-${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}}"
 export JAVA_HOME="$java_home"
 export PATH="$JAVA_HOME/bin:$PATH"
 sdk_dir="$project_dir/.cache/nsh/nsh"
 nsh="$sdk_dir/bin/nsh"
-[[ -x "$nsh" ]] || "$project_dir/scripts/bootstrap-nsh.sh" >/dev/null
+if [[ ! -x "$nsh" || ! -f "$sdk_dir/embed/android/nsh.aar" ]]; then
+  NSH_BOOTSTRAP_EMBEDS=android "$project_dir/scripts/bootstrap-nsh.sh" >/dev/null
+fi
 
-clang="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/$clang_target-clang"
+clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/$clang_target-clang"
 for required in "$android_jar" "$build_tools/aapt2" "$build_tools/d8" "$build_tools/zipalign" "$build_tools/apksigner" "$clang"; do
   [[ -f "$required" ]] || { echo "Missing Android build dependency: $required" >&2; exit 1; }
 done
@@ -68,35 +98,63 @@ export GOARCH="$go_arch"
 export CGO_ENABLED=1
 export CC="$clang"
 
-mkdir -p "$build_dir" "$project_dir/.cache/nsh/android-aar"
-rm -rf "$build_dir/classes" "$build_dir/dex" "$build_dir/apk" "$build_dir/generated" "$build_dir/res"
-unzip -q -o "$sdk_dir/embed/android/nsh.aar" -d "$project_dir/.cache/nsh/android-aar"
 aar_dir="$project_dir/.cache/nsh/android-aar"
+mkdir -p "$build_dir" "$aar_dir"
+rm -rf "$build_dir/classes" "$build_dir/dex" "$build_dir/apk" "$build_dir/generated" "$build_dir/res" "$build_dir/ui"
+if [[ ! -s "$aar_dir/proguard.txt" || ! -f "$aar_dir/classes.jar" || ! -f "$aar_dir/jni/$abi/libnsh.so" || "$sdk_dir/embed/android/nsh.aar" -nt "$aar_dir/.extracted" ]]; then
+  unzip -q -o "$sdk_dir/embed/android/nsh.aar" -d "$aar_dir"
+  touch "$aar_dir/.extracted"
+fi
 # Carry NSH's consumer keep rules if this build ever starts minifying or if
 # the packaging is moved to Gradle/R8. The standalone d8 path leaves names
 # intact today, but libnsh.so finds these classes and members over JNI.
 [[ -s "$aar_dir/proguard.txt" ]] || { echo 'NSH AAR lacks its consumer keep rules' >&2; exit 1; }
-# cmfa leaves Android's app/route management to our VpnService. Without it,
-# upstream attempts to read the root-only /data/system/packages.xml file.
-go build -trimpath -ldflags="-s -w" -tags=with_gvisor,cmfa -buildmode=c-shared -o "$build_dir/libgopurr.so" ./cmd/gopurr-bridge
-env -u GOOS -u GOARCH CGO_ENABLED=0 go run scripts/generate-android-icons.go
-"$clang" -fPIC -shared -Wl,-soname,libgopurrjni.so -Wl,-z,max-page-size=16384 \
-  -I "$build_dir" native/android/jni/gopurr_jni.c -L "$build_dir" -lgopurr -llog \
-  -o "$build_dir/libgopurrjni.so"
 
-"$nsh" build native/ui/App.tsx --release --out "$build_dir/ui"
-mkdir -p "$build_dir/res/drawable-nodpi" "$build_dir/generated" "$build_dir/classes" "$build_dir/dex"
-cp -R native/android/res/. "$build_dir/res/"
-"$build_tools/aapt2" compile --dir "$build_dir/res" -o "$build_dir/resources.zip"
-"$build_tools/aapt2" link -o "$build_dir/base.apk" -I "$android_jar" \
-  --manifest "$build_dir/AndroidManifest.xml" --java "$build_dir/generated" \
-  --version-code "$version_code" --version-name "$app_version" "$build_dir/resources.zip"
-find native/android/src "$build_dir/generated" -name '*.java' -print > "$build_dir/sources.txt"
-javac -source 17 -target 17 -encoding UTF-8 -classpath "$android_jar:$aar_dir/classes.jar" \
-  -d "$build_dir/classes" @"$build_dir/sources.txt"
-jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
-"$build_tools/d8" --min-api 28 --lib "$android_jar" --output "$build_dir/dex" \
-  "$build_dir/classes.jar" "$aar_dir/classes.jar"
+# Run Go/JNI, Android icons/Java/DEX, and NSH UI bundle compilation concurrently.
+(
+  # cmfa leaves Android's app/route management to our VpnService. Without it,
+  # upstream attempts to read the root-only /data/system/packages.xml file.
+  go build -trimpath -ldflags="-s -w" -tags=with_gvisor,cmfa -buildmode=c-shared -o "$build_dir/libgopurr.so" ./cmd/gopurr-bridge
+  "$clang" -fPIC -shared -Wl,-soname,libgopurrjni.so -Wl,-z,max-page-size=16384 \
+    -I "$build_dir" native/android/jni/gopurr_jni.c -L "$build_dir" -lgopurr -llog \
+    -o "$build_dir/libgopurrjni.so"
+) &
+pid_go=$!
+
+(
+  env -u GOOS -u GOARCH CGO_ENABLED=0 go run scripts/generate-android-icons.go
+  mkdir -p "$build_dir/res/drawable-nodpi" "$build_dir/generated" "$build_dir/classes" "$build_dir/dex"
+  cp -R native/android/res/. "$build_dir/res/"
+  "$build_tools/aapt2" compile --dir "$build_dir/res" -o "$build_dir/resources.zip"
+  "$build_tools/aapt2" link -o "$build_dir/base.apk" -I "$android_jar" \
+    --manifest "$build_dir/AndroidManifest.xml" --java "$build_dir/generated" \
+    --version-code "$version_code" --version-name "$app_version" "$build_dir/resources.zip"
+  find native/android/src "$build_dir/generated" -name '*.java' -print > "$build_dir/sources.txt"
+  javac -source 17 -target 17 -encoding UTF-8 -classpath "$android_jar:$aar_dir/classes.jar" \
+    -d "$build_dir/classes" @"$build_dir/sources.txt"
+  jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
+  "$build_tools/d8" --min-api 28 --lib "$android_jar" --output "$build_dir/dex" \
+    "$build_dir/classes.jar" "$aar_dir/classes.jar"
+) &
+pid_java=$!
+
+(
+  "$nsh" build native/ui/App.tsx --release --out "$build_dir/ui"
+) &
+pid_ui=$!
+
+set +e
+wait "$pid_go"
+status_go=$?
+wait "$pid_java"
+status_java=$?
+wait "$pid_ui"
+status_ui=$?
+set -e
+if (( status_go != 0 || status_java != 0 || status_ui != 0 )); then
+  echo "Android build workers failed (go=$status_go, java=$status_java, ui=$status_ui)" >&2
+  exit 1
+fi
 
 stage="$build_dir/apk"
 mkdir -p "$stage/assets/nsh" "$stage/lib/$abi"

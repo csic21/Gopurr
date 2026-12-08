@@ -622,7 +622,7 @@ final class UpdateManager {
 
     private static String selectAbi() {
         for (String value : Build.SUPPORTED_ABIS) {
-            if (value.equals("arm64-v8a") || value.equals("x86_64")) return value;
+            if (value.equals("arm64-v8a")) return value;
         }
         return null;
     }

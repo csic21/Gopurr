@@ -60,7 +60,7 @@ class AndroidUpdateTest(unittest.TestCase):
                 with self.subTest(tag=tag, code=code, repository=repository):
                     with self.assertRaises(ValueError):
                         UPDATE.build_manifest(tag, code, directory, notes, repository)
-            (directory / f"gopurr-{VERSION}-android-x86_64.apk").unlink()
+            (directory / f"gopurr-{VERSION}-android-arm64-v8a.apk").unlink()
             with self.assertRaises(ValueError):
                 UPDATE.build_manifest(TAG, 1000042, directory, notes, "csic21/Gopurr")
 

@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -143,7 +148,7 @@ func resizeHost(t *testing.T, hwnd uintptr, width, height int32) {
 		t.Fatal(err)
 	}
 }
-func captureHost(t *testing.T, hwnd uintptr, path string) {
+func captureHostFrame(t *testing.T, hwnd uintptr) *image.RGBA {
 	t.Helper()
 	var rect windowRect
 	ok, _, err := user32.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
@@ -197,18 +202,104 @@ func captureHost(t *testing.T, hwnd uintptr, path string) {
 	if len(colors) < 5 {
 		t.Fatalf("actual NSH host looks blank (%d colors)", len(colors))
 	}
+	return frame
+}
+
+func writeHostPNG(frame *image.RGBA, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	file, err := os.Create(path)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer file.Close()
-	if err := png.Encode(file, frame); err != nil {
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	return encoder.Encode(file, frame)
+}
+
+func captureHost(t *testing.T, hwnd uintptr, path string) {
+	t.Helper()
+	if err := writeHostPNG(captureHostFrame(t, hwnd), path); err != nil {
 		t.Fatal(err)
 	}
 }
+
+type windowsPageAsserter struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	lines  <-chan string
+	errs   <-chan error
+	stderr bytes.Buffer
+}
+
+func startWindowsPageAsserter(t *testing.T, hwnd uintptr, repo string) *windowsPageAsserter {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(repo, "scripts/assert-native-windows-page.ps1"), "-Batch")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("GOPURR_ACCEPTANCE_HWND=%d", hwnd))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &windowsPageAsserter{cmd: cmd, stdin: stdin}
+	cmd.Stderr = &a.stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 1)
+	errs := make(chan error, 1)
+	a.lines, a.errs = lines, errs
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		if err := scanner.Err(); err != nil {
+			errs <- err
+		} else {
+			errs <- io.EOF
+		}
+	}()
+	return a
+}
+
+func (a *windowsPageAsserter) assertPage(t *testing.T, page string) {
+	t.Helper()
+	if _, err := io.WriteString(a.stdin, page+"\n"); err != nil {
+		t.Fatalf("native UI navigation write (%s): %v (%s)", page, err, a.stderr.String())
+	}
+	select {
+	case line := <-a.lines:
+		if line != "OK" {
+			t.Fatalf("native UI navigation: %s", strings.TrimPrefix(line, "ERR: "))
+		}
+	case err := <-a.errs:
+		t.Fatalf("native UI navigation helper exited (%s): %v (%s)", page, err, a.stderr.String())
+	case <-time.After(20 * time.Second):
+		t.Fatalf("native UI navigation timed out waiting for %q (%s)", page, a.stderr.String())
+	}
+}
+
+func (a *windowsPageAsserter) close() {
+	if a.stdin != nil {
+		_ = a.stdin.Close()
+	}
+	if a.cmd != nil && a.cmd.Process != nil {
+		done := make(chan error, 1)
+		go func() { done <- a.cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			_ = a.cmd.Process.Kill()
+			<-done
+		}
+	}
+}
+
 func assertWindowsPage(t *testing.T, hwnd uintptr, page, repo string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -253,6 +344,11 @@ func verifyWindowsHostUI(t *testing.T, s windowsSession, repo string) {
 	for window := range visible {
 		hwnd = window
 	}
+	asserter := startWindowsPageAsserter(t, hwnd, repo)
+	defer asserter.close()
+	sem := make(chan struct{}, max(1, runtime.NumCPU()))
+	var pngWG sync.WaitGroup
+	pngErrs := make(chan error, 32)
 	for _, size := range [][2]int32{{1060, 720}, {840, 560}} {
 		resizeHost(t, hwnd, size[0], size[1])
 		for _, theme := range []string{"light", "dark"} {
@@ -260,10 +356,27 @@ func verifyWindowsHostUI(t *testing.T, s windowsSession, repo string) {
 			for _, page := range []string{"overview", "subs", "proxies", "conns", "mesh", "rules", "logs", "settings"} {
 				windowsMust(t, s, "desktop.page.set", map[string]any{"page": page})
 				windowsMust(t, s, "host.activate", nil)
-				time.Sleep(900 * time.Millisecond)
-				assertWindowsPage(t, hwnd, page, repo)
-				captureHost(t, hwnd, filepath.Join(repo, "native/ui/screenshots", fmt.Sprintf("windows-host-%s-%s-%dx%d.png", page, theme, size[0], size[1])))
+				asserter.assertPage(t, page)
+				time.Sleep(150 * time.Millisecond)
+				frame := captureHostFrame(t, hwnd)
+				dest := filepath.Join(repo, "native/ui/screenshots", fmt.Sprintf("windows-host-%s-%s-%dx%d.png", page, theme, size[0], size[1]))
+				sem <- struct{}{}
+				pngWG.Add(1)
+				go func(img *image.RGBA, out string) {
+					defer pngWG.Done()
+					defer func() { <-sem }()
+					if err := writeHostPNG(img, out); err != nil {
+						pngErrs <- err
+					}
+				}(frame, dest)
 			}
+		}
+	}
+	pngWG.Wait()
+	close(pngErrs)
+	for err := range pngErrs {
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 	windowsMust(t, s, "desktop.prefs.save", map[string]any{"prefs": map[string]any{"appearance": "dark"}})

@@ -1,7 +1,11 @@
 ; Same per-user identity, install directory, shortcuts and protocols as mygo.
 Unicode true
 ManifestDPIAware true
-SetCompressor /SOLID lzma
+!ifdef EMIT_UNINSTALLER
+  SetCompressor zlib
+!else
+  SetCompressor /SOLID lzma
+!endif
 Name "Gopurr"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\Gopurr"

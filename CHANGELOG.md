@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.98
+
+- 全面优化 CI 与 Release 构建流水线（稀疏检出、Go/NSH/Cargo/Android SDK 缓存、Android 迁移至 `ubuntu-latest` 并发构建、Windows 接受链路并发化与多核 ThinLTO、`klauspost/compress/gzip` 并行打包、离线 geodata 基线按 commit 跳过重复拉取）。
+- Android 正式与开发构建收敛为仅支持 `arm64-v8a`，移除 `x86_64` APK 与对应更新清单条目。
+- 修复 `TestMeshNetworkChangedCall` 测试清理阶段未关闭 `clipboard.log` 句柄导致 Windows 临时目录清理失败的问题（并随本版本一并发布 `0.6.97` 的剪贴板诊断与传输修复）。
+
 ## 0.6.97
 
 - 新增共享剪贴板持久化轮转日志（`<dir>/clipboard.log`，仅记录元数据与错误原因、不记录剪贴板正文），并将发送/接收失败、协议版本不匹配与本地文件校验跳过原因同步显示到界面。

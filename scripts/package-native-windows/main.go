@@ -6,7 +6,6 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -27,6 +26,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/klauspost/compress/gzip"
 )
 
 const target = "windows-amd64"
@@ -300,6 +301,12 @@ func linkSymbols(input string) (map[string]string, error) {
 	return symbols, nil
 }
 func packageDirectory(root, out string, c config, key ed25519.PrivateKey, notes string) error {
+	return packageDirectoryWithLevel(root, out, c, key, notes, gzip.DefaultCompression)
+}
+func packageDirectoryWithLevel(root, out string, c config, key ed25519.PrivateKey, notes string, level int) error {
+	if level == 0 {
+		level = gzip.DefaultCompression
+	}
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
 	}
@@ -315,7 +322,11 @@ func packageDirectory(root, out string, c config, key ed25519.PrivateKey, notes 
 	}
 	defer os.Remove(file.Name())
 	hash := sha256.New()
-	gzipWriter := gzip.NewWriter(io.MultiWriter(file, hash))
+	gzipWriter, err := gzip.NewWriterLevel(io.MultiWriter(file, hash), level)
+	if err != nil {
+		_ = file.Close()
+		return err
+	}
 	tw := tar.NewWriter(gzipWriter)
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {

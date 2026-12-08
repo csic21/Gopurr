@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   android:
     uses: ./.github/workflows/android.yml
@@ -28,10 +32,35 @@ jobs:
       GOFLAGS: -tags=with_gvisor
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/*.png
+            !/native/ui/screenshots/
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        id: go
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: gomod
+        with:
+          path: .cache/mod
+          key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-v1-${{ runner.os }}-
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: gobuild
+        with:
+          path: .cache/build
+          key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: govulncheck
+        with:
+          path: .cache/go/bin
+          key: govulncheck-v1.9.0-${{ runner.os }}-${{ steps.go.outputs.go-version }}
       - name: Use short temporary paths for Windows Unix sockets
         if: runner.os == 'Windows'
         shell: pwsh
@@ -43,8 +72,27 @@ jobs:
         # The full theme/navigation/window screenshot matrix exceeds Go's
         # default 10-minute package timeout on shared macOS runners.
         run: go test -timeout=20m ./...
-      - name: Check reachable dependency vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - name: Check reachable dependency vulnerabilities (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          exe=".cache/go/bin/govulncheck"
+          if [[ ! -x "$exe" ]]; then
+            GOBIN="$PWD/.cache/go/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          fi
+          "$exe" ./...
+      - name: Check reachable dependency vulnerabilities (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "$pwd/.cache/go/bin/govulncheck.exe"
+          if (-not (Test-Path $exe)) {
+            $env:GOBIN = "$pwd/.cache/go/bin"
+            & go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+            if ($LASTEXITCODE) { throw 'Install govulncheck failed' }
+          }
+          & $exe ./...
+          if ($LASTEXITCODE) { throw 'govulncheck failed' }
       - name: Build
         run: go build -o bin/Gopurr${{ runner.os == 'Windows' && '.exe' || '' }} .
       - name: Isolated real-core traffic smoke test
@@ -52,49 +100,168 @@ jobs:
       - name: Windows service and Wintun smoke test
         if: runner.os == 'Windows'
         run: go run ./scripts/smoke-windows -binary bin/Gopurr.exe
+      - name: Warm macOS Catalyst cgo cache for releases
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.gobuild.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+          clang_path="$(xcrun --sdk macosx --find clang)"
+          mkdir -p "$PWD/bin/native/apple/catalyst" "$PWD/.cache/clang"
+          cc_wrapper="$PWD/bin/native/apple/catalyst/clang-ios"
+          cat > "$cc_wrapper" <<EOF
+          #!/bin/sh
+          exec "$clang_path" -target arm64-apple-ios15.0-macabi -isysroot "$sdk_path" "\$@"
+          EOF
+          chmod +x "$cc_wrapper"
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
+            go build -o "$PWD/.cache/warm-gopurr-desktop" .
+          CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$cc_wrapper" \
+            CGO_CFLAGS="-fmodules -fmodules-cache-path=$PWD/.cache/clang" \
+            CGO_LDFLAGS="-target arm64-apple-ios15.0-macabi -isysroot $sdk_path" \
+            go build -buildmode=c-archive -o "$PWD/.cache/warm-libgopurr.a" ./cmd/gopurr-bridge
+          rm -f "$cc_wrapper" "$PWD/.cache/warm-gopurr-desktop" "$PWD/.cache/warm-libgopurr.a" "$PWD/.cache/warm-libgopurr.h"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: nsh-ios-lookup
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
+        with:
+          path: |
+            .cache/nsh/nsh
+            .cache/nsh/verified-*
+          key: nsh-v1-0.8.0-macos-ios
+          lookup-only: true
+      - name: Warm macOS NSH iOS SDK cache for releases
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NSH_BOOTSTRAP_EMBEDS: ios
+          NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
+        run: bash scripts/bootstrap-nsh.sh >/dev/null
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/nsh/nsh
+            .cache/nsh/verified-*
+          key: nsh-v1-0.8.0-macos-ios
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gomod.outputs.cache-hit != 'true' }}
+        with:
+          path: .cache/mod
+          key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gobuild.outputs.cache-hit != 'true' }}
+        with:
+          path: .cache/build
+          key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.govulncheck.outputs.cache-hit != 'true' }}
+        with:
+          path: .cache/go/bin
+          key: govulncheck-v1.9.0-${{ runner.os }}-${{ steps.go.outputs.go-version }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: screenshots-${{ runner.os }}
           path: docs/render-*.png
+          compression-level: 0
           retention-days: 7
 
   windows-build-cache:
     # Release tags can restore caches from the default branch, but cannot
     # populate them for later tags. Keep the expensive NSH dependency build
-    # warm on main so each release only rebuilds the application crates.
+    # and Windows NSH SDK warm on main so each release skips downloading/compiling them.
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
+      GH_TOKEN: ${{ github.token }}
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/cargo-target
       LIBCLANG_PATH: C:/Program Files/LLVM/bin
       RUSTFLAGS: -C target-feature=+crt-static
+      NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/*.png
+            !/native/ui/screenshots/
+      - name: Resolve Windows cache paths
+        id: paths
+        shell: pwsh
+        run: |
+          $ts = ($env:LOCALAPPDATA -replace '\\', '/') + '/nsh'
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "ts_cache=$ts"
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: cache
+        id: cargo-lookup
         with:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-${{ runner.os }}-
+          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          lookup-only: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: nsh-lookup
+        with:
+          path: |
+            .cache/nsh-windows/nsh
+            .cache/nsh-windows/verified-0.8.0
+            ${{ steps.paths.outputs.ts_cache }}
+          key: nsh-v1-0.8.0-windows
+          lookup-only: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/cargo
+            .cache/cargo-target
+          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          restore-keys: windows-cargo-v2-${{ runner.os }}-
       - name: Install pinned Rust
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
         shell: pwsh
         run: |
-          rustup toolchain install 1.99.1 --profile minimal
+          $toolchains = & rustup toolchain list 2>$null
+          if ($LASTEXITCODE -or -not ($toolchains -match '(^|\s)1\.99\.1')) {
+            rustup toolchain install 1.99.1 --profile minimal
+            if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
+          }
           rustup override set 1.99.1
-      - name: Build release dependencies
+      - name: Build release dependencies and prune cache bloat
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
         shell: pwsh
         run: |
           cargo build --locked --release --manifest-path native/windows/Cargo.toml
           if ($LASTEXITCODE) { throw 'Warm Windows Rust release build failed' }
+          Remove-Item '.cache/cargo/registry/cache' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item '.cache/cargo-target/release/incremental' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item '.cache/cargo-target/release/*.pdb' -Force -ErrorAction SilentlyContinue
+          Remove-Item '.cache/cargo-target/release/deps/*.pdb' -Force -ErrorAction SilentlyContinue
+          Remove-Item '.cache/cargo-target/release/Gopurr.exe','.cache/cargo-target/release/Gopurr.d' -Force -ErrorAction SilentlyContinue
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: success() && steps.cache.outputs.cache-hit != 'true'
+        if: ${{ success() && steps.cargo-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
             .cache/cargo
             .cache/cargo-target
-          key: windows-cargo-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+          key: windows-cargo-v2-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
+      - name: Warm Windows NSH SDK and TypeScript 7 cache
+        if: ${{ steps.nsh-lookup.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $nsh = (& ./scripts/bootstrap-nsh-windows.ps1 | Select-Object -Last 1)
+          & python native/ui/sync-assets.py
+          if ($LASTEXITCODE) { throw 'Sync NSH assets failed' }
+          & $nsh check native/ui
+          if ($LASTEXITCODE) { throw 'NSH Windows check failed' }
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: ${{ success() && steps.nsh-lookup.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/nsh-windows/nsh
+            .cache/nsh-windows/verified-0.8.0
+            ${{ steps.paths.outputs.ts_cache }}
+          key: nsh-v1-0.8.0-windows
