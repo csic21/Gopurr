@@ -10,9 +10,23 @@ function Assert-Page([string]$page) {
     $selected = @()
     $deadline = (Get-Date).AddSeconds(6)
     do {
-        $selected = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition) | Where-Object {
-            ([System.Windows.Automation.SelectionItemPattern]$_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
-        } | ForEach-Object { ($_.Current.AutomationId + ":" + $_.Current.Name) })
+        $found = New-Object System.Collections.Generic.List[string]
+        try {
+            $tabs = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            foreach ($tab in $tabs) {
+                try {
+                    $pattern = [System.Windows.Automation.SelectionItemPattern]$tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                    if ($pattern.Current.IsSelected) {
+                        $found.Add(($tab.Current.AutomationId + ":" + $tab.Current.Name))
+                    }
+                } catch {
+                    # Skip transient UIA elements torn down mid-navigation or TabItems without SelectionItemPattern.
+                }
+            }
+        } catch {
+            # Retry until deadline if the UIA tree mutates while enumerating descendants.
+        }
+        $selected = @($found)
         if ($selected | Where-Object { $_.StartsWith("desktop-nav-${page}:") }) { return }
         Start-Sleep -Milliseconds 50
     } while ((Get-Date) -lt $deadline)

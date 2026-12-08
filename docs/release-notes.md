@@ -1,4 +1,4 @@
-Gopurr 0.6.99 合并发布 0.6.97–0.6.98 的共享剪贴板诊断与传输强化修复，并将 Android 安装包收敛为 `arm64-v8a` 单架构发布。
+Gopurr 0.6.100 合并发布 0.6.97–0.6.99 的共享剪贴板诊断与传输强化修复，并将 Android 安装包收敛为 `arm64-v8a` 单架构发布。
 
 - 新增共享剪贴板持久化轮转日志（`<dir>/clipboard.log`，仅记录元数据与错误原因、不记录剪贴板正文），按写入开关文件以免长时间占用句柄影响清理，并将发送/接收失败、协议版本不匹配与本地文件校验跳过原因同步显示到界面。
 - 修复文件直推发送前未预检可读性导致接收端建目录后即中断的问题；移除自动同步 60 秒硬超时，并给启动时组网剪贴板权限恢复增加指数退避重试。
@@ -8,9 +8,9 @@ Gopurr 0.6.99 合并发布 0.6.97–0.6.98 的共享剪贴板诊断与传输强�
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.99-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.99-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.99-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.100-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.100-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.100-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 
