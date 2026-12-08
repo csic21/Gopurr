@@ -57,6 +57,74 @@ func TestLanguagePreferences(t *testing.T) {
 	}
 }
 
+func TestSystemLanguageDrivesTrayMenu(t *testing.T) {
+	setSystemLanguagesForTest(func() []string { return []string{"zh-Hans-CN", "en-US"} })
+	t.Cleanup(func() {
+		setSystemLanguagesForTest(nil)
+		SetLocaleFunc(func() string { return LanguageChinese })
+	})
+	a := &App{prefs: defaultPrefs()}
+	ConfigureLanguages(a.Prefs())
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "show-window").Label; label != "显示窗口" {
+		t.Fatalf("Chinese system tray = %q", label)
+	}
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "quit").Label; label != "退出 Gopurr" {
+		t.Fatalf("Chinese system quit = %q", label)
+	}
+
+	// The menu is built when it opens, so a later system-language change applies.
+	setSystemLanguagesForTest(func() []string { return []string{"en-GB"} })
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "show-window").Label; label != "Show Window" {
+		t.Fatalf("English system tray = %q", label)
+	}
+	setSystemLanguagesForTest(func() []string { return []string{"zh-Hant-TW"} })
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "show-window").Label; label != "Show Window" {
+		t.Fatalf("Traditional Chinese tray = %q", label)
+	}
+	setSystemLanguagesForTest(func() []string { return nil })
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "quit").Label; label != "Quit Gopurr" {
+		t.Fatalf("missing system languages tray = %q", label)
+	}
+
+	// An explicit choice still overrides the system list.
+	prefs := a.Prefs()
+	prefs.Language = LanguageChinese
+	ConfigureLanguages(prefs)
+	setSystemLanguagesForTest(func() []string { return []string{"en-US"} })
+	if label := findTrayItem(t, a.trayItems(false, nil, func() {}), "show-window").Label; label != "显示窗口" {
+		t.Fatalf("explicit Chinese tray = %q", label)
+	}
+}
+
+func TestLocaleEnvTag(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"zh_CN.UTF-8", "zh_CN"},
+		{"zh_CN.UTF-8@latin", "zh_CN"},
+		{"en_GB", "en_GB"},
+		{" C ", ""},
+		{"C.UTF-8", ""},
+		{"POSIX", ""},
+		{"", ""},
+	} {
+		if got := localeEnvTag(tc.in); got != tc.want {
+			t.Fatalf("localeEnvTag(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	getenv := func(key string) string {
+		switch key {
+		case "LC_ALL":
+			return "C"
+		case "LC_MESSAGES":
+			return "zh_CN.UTF-8"
+		default:
+			return "en_US.UTF-8"
+		}
+	}
+	if got := languageTagsFromEnv(getenv); len(got) != 1 || got[0] != "zh_CN" {
+		t.Fatalf("languageTagsFromEnv = %q", got)
+	}
+}
+
 func TestLanguageMatching(t *testing.T) {
 	for _, tc := range []struct {
 		preferred []string

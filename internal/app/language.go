@@ -38,9 +38,59 @@ func currentLocale() string {
 	localeMu.RUnlock()
 	lang := fn()
 	if lang == "" || lang == LanguageSystem {
-		return MatchLanguage(nil)
+		return resolvedSystemLanguage()
 	}
 	return lang
+}
+
+// preferredLanguages is the OS list used when the preference is "system".
+// Tests replace it so tray labels do not depend on the runner's language.
+var (
+	systemLangMu sync.RWMutex
+	systemLangFn func() []string
+)
+
+func setSystemLanguagesForTest(fn func() []string) {
+	systemLangMu.Lock()
+	systemLangFn = fn
+	systemLangMu.Unlock()
+}
+
+func preferredLanguages() []string {
+	systemLangMu.RLock()
+	fn := systemLangFn
+	systemLangMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return systemPreferredLanguages()
+}
+
+func resolvedSystemLanguage() string {
+	return MatchLanguage(preferredLanguages())
+}
+
+// languageTagsFromEnv reads a POSIX locale. "zh_CN.UTF-8" becomes "zh_CN".
+// C and POSIX are not user languages and fall through to English.
+func languageTagsFromEnv(getenv func(string) string) []string {
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		tag := localeEnvTag(getenv(key))
+		if tag != "" {
+			return []string{tag}
+		}
+	}
+	return nil
+}
+
+func localeEnvTag(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "C" || value == "POSIX" || strings.HasPrefix(value, "C.") {
+		return ""
+	}
+	if i := strings.IndexAny(value, ".@"); i >= 0 {
+		value = value[:i]
+	}
+	return strings.TrimSpace(value)
 }
 
 // MatchLanguage maps system language tags onto the catalogs we ship.
@@ -95,15 +145,17 @@ func (p Prefs) NativeLanguage() string {
 	return p.Language
 }
 
-// ConfigureLanguages declares English first so unavailable system languages
-// fall back to English. MyGo matches regional tags and observes system changes.
+// ConfigureLanguages installs the saved preference. An explicit language wins.
+// "system" reads the OS preferred-language list on each translation, so a
+// change in System Settings shows up the next time the tray menu opens.
+// Tags we do not ship, including Traditional Chinese, stay on English.
 func ConfigureLanguages(p Prefs) {
 	localize.SetLanguageSource(currentLocale)
 	SetLocaleFunc(func() string {
 		if lang := p.NativeLanguage(); lang != "" {
 			return lang
 		}
-		return MatchLanguage(nil)
+		return resolvedSystemLanguage()
 	})
 }
 
