@@ -76,7 +76,7 @@ function material(role: MaterialRole): MaterialSpec;
 
 - `surface`、`canvas`：永远返回可读的实色或近乎实色的表面；玻璃不是默认值。
 - `sidebar`：macOS 26+ 可用玻璃；Windows 和旧 macOS 使用实色/轻透明表面。若使用整窗 `Backdrop::Sidebar`，这里的表面必须半透明，才能露出整窗材质。当前主窗口没有开启整窗 backdrop，侧栏后面是同色的窗口画布，因此继续使用 `c8` 的高不透明度前景层；把它调成更透明的“肉眼可见玻璃”只会得到灰雾，且会降低导航文字的长期可读性。
-- `floating`、`dialog`：macOS 26+ 使用 `glassEffect` + `backdropFilter`；旧 macOS 只使用 `backdropFilter`；Windows 只使用实色表面和投影。
+- `floating`、`dialog`：macOS 26+ 使用 `glassEffect` + `backdropFilter`；旧 macOS 只使用 `backdropFilter`；Windows 只使用实色表面和投影。对话框使用 `c8`，菜单、选择器和浮动保存条使用略实的 `cc`，既保留磨砂层次，也保护密集文字与底部操作。
 - `scrim`：所有平台都保留遮罩色；只有 macOS 26+ 叠加玻璃，Windows 不加模糊。
 - `status`：只用于标题栏右上角的固定状态胶囊。macOS 26+ 使用 `regular` 玻璃和 16 像素回退模糊，亮色 `b8`、深色 `12` 的填充保证 11.5 号文字与 6 像素状态点可读；Windows 保留亮色 `cc`、深色 `09` 的实色微透底，不复制系统玻璃。
 
@@ -107,6 +107,17 @@ function material(role: MaterialRole): MaterialSpec;
 - 当前 NSH 没有减少透明度/高对比度信号；若后续版本提供，应在 material 层统一降级为不透明表面，而不是每个页面自己判断。
 - 状态不能只靠玻璃颜色或边缘表达；保留文字、图标、勾选或边框。
 - 键盘焦点环必须画在玻璃之上，不能因为材料层或遮罩被覆盖。
+
+## 按压抬升与折射：参考 Telegram 的边界
+
+Telegram macOS 的 `GlassSegmentView` 是目前最接近目标的开源参考（`TelegramMessenger/telegram-macos`，GPL）。它把交互和材质分成两层：
+
+- **交互层（可移植）**：`mouseDown` 立即让选中透镜进入 lifted 状态，`mouseUp` 后至少保持 350ms；移动时连续更新位置，松手才提交选择。抬升并非一次简单的 scale：`GlassTouchEffect` 以速度方向做轻微非等比拉伸和 4pt 外扩，抬起弹簧 `mass 1.36 / stiffness 568 / damping 39.7`，回落弹簧 `mass 2.0 / stiffness 460 / damping 21.8`。
+- **折射层（不可直接移植）**：真正的弯折来自 macOS 26 的 `CASDFGlassDisplacementEffect`、`CASDFKeyFillHighlightEffect`、`CABackdropLayer` 等未公开 AppKit/Core Animation 类型，再叠加 `glassBackground` / `glassForeground` 私有滤镜。Telegram 对这些类做运行时探测，缺失时回退为普通玻璃或纯色。
+
+因此本项目不复制私有透镜实现，也不把“半透明白片 + 阴影”称为液态折射。可复刻的是**时序、尺度、边缘高光和可访问的按压反馈**；真正的透镜弯折需要 NSH 先暴露公开的位移/折射 API，或另做一层经过审核的原生宿主能力。
+
+尝试过的 `Button role="tab"` 组合控件因 `onPressDown`/`onPressUp` 可用、但没有原生 `Tabs` 的方向键焦点语义，键盘回归测试失败，已撤回；不应为了按压动画牺牲 `tablist` 的键盘行为。
 
 ## 验收
 

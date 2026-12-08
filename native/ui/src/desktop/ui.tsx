@@ -82,7 +82,7 @@ export function material(role: MaterialRole, fill?: string) {
       ? { backgroundColor: colorScheme() === "dark" ? "#ffffff09" : "#ffffffcc" }
       : { backgroundColor: colorScheme() === "dark" ? "#ffffff12" : "#ffffffb8", glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
     case "popover": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
-    case "floating": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "d4"), ...GLASS };
+    case "floating": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
     case "dialog": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "c8"), ...GLASS };
     case "scrim": {
       const backgroundColor = colorScheme() === "dark" ? "#05070c8c" : "#0b122470";
