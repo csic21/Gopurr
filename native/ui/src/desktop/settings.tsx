@@ -1,6 +1,6 @@
 import { cleanup, effect, Scroll, signal, View, windowSize } from 'nsh';
 import type { PageProps } from './types';
-import { Action, Column, Empty, Feedback, Field, Group, GroupRow, Heading, Label, Modal, Panel, RADIUS, Row, Section, Select as BaseSelect, Tag, Tabs, Toggle, elevation, fmtBytes, glassFill } from './ui';
+import { Action, Column, Empty, Feedback, Field, Group, GroupRow, Heading, Label, Modal, Panel, RADIUS, Row, Section, Select as BaseSelect, Tag, Tabs, Toggle, elevation, fmtBytes, material } from './ui';
 import { setDesktopDraft, watchDesktopDraft } from './drafts';
 import { desktopPlatform, nativeCall } from './client';
 import { tr } from './i18n';
@@ -34,7 +34,7 @@ export function SaveBar(p:{dirty:boolean;busy:boolean;onSave:()=>void;onDiscard:
       <Row gap={8} style={{flexShrink:0}}><Action quiet label={tr('放弃更改','Discard')} disabled={!p.dirty||p.busy} onPress={p.onDiscard}/><Action primary label={p.busy?tr('正在保存…','Saving…'):tr('保存并应用','Save and apply')} disabled={!p.dirty||p.busy} onPress={p.onSave}/></Row>
     </Row>
   </View>;
-  if(p.floating)return <View style={{paddingHorizontal:16,paddingVertical:windowSize().height<660||windowSize().width<960?10:12,borderRadius:RADIUS.surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("popover"),...glassFill(colors().surface,"e0")}}>{body()}</View>;
+  if(p.floating)return <View style={{paddingHorizontal:16,paddingVertical:windowSize().height<660||windowSize().width<960?10:12,borderRadius:RADIUS.surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("popover"),...material("floating")}}>{body()}</View>;
   return <View style={{paddingTop:10,borderTopWidth:1,borderColor:colors().grid}}>{body()}</View>;
 }
 
