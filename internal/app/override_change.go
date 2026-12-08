@@ -160,8 +160,11 @@ func (a *App) requestOverrideChange(id string, next patch.Overrides, local patch
 			if err == nil {
 				a.finishOverrideChange(id, next, applied)
 			}
-			done(applied, err)
+			// Release the gate before waking the caller. A buffered completion
+			// can otherwise start the next network call while this one is
+			// still marked busy.
 			a.endOverrideChange()
+			done(applied, err)
 			a.invalidate()
 		})
 	}()

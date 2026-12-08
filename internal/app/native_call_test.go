@@ -205,6 +205,26 @@ func TestNativeProxyEditsSurviveRefreshAndPreserveOptionsKeys(t *testing.T) {
 		t.Fatal(first)
 	}
 }
+func TestOverrideChangeClearsBusyBeforeNotifying(t *testing.T) {
+	nativeDispatchFixture(t)
+	a, _ := newSettingsTestApp(t, nil)
+	done := make(chan error, 1)
+	a.requestOverrideChange("", a.ov, a.profileOverrides(""), func(_ bool, err error) {
+		if busyNetwork(a) {
+			err = errors.Join(err, errors.New("network operation still busy at completion"))
+		}
+		done <- err
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("override change did not complete")
+	}
+}
+
 func TestNativeBackupRestoreAndPartialPrefs(t *testing.T) {
 	nativeDispatchFixture(t)
 	a, _ := newSettingsTestApp(t, nil)

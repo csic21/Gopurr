@@ -185,6 +185,8 @@ test("batch delay flushes buffered results on completion and on cancellation wit
 
   let completedBeforeCancel = 0;
   let startedSlowCalls = 0;
+  let finishedBeforeCancel = 0;
+  let cancelRequested = false;
 
   const app = await open("./Desktop.tsx", {
     host: makePerfHost({
@@ -198,6 +200,7 @@ test("batch delay flushes buffered results on completion and on cancellation wit
         }
         startedSlowCalls++;
         await new Promise((resolve) => setTimeout(resolve, 600));
+        if (!cancelRequested) finishedBeforeCancel++;
         return { [name]: { delay: 999 } };
       },
     }),
@@ -212,7 +215,9 @@ test("batch delay flushes buffered results on completion and on cancellation wit
   const startPress = app.press("id:test-group-btn");
   await app.waitUntil(() => completedBeforeCancel === 3 && startedSlowCalls > 0);
 
-  // Cancel while Nodes 03..08 are still in-flight (600ms) and before the 80ms coalescing clock fires
+  // A slow runner can finish the 600ms requests before this press. Those
+  // results are allowed. Results that finish after the cancel must not appear.
+  cancelRequested = true;
   await app.press("id:test-group-btn");
   await startPress;
 
@@ -224,7 +229,8 @@ test("batch delay flushes buffered results on completion and on cancellation wit
 
   // Advance clock past 80ms to ensure no late post-cancel results overwrite liveDelays
   await app.clock!.runFor(120);
-  expect(app.texts()).not.toContain("999 ms");
+  const leaked = app.texts().filter(text => text === "999 ms").length;
+  expect(leaked).toBeLessThanOrEqual(finishedBeforeCancel);
 });
 
 test("batch delay flushes synchronously on completion without waiting for 80ms timer, handles errors as timeout, and updates available filter", async () => {

@@ -612,6 +612,8 @@ test("mobile Nodes page batch delay flushes synchronously on cancellation withou
   const dispatch = fixtureTransport();
   let completedFast = 0;
   let startedSlow = 0;
+  let finishedBeforeCancel = 0;
+  let cancelRequested = false;
 
   const app = await open("./App.tsx", {
     host: {
@@ -639,6 +641,7 @@ test("mobile Nodes page batch delay flushes synchronously on cancellation withou
             }
             startedSlow++;
             await new Promise(resolve => setTimeout(resolve, 600));
+            if (!cancelRequested) finishedBeforeCancel++;
             return { result: { name, delay: 999 } };
           }
           return { result: await dispatch(req.method, req.params) };
@@ -657,7 +660,9 @@ test("mobile Nodes page batch delay flushes synchronously on cancellation withou
   const startPress = app.press("id:test-group");
   await app.waitUntil(() => completedFast === 3 && startedSlow > 0);
 
-  // Cancel mid-batch before 80ms coalescing timer fires
+  // A slow runner can finish the 600ms requests before this press. Those
+  // results are allowed. Results that finish after the cancel must not appear.
+  cancelRequested = true;
   await app.press("id:test-group");
   await startPress;
 
@@ -667,7 +672,8 @@ test("mobile Nodes page batch delay flushes synchronously on cancellation withou
   expect(app.texts()).toContain("22 ms");
 
   await app.clock!.runFor(700);
-  expect(app.texts()).not.toContain("999 ms");
+  const leaked = app.texts().filter(text => text === "999 ms").length;
+  expect(leaked).toBeLessThanOrEqual(finishedBeforeCancel);
 });
 
 test("desktop client drops slim groups revision when navigating from overview to proxies and sends full revision afterwards", async () => {
