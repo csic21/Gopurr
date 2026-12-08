@@ -29,6 +29,7 @@ func (b *Embedded) SetClipboardCallbacks(onConn func(peer Device, conn net.Conn)
 func (b *Embedded) SetClipboardAccess(ctx context.Context, allow bool) error {
 	if !allow {
 		b.mu.Lock()
+		b.clipDesired = false
 		toClose := b.closeClipboardLocked("")
 		n := b.node
 		shields := !(b.allow || b.clipAllow)
@@ -41,9 +42,10 @@ func (b *Embedded) SetClipboardAccess(ctx context.Context, allow bool) error {
 		}
 		_, _ = n.lc.EditPrefs(ctx, safePrefs(true, shields))
 		b.mu.Lock()
-		wantShields := b.node == n && !(b.allow || b.clipAllow)
+		sameNode := b.node == n
+		wantShields := !(b.allow || b.clipAllow)
 		b.mu.Unlock()
-		if b.node == n && wantShields != shields {
+		if sameNode && wantShields != shields {
 			_, _ = n.lc.EditPrefs(ctx, safePrefs(true, wantShields))
 		}
 		return nil
@@ -65,6 +67,7 @@ func (b *Embedded) SetClipboardAccess(ctx context.Context, allow bool) error {
 		return errors.New(localize.Text("请先连接内置组网"))
 	}
 	epoch := b.clipEpoch
+	accEpoch := b.accessEpoch
 	b.mu.Unlock()
 
 	status, err := n.lc.Status(ctx)
@@ -77,19 +80,167 @@ func (b *Embedded) SetClipboardAccess(ctx context.Context, allow bool) error {
 	}
 
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.node != n {
+		b.mu.Unlock()
 		return errors.New(localize.Text("组网已断开"))
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	var retErr error
+	var reconfirm bool
+	prevDesired := b.clipDesired
+	switch {
+	case ctx.Err() != nil:
+		retErr = ctx.Err()
+	case b.clipEpoch != epoch:
+		retErr = errors.New(localize.Text("剪贴板访问已取消，请重新开启"))
+	default:
+		n.running = true
+		b.clipAllow = true
+		b.clipDesired = true
+		reconfirm = b.accessEpoch != accEpoch
+		accEpoch = b.accessEpoch
 	}
-	if b.clipEpoch != epoch {
+	wantShields := !(b.allow || b.clipAllow)
+	b.mu.Unlock()
+
+	if retErr != nil {
+		if wantShields {
+			b.restoreShieldsBestEffort(n)
+		}
+		return retErr
+	}
+	if reconfirm {
+		return b.reconfirmClipboardShields(ctx, n, epoch, accEpoch, true, prevDesired)
+	}
+	return nil
+}
+
+// restoreClipboardAccess reapplies ShieldsUp=false and clipAllow=true when a
+// new or reconnected nodeSession reaches Running while clipDesired is true.
+func (b *Embedded) restoreClipboardAccess(ctx context.Context, n *nodeSession) {
+	if n == nil || n.lc == nil || ctx.Err() != nil {
+		return
+	}
+	b.mu.Lock()
+	if b.node != n || b.initErr != nil || !b.clipDesired || b.clipAllow {
+		b.mu.Unlock()
+		return
+	}
+	epoch := b.clipEpoch
+	accEpoch := b.accessEpoch
+	b.mu.Unlock()
+
+	prefs, err := n.lc.EditPrefs(ctx, safePrefs(true, false))
+	if err != nil || prefs.ShieldsUp {
+		return
+	}
+
+	b.mu.Lock()
+	if b.node == n && b.initErr == nil && b.clipDesired && b.clipEpoch == epoch && n.running && ctx.Err() == nil {
+		b.clipAllow = true
+		reconfirm := b.accessEpoch != accEpoch
+		accEpoch = b.accessEpoch
+		b.mu.Unlock()
+		if reconfirm {
+			_ = b.reconfirmClipboardShields(ctx, n, epoch, accEpoch, false, true)
+		}
+		return
+	}
+	sameNode := b.node == n
+	wantShields := !(b.allow || b.clipAllow)
+	b.mu.Unlock()
+
+	if sameNode && wantShields {
+		b.restoreShieldsBestEffort(n)
+	}
+}
+
+// reconfirmClipboardShields re-issues ShieldsUp=false when SetIncoming(false)
+// or BlockNow bumped accessEpoch while an initial clipboard EditPrefs was in
+// flight, ensuring tsnet never remains ShieldsUp=true while clipAllow=true.
+func (b *Embedded) reconfirmClipboardShields(ctx context.Context, n *nodeSession, clipEpoch, accEpoch uint64, strict, prevDesired bool) error {
+	rollback := func(retErr error) error {
+		toClose := b.closeClipboardLocked("")
+		if strict {
+			b.clipDesired = prevDesired
+		}
+		wantShields := !(b.allow || b.clipAllow)
+		b.mu.Unlock()
+		for _, c := range toClose {
+			_ = c.Close()
+		}
+		if wantShields {
+			b.restoreShieldsBestEffort(n)
+		}
+		return retErr
+	}
+
+	for range 4 {
+		prefs, err := n.lc.EditPrefs(ctx, safePrefs(true, false))
+
+		b.mu.Lock()
+		if b.node != n {
+			b.mu.Unlock()
+			return errors.New(localize.Text("组网已断开"))
+		}
+		if b.clipEpoch != clipEpoch || !b.clipDesired || !b.clipAllow {
+			wantShields := !(b.allow || b.clipAllow)
+			b.mu.Unlock()
+			if wantShields {
+				b.restoreShieldsBestEffort(n)
+			}
+			return errors.New(localize.Text("剪贴板访问已取消，请重新开启"))
+		}
+		if err != nil || prefs.ShieldsUp {
+			if ctx.Err() != nil {
+				return rollback(ctx.Err())
+			}
+			return rollback(errors.New(localize.Text("内置组网设置未确认，剪贴板共享保持关闭")))
+		}
+		if ctx.Err() != nil {
+			return rollback(ctx.Err())
+		}
+		if b.accessEpoch == accEpoch {
+			b.mu.Unlock()
+			return nil
+		}
+		accEpoch = b.accessEpoch
+		b.mu.Unlock()
+	}
+
+	b.mu.Lock()
+	if b.node != n {
+		b.mu.Unlock()
+		return errors.New(localize.Text("组网已断开"))
+	}
+	if b.clipEpoch != clipEpoch || !b.clipDesired || !b.clipAllow {
+		wantShields := !(b.allow || b.clipAllow)
+		b.mu.Unlock()
+		if wantShields {
+			b.restoreShieldsBestEffort(n)
+		}
 		return errors.New(localize.Text("剪贴板访问已取消，请重新开启"))
 	}
-	n.running = true
-	b.clipAllow = true
-	return nil
+	return rollback(errors.New(localize.Text("内置组网设置未确认，剪贴板共享保持关闭")))
+}
+
+func (b *Embedded) restoreShieldsBestEffort(n *nodeSession) {
+	if n == nil || n.lc == nil {
+		return
+	}
+	parent := n.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	_, _ = n.lc.EditPrefs(rctx, safePrefs(true, true))
+	b.mu.Lock()
+	sameNode := b.node == n
+	wantShields := !(b.allow || b.clipAllow)
+	b.mu.Unlock()
+	if sameNode && !wantShields {
+		_, _ = n.lc.EditPrefs(rctx, safePrefs(true, false))
+	}
 }
 
 // DialClipboard connects directly over userspace tsnet to a peer's reserved

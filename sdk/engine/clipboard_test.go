@@ -303,3 +303,260 @@ func TestEngineClipboardLazyFileOfferPollAndFetch(t *testing.T) {
 		t.Fatalf("fetched file mismatch (%v)", err)
 	}
 }
+
+type sdkDesktopSysClipboard struct {
+	mu    sync.Mutex
+	wrote []clipboard.Payload
+}
+
+func (s *sdkDesktopSysClipboard) SupportsAutoWatch() bool       { return true }
+func (s *sdkDesktopSysClipboard) Watch(context.Context, func()) {}
+func (s *sdkDesktopSysClipboard) Read() (clipboard.Payload, error) {
+	return clipboard.Payload{}, clipboard.ErrEmpty
+}
+func (s *sdkDesktopSysClipboard) Write(p clipboard.Payload) error {
+	s.mu.Lock()
+	cp := p
+	cp.Data = append([]byte(nil), p.Data...)
+	cp.FilePaths = append([]string(nil), p.FilePaths...)
+	s.wrote = append(s.wrote, cp)
+	s.mu.Unlock()
+	return nil
+}
+func (s *sdkDesktopSysClipboard) snapshot() []clipboard.Payload {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]clipboard.Payload, len(s.wrote))
+	copy(out, s.wrote)
+	return out
+}
+func (s *sdkDesktopSysClipboard) waitWrites(t *testing.T, want int) []clipboard.Payload {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := s.snapshot(); len(got) >= want {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return s.snapshot()
+}
+
+type sdkWakeMeshBackend struct {
+	sdkClipTransport
+	status mesh.Status
+}
+
+func (b *sdkWakeMeshBackend) Read(context.Context) (mesh.Status, error) { return b.status, nil }
+func (b *sdkWakeMeshBackend) Connect(context.Context) (string, error)   { return "", nil }
+func (b *sdkWakeMeshBackend) SetIncoming(context.Context, bool) error   { return nil }
+func (b *sdkWakeMeshBackend) Disconnect(context.Context) error          { return nil }
+func (b *sdkWakeMeshBackend) Accesses(context.Context) (mesh.Observation, error) {
+	return mesh.Observation{}, nil
+}
+
+func TestEngineClipboardMultiFileOfferImageSendAndMeshWake(t *testing.T) {
+	home := t.TempDir()
+	store, err := profile.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trEngine := &sdkWakeMeshBackend{
+		sdkClipTransport: sdkClipTransport{
+			self:    mesh.Device{ID: "dev-phone", Name: "Phone", Online: true},
+			peers:   []mesh.Device{{ID: "dev-pc", Name: "PC", Online: true}},
+			running: false,
+		},
+		status: mesh.Status{Installed: true, Official: true, Running: true, State: "Running", ShieldsKnown: true, ShieldsUp: true},
+	}
+	trPC := &sdkClipTransport{
+		self:    mesh.Device{ID: "dev-pc", Name: "PC", Online: true},
+		peers:   []mesh.Device{{ID: "dev-phone", Name: "Phone", Online: true}},
+		running: true,
+	}
+	trEngine.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trPC.onConn(trEngine.self, c2)
+		return c1, trPC.self, nil
+	}
+	trPC.dialFn = func(string) (net.Conn, mesh.Device, error) {
+		c1, c2 := net.Pipe()
+		go trEngine.onConn(trPC.self, c2)
+		return c1, trEngine.self, nil
+	}
+
+	e := &Engine{
+		home:        home,
+		store:       store,
+		core:        core.New(filepath.Join(home, "mihomo")),
+		mode:        "rule",
+		vpnFD:       -1,
+		delays:      map[string]uint16{},
+		closeCh:     make(chan struct{}),
+		meshBackend: trEngine,
+	}
+	e.mu.Lock()
+	ctrl := e.ensureMeshLocked()
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		if e.clipboard != nil {
+			e.clipboard.Close()
+		}
+		if e.closeCh != nil {
+			select {
+			case <-e.closeCh:
+			default:
+				close(e.closeCh)
+			}
+		}
+		e.mu.Unlock()
+		if ctrl != nil {
+			_ = ctrl.Shutdown()
+		}
+	}()
+
+	sysPC := &sdkDesktopSysClipboard{}
+	svcPC := clipboard.New(t.TempDir(), trPC, sysPC, nil)
+	defer svcPC.Close()
+	if err := svcPC.SetEnabled(context.Background(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enable clipboard while mesh is stopped, then transition mesh running and fire onMeshUpdate
+	// multiple times to verify serialized non-blocking OnMeshStateChanged activates transport access.
+	if raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.enable","params":{"enabled":true}}`)); bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.enable failed: %s", raw)
+	}
+	trEngine.mu.Lock()
+	trEngine.running = true
+	trEngine.mu.Unlock()
+	for range 5 {
+		e.onMeshUpdate()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		trEngine.mu.Lock()
+		allowed := trEngine.allow
+		trEngine.mu.Unlock()
+		if allowed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	trEngine.mu.Lock()
+	allowed := trEngine.allow
+	trEngine.mu.Unlock()
+	if !allowed {
+		t.Fatal("onMeshUpdate did not activate clipboard transport access")
+	}
+
+	// 1. Mobile sends text + alpha PNG via clipboard.send -> Desktop receives both.
+	if raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.send","params":{"kind":"text","text":"from-phone"}}`)); bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.send text failed: %s", raw)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 3, 3))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 100, G: 200, B: 50, A: 180})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	imgReq, _ := json.Marshal(map[string]any{
+		"method": "clipboard.send",
+		"params": map[string]any{"kind": "image", "dataBase64": base64.StdEncoding.EncodeToString(pngBuf.Bytes())},
+	})
+	if raw := e.Dispatch(context.Background(), imgReq); bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.send image failed: %s", raw)
+	}
+
+	// 2. Mobile offers owned temp file via clipboard.offerFile -> Desktop receives via Tier-1 eager push
+	// and mobile temp file is deleted.
+	tmpFile := filepath.Join(t.TempDir(), "upload.bin")
+	if err := os.WriteFile(tmpFile, []byte("phone-file-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offerReq, _ := json.Marshal(map[string]any{
+		"method": "clipboard.offerFile",
+		"params": map[string]any{"path": tmpFile, "fileName": "photo.bin", "mime": "application/octet-stream"},
+	})
+	if raw := e.Dispatch(context.Background(), offerReq); bytes.Contains(raw, []byte(`"error"`)) {
+		t.Fatalf("clipboard.offerFile failed: %s", raw)
+	}
+	if _, err := os.Stat(tmpFile); !os.IsNotExist(err) {
+		t.Fatalf("expected owned temp file to be removed, stat err=%v", err)
+	}
+	pcWrites := sysPC.waitWrites(t, 3)
+	if len(pcWrites) != 3 || pcWrites[0].Kind != clipboard.KindText || string(pcWrites[0].Data) != "from-phone" ||
+		pcWrites[1].Kind != clipboard.KindImage || len(pcWrites[1].Data) == 0 ||
+		pcWrites[2].Kind != clipboard.KindFile || len(pcWrites[2].Paths()) != 1 {
+		t.Fatalf("unexpected desktop writes: %+v", pcWrites)
+	}
+	if got, err := os.ReadFile(pcWrites[2].Paths()[0]); err != nil || string(got) != "phone-file-payload" {
+		t.Fatalf("desktop received file mismatch: %q %v", got, err)
+	}
+
+	// 3. Desktop shares multi-file + 0-byte + nested dir -> Mobile polls FileCount=3, fetches, checks progress, cancels, dismisses.
+	multiDir := t.TempDir()
+	mf1 := filepath.Join(multiDir, "a.txt")
+	mf2 := filepath.Join(multiDir, "zero.txt")
+	sub := filepath.Join(multiDir, "docs")
+	mf3 := filepath.Join(sub, "readme.txt")
+	if err := os.WriteFile(mf1, []byte("alpha-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mf2, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mf3, []byte("readme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcPC.OfferFiles(context.Background(), []string{mf1, mf2, sub}, false); err != nil {
+		t.Fatalf("OfferFiles failed: %v", err)
+	}
+
+	pollRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.poll","params":{"waitMs":1000}}`))
+	var pollResp struct {
+		Result struct {
+			Active  bool                       `json:"active"`
+			Pending *clipboard.PendingIncoming `json:"pending"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(pollRaw, &pollResp); err != nil || !pollResp.Result.Active ||
+		pollResp.Result.Pending == nil || pollResp.Result.Pending.Kind != clipboard.KindFile ||
+		pollResp.Result.Pending.FileCount != 4 {
+		t.Fatalf("expected multi-file offer with FileCount=4, got %s (%v)", pollRaw, err)
+	}
+
+	fetchReq, _ := json.Marshal(map[string]any{"method": "clipboard.fetchFile", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
+	fetchRaw := e.Dispatch(context.Background(), fetchReq)
+	var fetchResp struct {
+		Result struct {
+			Path string `json:"path"`
+			Size int64  `json:"size"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(fetchRaw, &fetchResp); err != nil || fetchResp.Result.Path == "" || fetchResp.Result.Size != int64(len("alpha-data")+len("readme")) {
+		t.Fatalf("clipboard.fetchFile multi-file failed: %s (%v)", fetchRaw, err)
+	}
+	if data, err := os.ReadFile(fetchResp.Result.Path); err != nil || string(data) != "alpha-data" {
+		t.Fatalf("fetched first file mismatch: %q %v", data, err)
+	}
+
+	progRaw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.fileProgress"}`))
+	if !bytes.Contains(progRaw, []byte(`"done":true`)) {
+		t.Fatalf("expected done fileProgress, got %s", progRaw)
+	}
+	if raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.cancelFile"}`)); !bytes.Contains(raw, []byte(`"ok":true`)) {
+		t.Fatalf("clipboard.cancelFile failed: %s", raw)
+	}
+	dismissReq, _ := json.Marshal(map[string]any{"method": "clipboard.dismiss", "params": map[string]any{"token": pollResp.Result.Pending.Token}})
+	if raw := e.Dispatch(context.Background(), dismissReq); !bytes.Contains(raw, []byte(`"ok":true`)) {
+		t.Fatalf("clipboard.dismiss failed: %s", raw)
+	}
+	if raw := e.Dispatch(context.Background(), []byte(`{"method":"clipboard.peer.update","params":{"deviceId":"dev-pc","allowSend":false,"allowReceive":true}}`)); bytes.Contains(raw, []byte(`"error"`)) || !bytes.Contains(raw, []byte(`"allowSend":false`)) {
+		t.Fatalf("clipboard.peer.update failed: %s", raw)
+	}
+}

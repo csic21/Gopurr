@@ -226,14 +226,13 @@ func New() *App {
 		delays:    map[string]uint16{},
 	}
 	embeddedMesh := mesh.NewEmbedded(filepath.Join(dir, "tailnet"), func(port uint16) bool { return uint32(port) == a.meshReservedPort.Load() })
+	clipSvc := clipboard.New(filepath.Join(dir, "tailnet"), embeddedMesh, clipboard.NewSystemClipboard(), a.invalidate)
+	a.clipboard = clipSvc
 	a.meshClient = mesh.New(embeddedMesh, filepath.Join(dir, "mesh.json"), func() {
-		if a.clipboard != nil {
-			_, _, running, _ := embeddedMesh.ClipboardPeers()
-			go a.clipboard.OnMeshStateChanged(running)
-		}
+		_, _, running, _ := embeddedMesh.ClipboardPeers()
+		clipSvc.OnMeshStateChanged(running)
 		a.invalidate()
 	})
-	a.clipboard = clipboard.New(filepath.Join(dir, "tailnet"), embeddedMesh, clipboard.NewSystemClipboard(), a.invalidate)
 	switch {
 	case err != nil:
 		a.initErr = tr("数据目录不可用: ") + err.Error()
@@ -295,6 +294,15 @@ func New() *App {
 
 // DataDirectory is the desktop data folder, including the GOPURR_HOME override.
 func DataDirectory() (string, error) { return appDir() }
+
+// RemoteToken returns the currently configured remote console bearer token,
+// or an empty string if none is set.
+func (a *App) RemoteToken() string {
+	if a == nil {
+		return ""
+	}
+	return a.remoteConfigSnapshot().Token
+}
 
 func appDir() (string, error) {
 	// GOPURR_HOME keeps profiles, overrides and logs next to the binary,

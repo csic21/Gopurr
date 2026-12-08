@@ -48,6 +48,7 @@ type Embedded struct {
 	allow       bool   // never persisted; false before any network activity
 	accessEpoch uint64 // invalidates pending grants whenever access is revoked
 	clipAllow   bool
+	clipDesired bool // survives Disconnect/reconnect until SetClipboardAccess(ctx, false)
 	clipEpoch   uint64
 	clipHandler func(peer Device, conn net.Conn)
 	clipRevoke  func(deviceID string)
@@ -141,6 +142,7 @@ func (b *Embedded) Read(ctx context.Context) (Status, error) {
 		return s, errors.New(localize.Text("无法读取内置组网内核状态"))
 	}
 	s, peers, self, devices := statusFromIPN(s, rawStatus)
+	var restoreClipboard bool
 	b.mu.Lock()
 	if b.node == n {
 		if n.routeIPs == nil {
@@ -159,8 +161,12 @@ func (b *Embedded) Read(ctx context.Context) (Status, error) {
 		n.peers, n.self, n.devices, n.selfDev, n.running = peers, self, devices, s.Self, s.Running
 		s.ShieldsUp = !b.allow
 		b.sessionRoutesLocked(n, &s)
+		restoreClipboard = s.Running && b.clipDesired && !b.clipAllow && b.initErr == nil
 	}
 	b.mu.Unlock()
+	if restoreClipboard {
+		b.restoreClipboardAccess(ctx, n)
+	}
 	return s, nil
 }
 
@@ -417,6 +423,12 @@ func (b *Embedded) HandleNetworkChange(ctx context.Context, change NetworkChange
 		return false, nil
 	}
 	if !change.ForceRebind && err == nil && st.BackendState == "Running" && st.Self != nil && st.Self.Online && len(st.Health) == 0 {
+		b.mu.Lock()
+		if b.node == n {
+			n.running = true
+		}
+		b.mu.Unlock()
+		b.restoreClipboardAccess(ctx, n)
 		return false, nil
 	}
 	_, err = b.Connect(ctx)
@@ -447,6 +459,7 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 		}
 	}
 	epoch := b.accessEpoch
+	clipEpoch := b.clipEpoch
 	shields := !(allow || b.clipAllow)
 	b.mu.Unlock()
 	if n == nil {
@@ -467,6 +480,7 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 		b.mu.Unlock()
 		return errors.New(localize.Text("组网已断开"))
 	}
+	reconfirm := false
 	if allow {
 		if err := ctx.Err(); err != nil {
 			b.mu.Unlock()
@@ -477,11 +491,19 @@ func (b *Embedded) SetIncoming(ctx context.Context, allow bool) error {
 			return errors.New(localize.Text("组网访问授权已撤销，请重新确认"))
 		}
 		b.allow = true
+		reconfirm = b.clipEpoch != clipEpoch
 	}
 	wantShields := !(b.allow || b.clipAllow)
 	b.mu.Unlock()
-	if wantShields != shields {
+	if wantShields != shields || (reconfirm && !wantShields) {
 		_, _ = n.lc.EditPrefs(ctx, safePrefs(true, wantShields))
+		b.mu.Lock()
+		sameNode := b.node == n
+		finalShields := !(b.allow || b.clipAllow)
+		b.mu.Unlock()
+		if sameNode && finalShields != wantShields {
+			_, _ = n.lc.EditPrefs(ctx, safePrefs(true, finalShields))
+		}
 	}
 	return nil
 }

@@ -21,6 +21,7 @@ import (
 	"gopurr/internal/app"
 	"gopurr/internal/autostart"
 	"gopurr/internal/buildinfo"
+	"gopurr/internal/clipboard"
 	"gopurr/internal/instance"
 	"gopurr/internal/nativehost"
 	"gopurr/internal/patch"
@@ -318,13 +319,7 @@ func runNativeBackend(args []string) error {
 		case "host.file.open", "host.file.save":
 			return nativeFileDialog(method, params)
 		case "host.clipboard.write":
-			var p struct {
-				Text string `json:"text"`
-			}
-			if err := json.Unmarshal(params, &p); err != nil {
-				return nil, err
-			}
-			return map[string]bool{"ok": true}, shell.WriteClipboard(p.Text)
+			return handleHostClipboardWrite(params, a.RemoteToken)
 		case "host.openURL":
 			var p struct {
 				URL string `json:"url"`
@@ -375,6 +370,41 @@ func runNativeBackend(args []string) error {
 	case <-stopped:
 	}
 	return nil
+}
+
+var (
+	writeHostClipboard          = shell.WriteClipboard
+	writeHostSensitiveClipboard = clipboard.WriteSensitiveText
+)
+
+func handleHostClipboardWrite(params json.RawMessage, activeRemoteToken func() string) (any, error) {
+	var p struct {
+		Text      string `json:"text"`
+		Sensitive bool   `json:"sensitive,omitempty"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	sensitive := p.Sensitive
+	if !sensitive && activeRemoteToken != nil {
+		if token := strings.TrimSpace(activeRemoteToken()); token != "" && strings.TrimSpace(p.Text) == token {
+			sensitive = true
+		}
+	}
+	if sensitive {
+		err := writeHostSensitiveClipboard(p.Text)
+		if errors.Is(err, clipboard.ErrUnsupported) {
+			err = writeHostClipboard(p.Text)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+	}
+	if err := writeHostClipboard(p.Text); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
 }
 
 func nativeURLScheme(s string) bool {

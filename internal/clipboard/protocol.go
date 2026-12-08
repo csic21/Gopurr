@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -17,62 +17,101 @@ import (
 )
 
 const (
-	protocolVersion = 1
+	protocolVersion = 2
 
 	handshakeMaxFrame = 4096
-	dataMaxFrame      = MaxImageBytes + 4096
+	pushHeaderMaxLen  = 64 * 1024
 	StreamChunkBytes  = 256 * 1024
+	dataMaxFrame      = StreamChunkBytes + pushHeaderMaxLen + 1024
 
-	msgClipPush  byte = 1
-	msgClipAck   byte = 2
-	msgRevoke    byte = 3
-	msgClipStart byte = 4
-	msgClipChunk byte = 5
-	msgClipEnd   byte = 6
-	msgFileOffer byte = 7
-	msgFilePull  byte = 8
-	msgFileStart byte = 9
-	msgFileChunk byte = 10
-	msgFileEnd   byte = 11
+	msgItemPush  byte = 1 // [1:type][4:hdrLen][hdrJSON][inlineBytes?]
+	msgItemOffer byte = 2 // [1:type][offerJSON]
+	msgOfferPull byte = 3 // [1:type][pullJSON]
+	msgDataChunk byte = 4 // [1:type][4:entryIdx][8:offset][4:len][payload]
+	msgDataEnd   byte = 5 // [1:type][endJSON]
+	msgAck       byte = 6 // [1:type][ackJSON]
 
-	wireKindText  byte = 1
-	wireKindImage byte = 2
-
-	ioTimeout            = 15 * time.Second
-	dialHandshakeTimeout = 3 * time.Second
+	dialHandshakeTimeout = 5 * time.Second
+	chunkIdleTimeout     = 30 * time.Second
 )
 
 type helloHeader struct {
-	Version   int    `json:"version"`
-	Mode      string `json:"mode"` // "sync" | "pair"
-	ClientID  string `json:"clientId"`
-	Name      string `json:"name,omitempty"`
-	EdPub     []byte `json:"edPub,omitempty"`
-	EphPub    []byte `json:"ephPub"`
-	Nonce     []byte `json:"nonce"`
-	Timestamp int64  `json:"timestamp"`
+	Version   int      `json:"version"`
+	Mode      string   `json:"mode"` // "sync"
+	ClientID  string   `json:"clientId"`
+	SessionID string   `json:"sessionId,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	EdPub     []byte   `json:"edPub,omitempty"`
+	EphPub    []byte   `json:"ephPub"`
+	Nonce     []byte   `json:"nonce"`
+	Timestamp int64    `json:"timestamp"`
+	Caps      PeerCaps `json:"caps"`
 }
 
 type serverHello struct {
-	ServerID string `json:"serverId"`
-	Name     string `json:"name,omitempty"`
-	EdPub    []byte `json:"edPub,omitempty"`
-	EphPub   []byte `json:"ephPub"`
-	Nonce    []byte `json:"nonce"`
-	Sig      []byte `json:"sig,omitempty"`
-	Mac      []byte `json:"mac,omitempty"`
+	ServerID  string   `json:"serverId"`
+	SessionID string   `json:"sessionId,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	EdPub     []byte   `json:"edPub,omitempty"`
+	EphPub    []byte   `json:"ephPub"`
+	Nonce     []byte   `json:"nonce"`
+	Caps      PeerCaps `json:"caps"`
+	Sig       []byte   `json:"sig,omitempty"`
 }
 
 type clientFinish struct {
 	Sig []byte `json:"sig,omitempty"`
-	Mac []byte `json:"mac,omitempty"`
 }
 
-func writeFrame(conn net.Conn, maxLen int, body []byte) error {
+type itemPushHeader struct {
+	ItemID      string      `json:"itemId"`
+	OriginSeq   uint64      `json:"originSeq"`
+	Kind        string      `json:"kind"` // KindText | KindImage | KindFile
+	MIME        string      `json:"mime,omitempty"`
+	Size        int64       `json:"size"`
+	SHA256      string      `json:"sha256,omitempty"` // hex (text/image)
+	Inline      bool        `json:"inline,omitempty"` // true => payload follows hdrJSON in same frame
+	DisplayName string      `json:"displayName,omitempty"`
+	Roots       []string    `json:"roots,omitempty"`
+	Entries     []FileEntry `json:"entries,omitempty"`
+}
+
+type itemOfferMsg struct {
+	OfferID     string      `json:"offerId"`
+	ItemID      string      `json:"itemId"`
+	OriginSeq   uint64      `json:"originSeq"`
+	DisplayName string      `json:"displayName"`
+	MIME        string      `json:"mime,omitempty"`
+	Roots       []string    `json:"roots"`
+	Entries     []FileEntry `json:"entries"`
+	TotalSize   int64       `json:"totalSize"`
+	TTLMs       int64       `json:"ttlMs"`
+}
+
+type offerPullMsg struct {
+	OfferID string `json:"offerId"`
+}
+
+type dataEndMsg struct {
+	ItemID    string         `json:"itemId"`
+	SHA256    string         `json:"sha256,omitempty"`
+	EntrySums map[int]string `json:"entrySums,omitempty"`
+}
+
+type ackMsg struct {
+	OK     bool   `json:"ok"`
+	ItemID string `json:"itemId,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+func writeFrame(conn net.Conn, maxLen int, timeout time.Duration, body []byte) error {
 	if len(body) > maxLen {
 		return errors.New("frame exceeds maximum size")
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(ioTimeout))
+	if timeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	}
 	var hdr [4]byte
 	binary.BigEndian.PutUint32(hdr[:], uint32(len(body)))
 	if _, err := conn.Write(hdr[:]); err != nil {
@@ -85,8 +124,10 @@ func writeFrame(conn net.Conn, maxLen int, body []byte) error {
 	return err
 }
 
-func readFrame(conn net.Conn, maxLen int) ([]byte, error) {
-	_ = conn.SetReadDeadline(time.Now().Add(ioTimeout))
+func readFrame(conn net.Conn, maxLen int, timeout time.Duration) ([]byte, error) {
+	if timeout > 0 {
+		_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	}
 	var hdr [4]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
 		return nil, err
@@ -103,290 +144,6 @@ func readFrame(conn net.Conn, maxLen int) ([]byte, error) {
 		}
 	}
 	return buf, nil
-}
-
-func validatePayloadForWire(p Payload) (kindByte byte, sum [32]byte, err error) {
-	switch p.Kind {
-	case KindText:
-		if len(p.Data) == 0 || len(p.Data) > MaxTextBytes || !utf8.Valid(p.Data) {
-			return 0, sum, errors.New("invalid UTF-8 text payload")
-		}
-		kindByte = wireKindText
-	case KindImage:
-		if len(p.Data) == 0 || len(p.Data) > MaxImageBytes {
-			return 0, sum, errors.New("invalid image payload size")
-		}
-		kindByte = wireKindImage
-	default:
-		return 0, sum, errors.New("unsupported payload kind")
-	}
-	return kindByte, sha256.Sum256(p.Data), nil
-}
-
-func wireKindToMeta(b byte) (kind, mime string, maxBytes int, err error) {
-	switch b {
-	case wireKindText:
-		return KindText, MIMEText, MaxTextBytes, nil
-	case wireKindImage:
-		return KindImage, MIMEImage, MaxImageBytes, nil
-	default:
-		return "", "", 0, errors.New("unknown payload kind")
-	}
-}
-
-func encodePush(p Payload) ([]byte, error) {
-	kindByte, sum, err := validatePayloadForWire(p)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, 1+1+32+4+len(p.Data))
-	out[0] = msgClipPush
-	out[1] = kindByte
-	copy(out[2:34], sum[:])
-	binary.BigEndian.PutUint32(out[34:38], uint32(len(p.Data)))
-	copy(out[38:], p.Data)
-	return out, nil
-}
-
-// writePushStream encrypts and sends p over ac. Payloads larger than
-// StreamChunkBytes are split into <= 256 KiB authenticated chunks so each
-// frame stays responsive and refreshes the per-frame deadline.
-func writePushStream(ac *AEADConn, p Payload) error {
-	if len(p.Data) <= StreamChunkBytes {
-		frame, err := encodePush(p)
-		if err != nil {
-			return err
-		}
-		defer clear(frame)
-		return ac.WritePlain(frame)
-	}
-	kindByte, sum, err := validatePayloadForWire(p)
-	if err != nil {
-		return err
-	}
-	var start [38]byte
-	start[0] = msgClipStart
-	start[1] = kindByte
-	copy(start[2:34], sum[:])
-	binary.BigEndian.PutUint32(start[34:38], uint32(len(p.Data)))
-	if err := ac.WritePlain(start[:]); err != nil {
-		return err
-	}
-
-	chunkBuf := make([]byte, 9+StreamChunkBytes)
-	defer clear(chunkBuf)
-	for offset := 0; offset < len(p.Data); offset += StreamChunkBytes {
-		end := min(offset+StreamChunkBytes, len(p.Data))
-		n := end - offset
-		chunkBuf[0] = msgClipChunk
-		binary.BigEndian.PutUint32(chunkBuf[1:5], uint32(offset))
-		binary.BigEndian.PutUint32(chunkBuf[5:9], uint32(n))
-		copy(chunkBuf[9:9+n], p.Data[offset:end])
-		if err := ac.WritePlain(chunkBuf[:9+n]); err != nil {
-			return err
-		}
-	}
-
-	var endFrame [33]byte
-	endFrame[0] = msgClipEnd
-	copy(endFrame[1:33], sum[:])
-	return ac.WritePlain(endFrame[:])
-}
-
-// readPushStream reads either a single-frame msgClipPush or a multi-chunk
-// msgClipStart/msgClipChunk/msgClipEnd stream and verifies its SHA-256 digest.
-func readPushStream(ac *AEADConn) (Payload, error) {
-	raw, err := ac.ReadPlain()
-	if err != nil {
-		return Payload{}, err
-	}
-	return readPushStreamWithFirst(ac, raw)
-}
-
-func readPushStreamWithFirst(ac *AEADConn, raw []byte) (Payload, error) {
-	if len(raw) == 0 {
-		return Payload{}, errors.New("empty push frame")
-	}
-	if raw[0] == msgClipPush {
-		defer clear(raw)
-		msgType, push, _, _, _, err := decodeMessage(raw)
-		if err != nil || msgType != msgClipPush {
-			if err == nil {
-				err = errors.New("unexpected message type")
-			}
-			return Payload{}, err
-		}
-		return push, nil
-	}
-	if raw[0] != msgClipStart || len(raw) != 38 {
-		clear(raw)
-		return Payload{}, errors.New("unexpected push stream header")
-	}
-	kind, mime, maxBytes, err := wireKindToMeta(raw[1])
-	if err != nil {
-		clear(raw)
-		return Payload{}, err
-	}
-	var expectedSum [32]byte
-	copy(expectedSum[:], raw[2:34])
-	totalLen := int(binary.BigEndian.Uint32(raw[34:38]))
-	clear(raw)
-	if totalLen <= 0 || totalLen > maxBytes {
-		return Payload{}, errors.New("stream payload length out of bounds")
-	}
-
-	data := make([]byte, totalLen)
-	received := 0
-	for {
-		frame, err := ac.ReadPlain()
-		if err != nil {
-			clear(data)
-			return Payload{}, err
-		}
-		if len(frame) == 0 {
-			clear(data)
-			return Payload{}, errors.New("empty stream frame")
-		}
-		switch frame[0] {
-		case msgClipChunk:
-			if len(frame) < 9 {
-				clear(frame)
-				clear(data)
-				return Payload{}, errors.New("truncated clip chunk")
-			}
-			offset := int(binary.BigEndian.Uint32(frame[1:5]))
-			chunkLen := int(binary.BigEndian.Uint32(frame[5:9]))
-			if chunkLen <= 0 || chunkLen > StreamChunkBytes || len(frame) != 9+chunkLen || offset != received || offset+chunkLen > totalLen {
-				clear(frame)
-				clear(data)
-				return Payload{}, errors.New("invalid clip chunk bounds or sequence")
-			}
-			copy(data[offset:offset+chunkLen], frame[9:])
-			received += chunkLen
-			clear(frame)
-		case msgClipEnd:
-			var endSum [32]byte
-			validEnd := len(frame) == 33
-			if validEnd {
-				copy(endSum[:], frame[1:33])
-			}
-			clear(frame)
-			if !validEnd || endSum != expectedSum || received != totalLen {
-				clear(data)
-				return Payload{}, errors.New("incomplete or mismatched clip stream")
-			}
-			if kind == KindText && !utf8.Valid(data) {
-				clear(data)
-				return Payload{}, errors.New("invalid UTF-8 text")
-			}
-			actualSum := sha256.Sum256(data)
-			if actualSum != expectedSum {
-				clear(data)
-				return Payload{}, errors.New("payload sha256 mismatch")
-			}
-			return Payload{Kind: kind, MIME: mime, Data: data, SHA256: actualSum}, nil
-		default:
-			clear(frame)
-			clear(data)
-			return Payload{}, errors.New("unexpected frame during clip stream")
-		}
-	}
-}
-
-func encodeAck(ok bool, sum [32]byte, reason string) []byte {
-	if len(reason) > 256 {
-		reason = reason[:256]
-	}
-	out := make([]byte, 1+1+32+2+len(reason))
-	out[0] = msgClipAck
-	if ok {
-		out[1] = 1
-	}
-	copy(out[2:34], sum[:])
-	binary.BigEndian.PutUint16(out[34:36], uint16(len(reason)))
-	copy(out[36:], reason)
-	return out
-}
-
-func decodeMessage(raw []byte) (msgType byte, push Payload, ackOK bool, ackSum [32]byte, ackReason string, err error) {
-	if len(raw) == 0 {
-		return 0, Payload{}, false, [32]byte{}, "", errors.New("empty frame")
-	}
-	msgType = raw[0]
-	switch msgType {
-	case msgClipPush:
-		if len(raw) < 38 {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("truncated clip push")
-		}
-		var kind, mime string
-		switch raw[1] {
-		case wireKindText:
-			kind, mime = KindText, MIMEText
-		case wireKindImage:
-			kind, mime = KindImage, MIMEImage
-		default:
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("unknown payload kind")
-		}
-		dataLen := int(binary.BigEndian.Uint32(raw[34:38]))
-		if dataLen < 0 || len(raw) != 38+dataLen {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("mismatched payload length")
-		}
-		if kind == KindText && dataLen > MaxTextBytes {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("text exceeds limit")
-		}
-		if kind == KindImage && (dataLen == 0 || dataLen > MaxImageBytes) {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("image exceeds limit")
-		}
-		data := make([]byte, dataLen)
-		copy(data, raw[38:])
-		if kind == KindText && !utf8.Valid(data) {
-			clear(data)
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("invalid UTF-8 text")
-		}
-		sum := sha256.Sum256(data)
-		var expected [32]byte
-		copy(expected[:], raw[2:34])
-		if sum != expected {
-			clear(data)
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("payload sha256 mismatch")
-		}
-		return msgClipPush, Payload{Kind: kind, MIME: mime, Data: data, SHA256: sum}, false, [32]byte{}, "", nil
-	case msgClipAck:
-		if len(raw) < 36 {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("truncated ack")
-		}
-		ackOK = raw[1] == 1
-		copy(ackSum[:], raw[2:34])
-		rlen := int(binary.BigEndian.Uint16(raw[34:36]))
-		if len(raw) != 36+rlen {
-			return 0, Payload{}, false, [32]byte{}, "", errors.New("mismatched ack reason")
-		}
-		ackReason = string(raw[36:])
-		return msgClipAck, Payload{}, ackOK, ackSum, ackReason, nil
-	case msgRevoke:
-		return msgRevoke, Payload{}, false, [32]byte{}, "", nil
-	default:
-		return 0, Payload{}, false, [32]byte{}, "", errors.New("unknown message type")
-	}
-}
-
-type fileOfferMsg struct {
-	OfferID   string `json:"offerId"`
-	FileName  string `json:"fileName"`
-	MIME      string `json:"mime"`
-	Size      int64  `json:"size"`
-	ExpiresAt int64  `json:"expiresAt"`
-}
-
-type filePullMsg struct {
-	OfferID string `json:"offerId"`
-}
-
-type fileStartMsg struct {
-	OfferID  string `json:"offerId"`
-	FileName string `json:"fileName"`
-	MIME     string `json:"mime"`
-	Size     int64  `json:"size"`
 }
 
 func encodeTypedJSON(msgType byte, v any) ([]byte, error) {
@@ -407,208 +164,502 @@ func decodeTypedJSON(raw []byte, expected byte, dst any) error {
 	return json.Unmarshal(raw[1:], dst)
 }
 
-func encodeFileOffer(m fileOfferMsg) ([]byte, error) { return encodeTypedJSON(msgFileOffer, m) }
-func decodeFileOffer(raw []byte) (fileOfferMsg, error) {
-	var m fileOfferMsg
-	err := decodeTypedJSON(raw, msgFileOffer, &m)
-	return m, err
-}
-
-func encodeFilePull(m filePullMsg) ([]byte, error) { return encodeTypedJSON(msgFilePull, m) }
-func decodeFilePull(raw []byte) (filePullMsg, error) {
-	var m filePullMsg
-	err := decodeTypedJSON(raw, msgFilePull, &m)
-	return m, err
-}
-
-func encodeFileStart(m fileStartMsg) ([]byte, error) { return encodeTypedJSON(msgFileStart, m) }
-func decodeFileStart(raw []byte) (fileStartMsg, error) {
-	var m fileStartMsg
-	err := decodeTypedJSON(raw, msgFileStart, &m)
-	return m, err
-}
-
-func writeFileStream(ctx context.Context, ac *AEADConn, offerID, filePath, fileName, mime string, maxBytes int64) ([32]byte, int64, error) {
-	var zero [32]byte
-	info, err := validateLocalFile(filePath)
+func encodeItemPushFrame(hdr itemPushHeader, inline []byte) ([]byte, error) {
+	hdrJSON, err := json.Marshal(hdr)
 	if err != nil {
-		return zero, 0, err
+		return nil, err
 	}
-	size := info.Size()
-	if size <= 0 || size > maxBytes {
-		return zero, 0, errors.New("file size out of bounds")
+	if len(hdrJSON) > pushHeaderMaxLen {
+		return nil, errors.New("push header exceeds limit")
 	}
-	f, err := os.Open(filePath)
-	if err != nil {
-		return zero, 0, err
+	if len(inline) > StreamChunkBytes {
+		return nil, errors.New("inline payload exceeds chunk size")
 	}
-	defer f.Close()
+	out := make([]byte, 5+len(hdrJSON)+len(inline))
+	out[0] = msgItemPush
+	binary.BigEndian.PutUint32(out[1:5], uint32(len(hdrJSON)))
+	copy(out[5:5+len(hdrJSON)], hdrJSON)
+	if len(inline) > 0 {
+		copy(out[5+len(hdrJSON):], inline)
+	}
+	return out, nil
+}
 
-	startRaw, err := encodeFileStart(fileStartMsg{
-		OfferID:  offerID,
-		FileName: fileName,
-		MIME:     mime,
-		Size:     size,
+func decodeItemPushFrame(raw []byte) (itemPushHeader, []byte, error) {
+	if len(raw) < 6 || raw[0] != msgItemPush {
+		return itemPushHeader{}, nil, errors.New("invalid item push frame")
+	}
+	hdrLen := int(binary.BigEndian.Uint32(raw[1:5]))
+	if hdrLen <= 0 || hdrLen > pushHeaderMaxLen || len(raw) < 5+hdrLen {
+		return itemPushHeader{}, nil, errors.New("invalid item push header length")
+	}
+	var hdr itemPushHeader
+	if err := json.Unmarshal(raw[5:5+hdrLen], &hdr); err != nil {
+		return itemPushHeader{}, nil, err
+	}
+	var inline []byte
+	tail := raw[5+hdrLen:]
+	if hdr.Inline {
+		if len(tail) > StreamChunkBytes {
+			return itemPushHeader{}, nil, errors.New("inline payload exceeds limit")
+		}
+		inline = append([]byte(nil), tail...)
+	} else if len(tail) != 0 {
+		return itemPushHeader{}, nil, errors.New("unexpected trailing bytes on streamed push header")
+	}
+	return hdr, inline, nil
+}
+
+func writeAck(ac *AEADConn, ok bool, itemID, reason, errText string) error {
+	if len(errText) > 256 {
+		errText = errText[:256]
+	}
+	raw, err := encodeTypedJSON(msgAck, ackMsg{
+		OK:     ok,
+		ItemID: itemID,
+		Reason: reason,
+		Error:  errText,
 	})
 	if err != nil {
-		return zero, 0, err
+		return err
 	}
-	if err := ac.WritePlain(startRaw); err != nil {
-		return zero, 0, err
-	}
-
-	hasher := sha256.New()
-	chunkBuf := make([]byte, 13+StreamChunkBytes)
-	defer clear(chunkBuf)
-	var offset int64
-	for offset < size {
-		if err := ctx.Err(); err != nil {
-			return zero, 0, err
-		}
-		n, readErr := io.ReadFull(f, chunkBuf[13:])
-		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-			return zero, 0, readErr
-		}
-		if n == 0 {
-			break
-		}
-		if offset+int64(n) > size {
-			return zero, 0, errors.New("file grew during transfer")
-		}
-		chunkBuf[0] = msgFileChunk
-		binary.BigEndian.PutUint64(chunkBuf[1:9], uint64(offset))
-		binary.BigEndian.PutUint32(chunkBuf[9:13], uint32(n))
-		_, _ = hasher.Write(chunkBuf[13 : 13+n])
-		if err := ac.WritePlain(chunkBuf[:13+n]); err != nil {
-			return zero, 0, err
-		}
-		offset += int64(n)
-	}
-	if offset != size {
-		return zero, 0, errors.New("file truncated during transfer")
-	}
-
-	var sum [32]byte
-	copy(sum[:], hasher.Sum(nil))
-	var endFrame [33]byte
-	endFrame[0] = msgFileEnd
-	copy(endFrame[1:33], sum[:])
-	if err := ac.WritePlain(endFrame[:]); err != nil {
-		return zero, 0, err
-	}
-	return sum, size, nil
+	return ac.WritePlain(raw)
 }
 
-func readFileStream(ctx context.Context, ac *AEADConn, destPath string, maxBytes int64, onProgress func(received, total int64)) (fileStartMsg, [32]byte, error) {
-	var zero [32]byte
-	first, err := ac.ReadPlain()
+func readAck(ac *AEADConn) (ackMsg, error) {
+	raw, err := ac.ReadPlain()
 	if err != nil {
-		return fileStartMsg{}, zero, err
+		return ackMsg{}, err
 	}
-	if len(first) == 0 {
-		return fileStartMsg{}, zero, errors.New("empty file stream header")
+	defer clear(raw)
+	var ack ackMsg
+	if err := decodeTypedJSON(raw, msgAck, &ack); err != nil {
+		return ackMsg{}, err
 	}
-	if first[0] == msgClipAck {
-		_, _, _, _, reason, ackErr := decodeMessage(first)
-		clear(first)
-		if ackErr != nil {
-			return fileStartMsg{}, zero, ackErr
-		}
-		switch reason {
-		case "disabled":
-			return fileStartMsg{}, zero, errors.New(localize.Text("对方未开启共享剪贴板"))
-		case "send_denied", "receive_denied":
-			return fileStartMsg{}, zero, errors.New(localize.Text("对方已关闭共享此文件"))
-		case "expired", "not_found":
-			return fileStartMsg{}, zero, errors.New(localize.Text("文件分享已过期或已更换"))
-		case "size_exceeded":
-			return fileStartMsg{}, zero, errors.New(localize.Text("文件超过 500 MiB 上限"))
-		default:
-			return fileStartMsg{}, zero, errors.New(localize.Text("对方拒绝发送文件"))
-		}
-	}
-	start, err := decodeFileStart(first)
-	clear(first)
-	if err != nil {
-		return fileStartMsg{}, zero, err
-	}
-	if start.Size <= 0 || start.Size > maxBytes {
-		return fileStartMsg{}, zero, errors.New(localize.Text("文件大小超出限制"))
-	}
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
-		return fileStartMsg{}, zero, err
-	}
-	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return fileStartMsg{}, zero, err
-	}
-	cleanup := true
-	defer func() {
-		_ = f.Close()
-		if cleanup {
-			_ = os.Remove(destPath)
-		}
-	}()
+	return ack, nil
+}
 
-	hasher := sha256.New()
-	var received int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return fileStartMsg{}, zero, err
+func localizedAckError(ack ackMsg) error {
+	switch ack.Reason {
+	case "disabled":
+		return errors.New(localize.Text("对方未开启共享剪贴板"))
+	case "receive_denied":
+		return errors.New(localize.Text("对方已关闭接收本机剪贴板"))
+	case "send_denied":
+		return errors.New(localize.Text("对方已关闭共享此文件"))
+	case "expired", "not_found":
+		return errors.New(localize.Text("文件分享已过期或已更换"))
+	case "size_exceeded":
+		return errors.New(localize.Text("内容超过对端大小上限"))
+	case "invalid_image":
+		return errors.New(localize.Text("剪贴板图片无效"))
+	default:
+		if ack.Error != "" {
+			return errors.New(ack.Error)
 		}
-		frame, err := ac.ReadPlain()
+		return errors.New(localize.Text("对方拒绝接收剪贴板"))
+	}
+}
+
+// writeBlobPushStream sends a text or image item over ac. Payloads <= 256 KiB
+// fit in a single msgItemPush frame; larger payloads stream as 256 KiB
+// msgDataChunk frames terminated by msgDataEnd.
+func writeBlobPushStream(ctx context.Context, ac *AEADConn, itemID string, originSeq uint64, p Payload) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch p.Kind {
+	case KindText:
+		if len(p.Data) == 0 || len(p.Data) > MaxTextBytes || !utf8.Valid(p.Data) {
+			return errors.New("invalid UTF-8 text payload")
+		}
+	case KindImage:
+		if len(p.Data) == 0 || len(p.Data) > MaxImageBytes {
+			return errors.New("invalid image payload size")
+		}
+	default:
+		return errors.New("unsupported blob payload kind")
+	}
+	sum := sha256.Sum256(p.Data)
+	sumHex := hex.EncodeToString(sum[:])
+
+	hdr := itemPushHeader{
+		ItemID:    itemID,
+		OriginSeq: originSeq,
+		Kind:      p.Kind,
+		MIME:      p.MIME,
+		Size:      int64(len(p.Data)),
+		SHA256:    sumHex,
+	}
+	if len(p.Data) <= StreamChunkBytes {
+		hdr.Inline = true
+		frame, err := encodeItemPushFrame(hdr, p.Data)
 		if err != nil {
-			return fileStartMsg{}, zero, err
+			return err
 		}
-		if len(frame) == 0 {
-			return fileStartMsg{}, zero, errors.New("empty file frame")
+		defer clear(frame)
+		return ac.WritePlain(frame)
+	}
+
+	hdrFrame, err := encodeItemPushFrame(hdr, nil)
+	if err != nil {
+		return err
+	}
+	if err := ac.WritePlain(hdrFrame); err != nil {
+		return err
+	}
+
+	chunkBuf := make([]byte, 17+StreamChunkBytes)
+	defer clear(chunkBuf)
+	for offset := 0; offset < len(p.Data); offset += StreamChunkBytes {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		switch frame[0] {
-		case msgFileChunk:
-			if len(frame) < 13 {
-				clear(frame)
-				return fileStartMsg{}, zero, errors.New("truncated file chunk")
-			}
-			offset := binary.BigEndian.Uint64(frame[1:9])
-			chunkLen := int(binary.BigEndian.Uint32(frame[9:13]))
-			if chunkLen <= 0 || chunkLen > StreamChunkBytes || len(frame) != 13+chunkLen ||
-				int64(offset) != received || received+int64(chunkLen) > start.Size {
-				clear(frame)
-				return fileStartMsg{}, zero, errors.New("invalid file chunk bounds or sequence")
-			}
-			if _, wErr := f.Write(frame[13:]); wErr != nil {
-				clear(frame)
-				return fileStartMsg{}, zero, wErr
-			}
-			_, _ = hasher.Write(frame[13:])
-			received += int64(chunkLen)
-			clear(frame)
-			if onProgress != nil {
-				onProgress(received, start.Size)
-			}
-		case msgFileEnd:
-			var endSum [32]byte
-			validEnd := len(frame) == 33
-			if validEnd {
-				copy(endSum[:], frame[1:33])
-			}
-			clear(frame)
-			if !validEnd || received != start.Size {
-				return fileStartMsg{}, zero, errors.New("incomplete file stream")
-			}
-			var actualSum [32]byte
-			copy(actualSum[:], hasher.Sum(nil))
-			if actualSum != endSum {
-				return fileStartMsg{}, zero, errors.New("file sha256 mismatch")
-			}
-			if err := f.Close(); err != nil {
-				return fileStartMsg{}, zero, err
-			}
-			cleanup = false
-			return start, actualSum, nil
-		default:
-			clear(frame)
-			return fileStartMsg{}, zero, errors.New("unexpected frame during file stream")
+		end := min(offset+StreamChunkBytes, len(p.Data))
+		n := end - offset
+		chunkBuf[0] = msgDataChunk
+		binary.BigEndian.PutUint32(chunkBuf[1:5], 0)
+		binary.BigEndian.PutUint64(chunkBuf[5:13], uint64(offset))
+		binary.BigEndian.PutUint32(chunkBuf[13:17], uint32(n))
+		copy(chunkBuf[17:17+n], p.Data[offset:end])
+		if err := ac.WritePlain(chunkBuf[:17+n]); err != nil {
+			return err
 		}
 	}
+
+	endRaw, err := encodeTypedJSON(msgDataEnd, dataEndMsg{
+		ItemID: itemID,
+		SHA256: sumHex,
+	})
+	if err != nil {
+		return err
+	}
+	return ac.WritePlain(endRaw)
+}
+
+func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, inline []byte, maxBytes int) (Payload, error) {
+	if hdr.Size <= 0 || hdr.Size > int64(maxBytes) {
+		return Payload{}, errors.New("payload size out of bounds")
+	}
+	var expectedSum [32]byte
+	decSum, err := hex.DecodeString(hdr.SHA256)
+	if err != nil || len(decSum) != 32 {
+		return Payload{}, errors.New("invalid payload sha256 header")
+	}
+	copy(expectedSum[:], decSum)
+
+	mimeType := hdr.MIME
+	if hdr.Kind == KindText {
+		mimeType = MIMEText
+	} else if hdr.Kind == KindImage {
+		mimeType = MIMEImage
+	} else {
+		return Payload{}, errors.New("unexpected blob kind")
+	}
+
+	var data []byte
+	if hdr.Inline {
+		if int64(len(inline)) != hdr.Size {
+			clear(inline)
+			return Payload{}, errors.New("inline payload length mismatch")
+		}
+		data = inline
+	} else {
+		data = make([]byte, int(hdr.Size))
+		var received int64
+		for {
+			if err := ctx.Err(); err != nil {
+				clear(data)
+				return Payload{}, err
+			}
+			frame, err := ac.ReadPlain()
+			if err != nil {
+				clear(data)
+				return Payload{}, err
+			}
+			if len(frame) == 0 {
+				clear(data)
+				return Payload{}, errors.New("empty stream frame")
+			}
+			switch frame[0] {
+			case msgDataChunk:
+				if len(frame) < 17 {
+					clear(frame)
+					clear(data)
+					return Payload{}, errors.New("truncated data chunk")
+				}
+				entryIdx := binary.BigEndian.Uint32(frame[1:5])
+				offset := binary.BigEndian.Uint64(frame[5:13])
+				chunkLen := int(binary.BigEndian.Uint32(frame[13:17]))
+				if entryIdx != 0 || chunkLen <= 0 || chunkLen > StreamChunkBytes ||
+					len(frame) != 17+chunkLen || int64(offset) != received || received+int64(chunkLen) > hdr.Size {
+					clear(frame)
+					clear(data)
+					return Payload{}, errors.New("invalid blob chunk bounds or sequence")
+				}
+				copy(data[received:received+int64(chunkLen)], frame[17:])
+				received += int64(chunkLen)
+				clear(frame)
+			case msgDataEnd:
+				var end dataEndMsg
+				decErr := decodeTypedJSON(frame, msgDataEnd, &end)
+				clear(frame)
+				if decErr != nil || end.ItemID != hdr.ItemID || end.SHA256 != hdr.SHA256 || received != hdr.Size {
+					clear(data)
+					return Payload{}, errors.New("incomplete or mismatched blob stream")
+				}
+				goto verify
+			default:
+				clear(frame)
+				clear(data)
+				return Payload{}, errors.New("unexpected frame during blob stream")
+			}
+		}
+	}
+
+verify:
+	if hdr.Kind == KindText && !utf8.Valid(data) {
+		clear(data)
+		return Payload{}, errors.New("invalid UTF-8 text")
+	}
+	actual := sha256.Sum256(data)
+	if actual != expectedSum {
+		clear(data)
+		return Payload{}, errors.New("payload sha256 mismatch")
+	}
+	return Payload{
+		Kind:   hdr.Kind,
+		MIME:   mimeType,
+		Data:   data,
+		SHA256: actual,
+	}, nil
+}
+
+// writeFilePushStream streams all regular files in manifest m over ac as
+// msgItemPush -> msgDataChunk* -> msgDataEnd with per-entry SHA-256 digests.
+// Used identically by both Tier-1 eager file push and Tier-2 offer pull.
+func writeFilePushStream(ctx context.Context, ac *AEADConn, itemID string, originSeq uint64, m FileManifest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(m.Entries) == 0 || len(m.Entries) != len(m.Sources) {
+		return errors.New("invalid file manifest")
+	}
+
+	hdr := itemPushHeader{
+		ItemID:      itemID,
+		OriginSeq:   originSeq,
+		Kind:        KindFile,
+		MIME:        m.MIME,
+		Size:        m.TotalSize,
+		DisplayName: m.DisplayName,
+		Roots:       m.Roots,
+		Entries:     m.Entries,
+	}
+	hdrFrame, err := encodeItemPushFrame(hdr, nil)
+	if err != nil {
+		return err
+	}
+	if err := ac.WritePlain(hdrFrame); err != nil {
+		return err
+	}
+
+	entrySums := make(map[int]string, len(m.Entries))
+	chunkBuf := make([]byte, 17+StreamChunkBytes)
+	defer clear(chunkBuf)
+
+	emptyHash := sha256.Sum256(nil)
+	emptyHex := hex.EncodeToString(emptyHash[:])
+
+	for i, e := range m.Entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if e.IsDir {
+			continue
+		}
+		srcPath := m.Sources[i]
+		info, err := os.Lstat(srcPath)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("source entry is no longer a regular file")
+		}
+		if info.Size() != e.Size {
+			return errors.New("file size changed during transfer")
+		}
+		if e.Size == 0 {
+			entrySums[i] = emptyHex
+			continue
+		}
+		f, err := os.Open(srcPath)
+		if err != nil {
+			return err
+		}
+		hasher := sha256.New()
+		var offset int64
+		for offset < e.Size {
+			if err := ctx.Err(); err != nil {
+				_ = f.Close()
+				return err
+			}
+			want := min(int64(StreamChunkBytes), e.Size-offset)
+			n, readErr := io.ReadFull(f, chunkBuf[17:17+want])
+			if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+				_ = f.Close()
+				return readErr
+			}
+			if n == 0 {
+				break
+			}
+			chunkBuf[0] = msgDataChunk
+			binary.BigEndian.PutUint32(chunkBuf[1:5], uint32(i))
+			binary.BigEndian.PutUint64(chunkBuf[5:13], uint64(offset))
+			binary.BigEndian.PutUint32(chunkBuf[13:17], uint32(n))
+			_, _ = hasher.Write(chunkBuf[17 : 17+n])
+			if err := ac.WritePlain(chunkBuf[:17+n]); err != nil {
+				_ = f.Close()
+				return err
+			}
+			offset += int64(n)
+		}
+		_ = f.Close()
+		if offset != e.Size {
+			return errors.New("file truncated during transfer")
+		}
+		entrySums[i] = hex.EncodeToString(hasher.Sum(nil))
+	}
+
+	endRaw, err := encodeTypedJSON(msgDataEnd, dataEndMsg{
+		ItemID:    itemID,
+		EntrySums: entrySums,
+	})
+	if err != nil {
+		return err
+	}
+	return ac.WritePlain(endRaw)
+}
+
+// readFilePushStream validates the incoming file manifest, streams each entry
+// atomically into stageDir via StagingCache, verifies per-entry SHA-256 digests,
+// and returns the validated manifest plus materialized top-level root paths.
+func readFilePushStream(
+	ctx context.Context,
+	ac *AEADConn,
+	hdr itemPushHeader,
+	cache *stagingCache,
+	stageDir string,
+	maxBytes int64,
+	onProgress func(received, total int64),
+) (FileManifest, []string, error) {
+	manifest, err := validateRemoteManifest(hdr.Roots, hdr.Entries, hdr.Size, maxBytes)
+	if err != nil {
+		return FileManifest{}, nil, err
+	}
+	if hdr.MIME != "" && len(manifest.Entries) == 1 && !manifest.Entries[0].IsDir {
+		manifest.MIME = hdr.MIME
+	}
+
+	actualSums := make(map[int]string, len(manifest.Entries))
+	var totalReceived int64
+	emptyHash := sha256.Sum256(nil)
+	emptyHex := hex.EncodeToString(emptyHash[:])
+
+	for i, e := range manifest.Entries {
+		if err := ctx.Err(); err != nil {
+			return FileManifest{}, nil, err
+		}
+		if e.IsDir {
+			if _, err := cache.EnsureDir(stageDir, e.RelPath); err != nil {
+				return FileManifest{}, nil, err
+			}
+			continue
+		}
+		if e.Size == 0 {
+			if _, err := cache.WriteAtomicFile(stageDir, e.RelPath, func(io.Writer) error {
+				return nil
+			}); err != nil {
+				return FileManifest{}, nil, err
+			}
+			actualSums[i] = emptyHex
+			continue
+		}
+
+		hasher := sha256.New()
+		_, err := cache.WriteAtomicFile(stageDir, e.RelPath, func(w io.Writer) error {
+			var received int64
+			for received < e.Size {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				frame, readErr := ac.ReadPlain()
+				if readErr != nil {
+					return readErr
+				}
+				if len(frame) < 17 || frame[0] != msgDataChunk {
+					clear(frame)
+					return errors.New("expected file data chunk")
+				}
+				entryIdx := int(binary.BigEndian.Uint32(frame[1:5]))
+				offset := binary.BigEndian.Uint64(frame[5:13])
+				chunkLen := int(binary.BigEndian.Uint32(frame[13:17]))
+				if entryIdx != i || chunkLen <= 0 || chunkLen > StreamChunkBytes ||
+					len(frame) != 17+chunkLen || int64(offset) != received || received+int64(chunkLen) > e.Size {
+					clear(frame)
+					return errors.New("invalid file chunk bounds or sequence")
+				}
+				payload := frame[17:]
+				if _, wErr := w.Write(payload); wErr != nil {
+					clear(frame)
+					return wErr
+				}
+				_, _ = hasher.Write(payload)
+				received += int64(chunkLen)
+				totalReceived += int64(chunkLen)
+				clear(frame)
+				if onProgress != nil {
+					onProgress(totalReceived, manifest.TotalSize)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return FileManifest{}, nil, err
+		}
+		actualSums[i] = hex.EncodeToString(hasher.Sum(nil))
+	}
+
+	endRaw, err := ac.ReadPlain()
+	if err != nil {
+		return FileManifest{}, nil, err
+	}
+	var end dataEndMsg
+	decErr := decodeTypedJSON(endRaw, msgDataEnd, &end)
+	clear(endRaw)
+	if decErr != nil {
+		return FileManifest{}, nil, decErr
+	}
+	if end.ItemID != hdr.ItemID || len(end.EntrySums) != len(actualSums) {
+		return FileManifest{}, nil, errors.New("incomplete file stream end frame")
+	}
+	for i, gotHex := range actualSums {
+		wantHex, ok := end.EntrySums[i]
+		if !ok || wantHex != gotHex {
+			return FileManifest{}, nil, errors.New("file sha256 mismatch")
+		}
+		if b, err := hex.DecodeString(gotHex); err == nil && len(b) == 32 {
+			copy(manifest.Entries[i].SHA256[:], b)
+		}
+	}
+
+	rootPaths := make([]string, len(manifest.Roots))
+	for i, r := range manifest.Roots {
+		rp, err := safeJoinContained(stageDir, r)
+		if err != nil {
+			return FileManifest{}, nil, err
+		}
+		rootPaths[i] = rp
+	}
+	return manifest, rootPaths, nil
 }

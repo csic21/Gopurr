@@ -18,15 +18,23 @@ const (
 	MIMEImage = "image/png"
 	MIMEFile  = "application/octet-stream"
 
-	MaxTextBytes         = 1 << 20   // 1 MiB
-	MaxImageBytes        = 10 << 20  // 10 MiB
-	MaxFileBytes   int64 = 500 << 20 // 500 MiB
-	MaxImageDim          = 8192
-	MaxImagePixels       = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
+	MaxTextBytes              = 1 << 20    // 1 MiB
+	MaxImageBytes             = 25 << 20   // 25 MiB normalized PNG cap for desktop
+	MaxMobileImageBytes       = 10 << 20   // 10 MiB cap for mobile (!SupportsAutoWatch)
+	MaxRawImageBytes          = 128 << 20  // 128 MiB raw TIFF/DIB read cap before NormalizeImage
+	MaxInlineFileBytes  int64 = 25 << 20   // 25 MiB total for Tier-1 single-stream eager push
+	MaxAutoPullBytes    int64 = 100 << 20  // 100 MiB total for Tier-2 automatic desktop background pull
+	MaxFileBytes        int64 = 500 << 20  // 500 MiB max total per clipboard file item
+	MaxFileCount              = 256        // max total entries across multi-file / directory copy
+	MaxImageDim               = 8192
+	MaxImagePixels            = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
 
-	PendingTTL     = 60 * time.Second
-	FileOfferTTL   = 10 * time.Minute
-	AntiEchoWindow = 3 * time.Second
+	PendingTTL           = 60 * time.Second
+	FileOfferTTL         = 10 * time.Minute
+	CacheTTL             = 30 * time.Minute
+	CacheMaxItems        = 16
+	CacheMaxBytes  int64 = 512 << 20
+	AntiEchoWindow       = 10 * time.Second
 )
 
 var (
@@ -35,16 +43,28 @@ var (
 	ErrEmpty       = errors.New("clipboard is empty")
 )
 
-// Payload represents an in-memory clipboard item or a local file reference.
+// Payload represents an in-memory clipboard item or one or more local file/dir references.
 // Callers must call Zero() promptly after encryption or OS writeback.
 type Payload struct {
-	Kind     string
-	MIME     string
-	Data     []byte
-	SHA256   [32]byte
-	FilePath string
-	FileName string
-	FileSize int64
+	Kind      string
+	MIME      string
+	Data      []byte
+	SHA256    [32]byte
+	FilePath  string
+	FilePaths []string
+	FileName  string
+	FileSize  int64
+}
+
+// Paths returns all local file/directory paths carried by this payload.
+func (p Payload) Paths() []string {
+	if len(p.FilePaths) > 0 {
+		return p.FilePaths
+	}
+	if p.FilePath != "" {
+		return []string{p.FilePath}
+	}
+	return nil
 }
 
 func (p *Payload) Zero() {
@@ -54,6 +74,26 @@ func (p *Payload) Zero() {
 	clear(p.Data)
 	p.Data = nil
 	clear(p.SHA256[:])
+}
+
+// FileEntry describes a single file or directory within a clipboard file manifest.
+type FileEntry struct {
+	RelPath string   `json:"relPath"`
+	Size    int64    `json:"size"`
+	IsDir   bool     `json:"isDir,omitempty"`
+	SHA256  [32]byte `json:"sha256,omitempty"`
+}
+
+// FileManifest describes a validated local or remote set of 1..N files and/or directories.
+type FileManifest struct {
+	Roots       []string
+	Entries     []FileEntry
+	Sources     []string // parallel to Entries; local absolute path for regular files on sender
+	TotalSize   int64
+	FileCount   int
+	DisplayName string
+	MIME        string
+	Fingerprint [32]byte
 }
 
 type TrustedPeer struct {
@@ -89,8 +129,8 @@ type Status struct {
 	PendingFile     *PendingIncoming `json:"pendingFile,omitempty"`
 }
 
-// PendingIncoming holds metadata (never content) for a single incoming item
-// awaiting explicit user confirmation on platforms like Android or lazy file paste.
+// PendingIncoming holds metadata (never content) for an incoming item awaiting
+// mobile confirmation, large-file download, or desktop Save to Downloads.
 type PendingIncoming struct {
 	Token        string    `json:"token"`
 	FromDeviceID string    `json:"fromDeviceId"`
@@ -98,12 +138,13 @@ type PendingIncoming struct {
 	Kind         string    `json:"kind"`
 	Size         int64     `json:"size"`
 	FileName     string    `json:"fileName,omitempty"`
+	FileCount    int       `json:"fileCount,omitempty"`
 	MIME         string    `json:"mime,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	Ready        bool      `json:"ready,omitempty"`
 }
 
-// FileProgress reports active or recently completed on-demand file pull state.
+// FileProgress reports active or recently completed file transfer state.
 type FileProgress struct {
 	Token    string `json:"token,omitempty"`
 	FileName string `json:"fileName,omitempty"`
@@ -123,18 +164,10 @@ type Transport interface {
 }
 
 // SystemClipboard adapts OS clipboard monitoring, sensitive-content checks,
-// reading, and writing.
+// reading, and eager materialized writing.
 type SystemClipboard interface {
 	SupportsAutoWatch() bool
 	Watch(ctx context.Context, onChange func())
 	Read() (Payload, error)
 	Write(Payload) error
-}
-
-// DeferredFileClipboard is optionally implemented by desktop SystemClipboard
-// providers to publish a file promise immediately. Fulfillment must never do
-// network I/O: paste targets resolve it synchronously on their UI thread.
-type DeferredFileClipboard interface {
-	WriteDeferredFile(meta PendingIncoming, fetch func(context.Context) (string, error)) error
-	ClearDeferredFile()
 }

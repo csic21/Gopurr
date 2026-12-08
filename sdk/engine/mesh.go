@@ -123,7 +123,6 @@ func (e *Engine) ensureMeshLocked() *mesh.Controller {
 	if e.home != "" {
 		journal = filepath.Join(e.home, "mesh.json")
 	}
-	e.mesh = mesh.New(backend, journal, e.onMeshUpdate)
 	if e.clipboard == nil {
 		if tr, ok := backend.(clipboard.Transport); ok {
 			dir := ""
@@ -133,6 +132,7 @@ func (e *Engine) ensureMeshLocked() *mesh.Controller {
 			e.clipboard = clipboard.New(dir, tr, nil, nil)
 		}
 	}
+	e.mesh = mesh.New(backend, journal, e.onMeshUpdate)
 	return e.mesh
 }
 
@@ -159,7 +159,7 @@ func (e *Engine) onMeshUpdate() {
 
 	if clip != nil && meshCtrl != nil {
 		running := meshCtrl.Snapshot().Status.Running
-		go clip.OnMeshStateChanged(running)
+		clip.OnMeshStateChanged(running)
 	}
 }
 

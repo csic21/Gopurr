@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"gopurr/internal/clipboard"
 	"gopurr/internal/patch"
 	"os"
 	"path/filepath"
@@ -70,5 +72,100 @@ func TestNativeParentChecksDirectParent(t *testing.T) {
 	}
 	if nativeParentAlive(os.Getpid()) || nativeParentAlive(1) {
 		t.Fatal("unrelated process treated as the direct parent")
+	}
+}
+
+func TestHandleHostClipboardWriteSensitiveAndRemoteTokenProtection(t *testing.T) {
+	origPlain := writeHostClipboard
+	origSensitive := writeHostSensitiveClipboard
+	t.Cleanup(func() {
+		writeHostClipboard = origPlain
+		writeHostSensitiveClipboard = origSensitive
+	})
+
+	var plainCalls []string
+	var sensitiveCalls []string
+	var sensitiveErr error
+	writeHostClipboard = func(text string) error {
+		plainCalls = append(plainCalls, text)
+		return nil
+	}
+	writeHostSensitiveClipboard = func(text string) error {
+		sensitiveCalls = append(sensitiveCalls, text)
+		return sensitiveErr
+	}
+
+	token := "remote-bearer-token-9f8e7d"
+	tokenFn := func() string { return token }
+
+	// Normal text uses plain clipboard writer.
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{"text":"100.64.0.1"}`), tokenFn); err != nil {
+		t.Fatalf("plain write failed: %v", err)
+	}
+	if len(plainCalls) != 1 || plainCalls[0] != "100.64.0.1" || len(sensitiveCalls) != 0 {
+		t.Fatalf("unexpected calls for plain write: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
+	}
+
+	// Explicit sensitive flag routes to WriteSensitiveText.
+	plainCalls, sensitiveCalls = nil, nil
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{"text":"secret-note","sensitive":true}`), tokenFn); err != nil {
+		t.Fatalf("explicit sensitive write failed: %v", err)
+	}
+	if len(sensitiveCalls) != 1 || sensitiveCalls[0] != "secret-note" || len(plainCalls) != 0 {
+		t.Fatalf("unexpected calls for explicit sensitive write: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
+	}
+
+	// Defense-in-depth: copying the active remote token (exact or whitespace-padded)
+	// automatically uses WriteSensitiveText even without sensitive:true.
+	for _, raw := range []string{
+		`{"text":"remote-bearer-token-9f8e7d"}`,
+		`{"text":"  remote-bearer-token-9f8e7d\n"}`,
+	} {
+		plainCalls, sensitiveCalls = nil, nil
+		if _, err := handleHostClipboardWrite(json.RawMessage(raw), tokenFn); err != nil {
+			t.Fatalf("token write failed for %s: %v", raw, err)
+		}
+		if len(sensitiveCalls) != 1 || len(plainCalls) != 0 {
+			t.Fatalf("remote token leaked to plain writer for %s: plain=%v sensitive=%v", raw, plainCalls, sensitiveCalls)
+		}
+	}
+
+	// Empty token must not classify empty text as sensitive.
+	plainCalls, sensitiveCalls = nil, nil
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{"text":""}`), func() string { return "" }); err != nil {
+		t.Fatalf("empty write failed: %v", err)
+	}
+	if len(plainCalls) != 1 || len(sensitiveCalls) != 0 {
+		t.Fatalf("empty text misclassified as sensitive: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
+	}
+
+	// Fallback to plain writer ONLY when WriteSensitiveText returns clipboard.ErrUnsupported.
+	plainCalls, sensitiveCalls = nil, nil
+	sensitiveErr = clipboard.ErrUnsupported
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{"text":"remote-bearer-token-9f8e7d"}`), tokenFn); err != nil {
+		t.Fatalf("unsupported fallback failed: %v", err)
+	}
+	if len(sensitiveCalls) != 1 || len(plainCalls) != 1 || plainCalls[0] != token {
+		t.Fatalf("expected ErrUnsupported fallback: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
+	}
+
+	// Non-ErrUnsupported sensitive error fails closed and MUST NOT leak to plain writer.
+	plainCalls, sensitiveCalls = nil, nil
+	sensitiveErr = errors.New("pasteboard busy")
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{"text":"remote-bearer-token-9f8e7d"}`), tokenFn); err == nil {
+		t.Fatal("expected error when sensitive writer fails")
+	}
+	if len(sensitiveCalls) != 1 || len(plainCalls) != 0 {
+		t.Fatalf("failed sensitive write leaked to plain writer: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
+	}
+
+	// Malformed JSON rejected before touching any writer.
+	plainCalls, sensitiveCalls = nil, nil
+	sensitiveErr = nil
+	if _, err := handleHostClipboardWrite(json.RawMessage(`{bad`), tokenFn); err == nil {
+		t.Fatal("expected JSON unmarshal error")
+	}
+	if len(plainCalls) != 0 || len(sensitiveCalls) != 0 {
+		t.Fatalf("malformed JSON invoked clipboard writer: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
 	}
 }
