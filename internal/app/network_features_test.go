@@ -7,11 +7,27 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	ui "gopurr/internal/appui"
 
 	"gopurr/internal/patch"
 )
+
+// A save publishes its status after both the file write and, when possible,
+// the kernel reload. sysBusy alone clears before that done callback on some
+// platforms, so tests that inspect the callback state must wait for it.
+func waitForSavedSniffer(t *testing.T, a *App) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if a.snifferStatus != "" || a.snifferError != "" {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("sniffer save did not report a result")
+}
 
 func TestFeatureSettingsSaveAndFollow(t *testing.T) {
 	a := extensionTestApp(t)
@@ -30,6 +46,7 @@ func TestFeatureSettingsSaveAndFollow(t *testing.T) {
 	}
 	a.saveSnifferSettings()
 	waitProxyChange(t, a)
+	waitForSavedSniffer(t, a)
 	if a.snifferError != "" || a.ov.Sniffer == nil || !a.ov.Sniffer.Enable {
 		t.Fatalf("sniffer save: %s", a.snifferError)
 	}
@@ -102,6 +119,7 @@ func TestFeatureSettingsRunningTransaction(t *testing.T) {
 			}
 			a.saveSnifferSettings()
 			waitProxyChange(t, a)
+			waitForSavedSniffer(t, a)
 			requests := reloads()
 			if failure == "none" {
 				if a.snifferError != "" || a.ov.Sniffer == nil || len(requests) != 1 || !strings.Contains(a.snifferStatus, "重新载入") {
