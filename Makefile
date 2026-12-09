@@ -41,6 +41,7 @@ native-desktop-ui: native-tools
 
 native-check: native-tools
 	python3 native/ui/sync-assets.py
+	python3 scripts/check-ui-foundations.py
 	$(NSH) check native/ui $(if $(NSH_TSC),--tsc "$(NSH_TSC)",)
 
 native-test: native-tools

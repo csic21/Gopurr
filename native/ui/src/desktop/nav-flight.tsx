@@ -1,7 +1,7 @@
 import { colorScheme, Image, Text, View, type AnimatedValue } from "nsh";
 import { colors } from "./theme";
 import { tr } from "./i18n";
-import { material, Icon, StatusDot, Row, Label, tint } from "./ui";
+import { material, Icon, StatusDot, Row, Label, tint , navEdgeShadow } from "./ui";
 import type { NavigationLayout } from "./navigation";
 import type { Page } from "./types";
 import logo from "../../assets/sidebar.png";
@@ -85,7 +85,7 @@ export function NavigationFlight(p: {
         <Text style={{ fontSize: 10.5, color: colors().faint, numberOfLines: 1, fontVariant: "tabular-nums" }}>{`${p.proxies} ${tr("代理", "proxies")} · ${p.rules} ${tr("规则", "rules")}`}</Text>
       </View>
     </View>
-    <View style={{ position: "absolute", left: 184, top: 0, width: 18, height: "100%", backgroundImage: "linear-gradient(90deg, " + (dark() ? "#00000038" : "#0f172a12") + " 0%, transparent 100%)", opacity: edgeShadowOpacity, transform: [{ translateX: slide }] }} />
+    <View style={{ position: "absolute", left: 184, top: 0, width: 18, height: "100%", backgroundImage: "linear-gradient(90deg, " + navEdgeShadow() + " 0%, transparent 100%)", opacity: edgeShadowOpacity, transform: [{ translateX: slide }] }} />
     <View style={{ position: "absolute", left: 20, top: p.titlebarHeight + 15, flexDirection: "row", alignItems: "center", gap: 10, transform: [{ translateX: brandX().sub(20) }, { translateY: brandY().sub(p.titlebarHeight + 15) }] }}>
       <Image src={logo} style={{ width: 30, height: 30, objectFit: "contain", transform: [{ scale: iconScale() }], transformOrigin: "left top" }} />
       <Text style={{ fontSize: 15, fontWeight: "600", color: colors().text, numberOfLines: 1, transform: [{ translateX: brandTextX() }, { translateY: brandTextY() }, { scale: brandScale() }], transformOrigin: "left center" }}>Gopurr</Text>

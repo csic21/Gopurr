@@ -1,5 +1,4 @@
 import { colorScheme, computed, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
-import { Button } from "nsh/base";
 import { colors } from "./theme";
 import { tr } from "./i18n";
 import {
@@ -687,7 +686,7 @@ export function GroupEditorFields(p: {
 
     {/* Mode banner & switch */}
     <If when={isSubscriptionGroup()}>
-      <View style={{ padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? "#ffffff04" : tint(colors().bg, "80"), gap: 6 }}>
+      <View style={{ padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 6 }}>
         <Row justify="space-between" gap={8}>
           <Row gap={6} style={{ flex: 1, minWidth: 0 }}>
             <Tag text={p.form().explicitMembers ? tr("自定义完整列表", "Custom full list") : tr("跟随订阅新增", "Follow subscription")} tone={p.form().explicitMembers ? "warn" : "accent"} />

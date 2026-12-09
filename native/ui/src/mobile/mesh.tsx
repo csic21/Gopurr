@@ -1,5 +1,6 @@
+import { PressableRow, TextInput } from "./ui";
 import { cleanup, effect, lifecycle, List, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+
 import { call } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
@@ -968,7 +969,7 @@ export function MeshPage(props: { onBack: () => void }) {
 
         <If when={!!status()?.self?.name || !!selfIdentity()}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Button
+            <PressableRow
               testID="mesh-copy-self"
               disabled={!selfIP()}
               onPress={() => void copyIP(selfIP())}
@@ -984,7 +985,7 @@ export function MeshPage(props: { onBack: () => void }) {
                   <Text style={{ fontSize: 12, color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1, textOverflow: "ellipsis" }}>{selfIdentity()}</Text>
                 </If>
               </View>
-            </Button>
+            </PressableRow>
             <If when={!!routeTag()}>
               <Tag text={routeTag()!.label} tone={routeTag()!.tone} />
             </If>
@@ -1079,7 +1080,7 @@ export function MeshPage(props: { onBack: () => void }) {
                 borderRadius: 12, borderWidth: 1, borderColor: cardBorder(),
                 backgroundColor: colors().surface, overflow: "hidden",
               }}>
-                <Button
+                <PressableRow
                   testID={`mesh-device-${d().id}`}
                   onPress={() => openDeviceSheet(d())}
                   style={{ flex: 1, minHeight: 64 }}
@@ -1097,7 +1098,7 @@ export function MeshPage(props: { onBack: () => void }) {
                       <Text style={{ fontSize: 12, color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1, textOverflow: "ellipsis" }}>{meta()}</Text>
                     </View>
                   </View>
-                </Button>
+                </PressableRow>
                 <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 8, gap: 2, flexShrink: 0 }}>
                   <Action testID={`mesh-copy-${d().id}`} quiet size="compact" label={tr("复制 IP", "Copy IP")} disabled={!ip()} onPress={() => void copyIP(ip())} />
                   <Icon name="chevronRight" size={16} color={colors().faint} />
@@ -1467,7 +1468,7 @@ export function MeshPage(props: { onBack: () => void }) {
                   <Each of={PROBE_PRESETS} key={p => p.port}>
                     {p => {
                       const active = () => selPort().trim() === p().port;
-                      return <Button
+                      return <PressableRow
                         disabled={!!probing()[selectedDevice()?.id ?? ""]}
                         hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                         onPress={() => {
@@ -1487,13 +1488,13 @@ export function MeshPage(props: { onBack: () => void }) {
                         focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
                         disabledStyle={{ opacity: 0.4 }}>
                         <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, fontVariant: "tabular-nums" }}>{p().label}</Text>
-                      </Button>;
+                      </PressableRow>;
                     }}
                   </Each>
                 </View>
               <View style={{ gap: 6 }}>
                 <Label text={tr("目标端口", "Target port")} bold size={12} muted />
-                <Input
+                <TextInput
                   testID={`mesh-probe-port-${selectedDevice()?.id ?? ""}`}
                   value={selPort()}
                   onChange={({ value }) => {

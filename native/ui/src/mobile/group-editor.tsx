@@ -1,6 +1,7 @@
+import { PressableRow } from "./ui";
 import { cleanup, List, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button } from "nsh/base";
+
 import type { ProxyEditorGroup, ProxyEditorNode } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
@@ -23,7 +24,7 @@ import {
 
 const GROUP_TYPES = [
   { id: "select", zh: "手动", en: "Manual" },
-  { id: "url-test", zh: "自动测速", en: "Auto" },
+  { id: "url-test", zh: "自动选择", en: "Auto" },
   { id: "fallback", zh: "故障转移", en: "Fallback" },
   { id: "load-balance", zh: "负载均衡", en: "Balance" },
 ];
@@ -655,7 +656,7 @@ export function GroupEditorPage() {
           <Scroll horizontal scrollbar={false} style={{ height: 36 }} contentStyle={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
             <Each of={pickerProtocols()} key={p => p}>{p => {
               const active = () => memberPickerProto() === p();
-              return <Button
+              return <PressableRow
                 onPress={() => { haptic("selection"); memberPickerProto.set(p()); }}
                 style={{
                   minHeight: 32, paddingHorizontal: 12, borderRadius: RADIUS.pill,
@@ -666,7 +667,7 @@ export function GroupEditorPage() {
                 <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>
                   {p() === "all" ? tr("全部", "All") : p().toUpperCase()}
                 </Text>
-              </Button>;
+              </PressableRow>;
             }}</Each>
           </Scroll>
         </If>
@@ -679,7 +680,7 @@ export function GroupEditorPage() {
           empty={<Empty icon="search" title={tr("没有可选成员", "No available members")} description={tr("调整筛选或清除搜索。", "Adjust filter or clear search.")} />}>
           {item => {
             const checked = () => currentList().includes(item().name);
-            return <Button
+            return <PressableRow
               testID={`member-pick-${item().name}`}
               disabled={item().disabled}
               onPress={() => toggleCandidate(item().name)}
@@ -695,7 +696,7 @@ export function GroupEditorPage() {
                 <Text style={{ fontSize: 13.5, fontWeight: checked() ? "600" : "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{item().name}</Text>
                 <Label text={item().reason ?? item().kind} muted size={11.5} lines={1} />
               </View>
-            </Button>;
+            </PressableRow>;
           }}
         </List>
         </CardFrame>

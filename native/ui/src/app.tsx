@@ -1,6 +1,6 @@
 import { cleanup, colorScheme, createAnimatedValue, effect, host, Image, lifecycle, List, reduceMotion, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button, Progress } from "nsh/base";
+import { Meter, PressableRow } from "./mobile/ui";
 import { call } from "./client";
 import { colors } from "./theme";
 import { language, tr } from "./i18n";
@@ -125,13 +125,13 @@ function Navigation() {
     </If>
     <Each of={nav} key={item => item.id}>{item => {
       const active = () => page() === item().id;
-      return <Button
+      return <PressableRow
         testID={`nav-${item().id}`}
         selected={active()}
         onPress={() => { if (page() !== item().id) haptic("selection"); navigate(item().id); }}
         style={{
           flex: compact() ? 1 : undefined,
-          minHeight: compact() ? 52 : 46,
+          minHeight: compact() ? 52 : 48,
           flexDirection: compact() ? "column" : "row",
           alignItems: "center",
           justifyContent: compact() ? "center" : "flex-start",
@@ -147,7 +147,7 @@ function Navigation() {
         activeStyle={{ opacity: 0.72 }}>
         <Icon name={item().icon} selected={active()} size={20} />
         <Text style={{ color: active() ? colors().accent : colors().muted, fontSize: compact() ? 11 : 13.5, fontWeight: active() ? "600" : "500", numberOfLines: 1 }}>{tr(item().zh, item().en)}</Text>
-      </Button>;
+      </PressableRow>;
     }}</Each>
   </View>;
 }
@@ -225,13 +225,13 @@ function Overview() {
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <Label text={hasProfile() ? tr("当前配置", "Active profile") : tr("连接状态", "Connection")} muted size={12} bold />
             <If when={profiles().length > 0}>
-              <Button testID="overview-switch-profile" onPress={() => quickSwitchOpen.set(true)} disabled={mutationBusy()}
+              <PressableRow testID="overview-switch-profile" onPress={() => quickSwitchOpen.set(true)} disabled={mutationBusy()}
                 style={{ flexDirection: "row", alignItems: "center", gap: 2, minHeight: 36, paddingHorizontal: 8, borderRadius: 8 }}
                 hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                 hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.7 }} disabledStyle={{ opacity: 0.4 }}>
                 <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().accent }}>{tr("切换", "Switch")}</Text>
                 <Icon name="chevronRight" size={14} color={colors().accent} />
-              </Button>
+              </PressableRow>
             </If>
           </View>
           <Text style={{ fontSize: 21, fontWeight: "600", letterSpacing: -0.3, color: colors().text, numberOfLines: 2 }}>{primaryTitle()}</Text>
@@ -239,7 +239,7 @@ function Overview() {
         </View>
 
         <If when={!!status()?.running && !!selectedGroup()}>
-          <Button testID="overview-current-node" onPress={() => openProxiesForGroup(selectedGroup()?.name)}
+          <PressableRow testID="overview-current-node" onPress={() => openProxiesForGroup(selectedGroup()?.name)}
             style={{
               flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10,
               minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
@@ -256,7 +256,7 @@ function Overview() {
               <Text style={{ fontSize: 12, color: colors().muted }}>{tr("节点", "Nodes")}</Text>
               <Icon name="chevronRight" size={14} color={colors().faint} />
             </View>
-          </Button>
+          </PressableRow>
         </If>
 
         <Action testID="toggle-engine" primary full size="large" icon="power" label={connectionAction()} onPress={toggleEngine} disabled={connectionDisabled()} />
@@ -472,7 +472,7 @@ function AppsPage() {
           empty={<Empty icon="search" title={tr("没有匹配的应用", "No matching apps")} description={tr("可选择系统可见且已安装的应用。", "Choose from installed apps visible to Gopurr.")} />}>
           {a => {
             const checked = () => scope().packages.includes(a().packageName);
-            return <Button
+            return <PressableRow
               testID={`scope-app-${a().packageName}`}
               selected={checked()}
               disabled={saving()}
@@ -489,7 +489,7 @@ function AppsPage() {
                 <Label text={a().name} bold lines={1} />
                 <Label text={a().packageName} muted size={11.5} lines={1} />
               </View>
-            </Button>;
+            </PressableRow>;
           }}
         </List>
         </CardFrame>
@@ -684,7 +684,7 @@ function UpdateSheet() {
         </Panel>
       </If>
       <If when={value()?.phase === "checking" || value()?.phase === "downloading"}>
-        <Progress
+        <Meter
           testID="update-progress"
           value={value()?.phase === "checking" ? 0 : Math.min(100, ((value()?.downloaded ?? 0) / Math.max(1, value()?.total ?? 0)) * 100)}
           indeterminate={value()?.phase === "checking"}
@@ -833,7 +833,7 @@ function Settings() {
             onPress={() => updateSheetOpen.set(true)}>
             <If when={appUpdate()?.phase === "downloading"}>
               <View style={{ gap: 4 }}>
-                <Progress
+                <Meter
                   value={Math.min(100, ((appUpdate()?.downloaded ?? 0) / Math.max(1, appUpdate()?.total ?? 0)) * 100)}
                   accessibilityLabel={tr("更新进度", "Update progress")}
                   trackStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().border, overflow: "hidden" }}

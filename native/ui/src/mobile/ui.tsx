@@ -1,6 +1,11 @@
 import { cleanup, colorScheme, computed, createAnimatedValue, effect, Image, Overlay, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { BoxShadowLayer, ImageAsset, JSX, KeyboardType, StyleProp, ViewStyle } from "nsh";
-import { AlertDialog, Button, Checkbox, Dialog, Input, Progress, Sheet, Switch, Tab, Tabs as NativeTabs } from "nsh/base";
+import { Button, Checkbox, Dialog, Input, Progress, Sheet, Switch, Tab, Tabs as NativeTabs } from "nsh/base";
+import type { ButtonProps, InputProps, ProgressProps } from "nsh/base";
+import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, liftedBorder, liftedSurface, liftedSurfaceHover, primaryShadow, progressTrack, scrimColor, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, toastChrome, toneColor, type Tone } from "../ui/foundation";
+
+export { accentFill, cardBorder, formatRateParts, groupTypeLabel, tint, toneColor } from "../ui/foundation";
+export type { Tone };
 import type { ProfileInfo } from "../client";
 import { colors } from "../theme";
 import { tr } from "../i18n";
@@ -94,8 +99,6 @@ const ICONS: Record<Exclude<MobileIconName, "chevronLeft">, ImageAsset> = {
   x: xIcon,
 };
 
-export type Tone = "accent" | "success" | "warn" | "danger" | "muted";
-
 // 3-tier responsive breakpoints:
 // <680: phone bottom bar + BottomSheet/Subpage (390x844)
 // 680-903: sidebar + single column + Dialog (840x560)
@@ -104,57 +107,11 @@ export const compact = () => windowSize().width < 680;
 export const wideMasterDetail = () => windowSize().width >= 904;
 export const RADIUS = { control: 10, surface: 16, sheet: 20, pill: 999 } as const;
 
-export function tint(color: string, alpha: string): string { return color + alpha; }
-
-export function accentFill(): { bg: string; hover: string; pressed: string; fg: string } {
-  return colorScheme() === "dark"
-    ? { bg: "#2e62e6", hover: "#386bf0", pressed: "#2452cc", fg: "#ffffff" }
-    : { bg: colors().accent, hover: colors().accentHover, pressed: colors().accentPressed, fg: colors().accentText };
-}
-
-export function toneColor(tone: Tone = "muted"): string {
-  switch (tone) {
-    case "accent": return colors().accent;
-    case "success": return colors().success;
-    case "warn": return colors().warn;
-    case "danger": return colors().danger;
-    default: return colors().muted;
-  }
-}
-
 export function elevation(kind: "surface" | "popover" = "surface"): BoxShadowLayer[] {
-  const dark = colorScheme() === "dark";
-  if (kind === "popover") {
-    return dark
-      ? [{ x: 0, y: 10, blur: 28, color: "#00000080" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff14", inset: true }]
-      : [{ x: 0, y: 10, blur: 26, color: "#131c302e" }, { x: 0, y: 1, blur: 2, color: "#131c3014" }];
-  }
-  // Mobile cards sit on a small screen (and on OLED dark backgrounds) where the
-  // desktop-strength shadow disappears; use a stronger two-layer shadow here.
-  return dark
-    ? [{ x: 0, y: 6, blur: 18, color: "#00000059" }, { x: 0, y: 1, blur: 0, color: "#ffffff14", inset: true }]
-    : [{ x: 0, y: 1, blur: 2, color: "#0f172a14" }, { x: 0, y: 6, blur: 18, color: "#0f172a14" }];
+  return foundationElevation(kind, "mobile");
 }
 
-// Mobile card edge: one step stronger than the shared border token so cards
-// stay separable from the canvas on small/OLED screens. Shared tokens stay put.
-export function cardBorder(): string {
-  return colorScheme() === "dark" ? "#303747" : "#d5dbe7";
-}
-
-export function bytes(value: number, rate = false): string {
-  let size = Math.max(0, value || 0), unit = 0;
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
-  return `${size.toFixed(unit ? 1 : 0)} ${units[unit]}${rate ? "/s" : ""}`;
-}
-
-export function formatRateParts(value: number): { num: string; unit: string } {
-  let size = Math.max(0, value || 0), unit = 0;
-  const units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
-  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
-  return { num: size.toFixed(unit ? 1 : 0), unit: units[unit] };
-}
+export function bytes(value: number, rate = false): string { return foundationBytes(value, rate); }
 
 export function formatUpdated(iso?: string): string {
   if (!iso) return "";
@@ -198,17 +155,6 @@ export function formatExpiry(expireUnixSec?: number): { label: string; expired: 
     expired: false,
     soon: diffDays <= 7,
   };
-}
-
-export function groupTypeLabel(kind: string): string {
-  switch (String(kind).toLowerCase()) {
-    case "selector": case "select": return tr("手动选择", "Manual");
-    case "urltest": case "url-test": return tr("自动测速", "Auto");
-    case "fallback": return tr("故障转移", "Fallback");
-    case "loadbalance": case "load-balance": return tr("负载均衡", "Load balance");
-    case "relay": return tr("链式代理", "Relay");
-    default: return kind;
-  }
 }
 
 export function delayTone(delay: number): Tone {
@@ -295,7 +241,7 @@ export function ProgressBar(props: {
     testID={props.testID}
     value={clamped()}
     accessibilityLabel={props.accessibilityLabel ?? tr("流量使用进度", "Traffic quota usage")}
-    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: colorScheme() === "dark" ? "#262c3d" : "#e2e7f0", overflow: "hidden" }}
+    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: progressTrack(), overflow: "hidden" }}
     indicatorStyle={{ height: 4, borderRadius: 2, backgroundColor: fillColor() }} />;
 }
 
@@ -366,7 +312,7 @@ export function Action(props: {
   const dark = () => colorScheme() === "dark";
   const fill = () => accentFill();
   const fg = () => filled() ? fill().fg : props.danger ? colors().danger : colors().text;
-  const minHeight = props.size === "large" ? 50 : props.size === "compact" ? 36 : 44;
+  const minHeight = props.size === "large" ? 50 : props.size === "compact" ? 40 : 48;
   const hitSlop = props.size === "compact" ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined;
   return <Button
     testID={props.testID}
@@ -381,18 +327,14 @@ export function Action(props: {
       borderRadius: RADIUS.control,
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: filled() ? fill().bg : plain() ? "transparent" : (dark() ? "#1b1f2a" : colors().surface),
+      backgroundColor: filled() ? fill().bg : plain() ? "transparent" : liftedSurface(),
       borderWidth: filled() || plain() ? 0 : 1,
-      borderColor: dark() ? "#2a3040" : cardBorder(),
-      boxShadow: filled()
-        ? (dark()
-          ? [{ x: 0, y: 1, blur: 0, color: "#ffffff2e", inset: true }, { x: 0, y: 2, blur: 6, color: "#00000040" }]
-          : [{ x: 0, y: 1, blur: 2, color: "#131c3026" }])
-        : undefined,
+      borderColor: dark() ? liftedBorder() : cardBorder(),
+      boxShadow: filled() ? primaryShadow("mobile") : undefined,
       transitionProperty: plain() ? "opacity" : "background-color, opacity",
       transitionDuration: reduceMotion() ? 0 : 140,
     }}
-    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : (dark() ? "#232836" : colors().hover) }}
+    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : liftedSurfaceHover() }}
     activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.88 }}
     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
     disabledStyle={{ opacity: filled() ? 0.55 : 0.42 }}>
@@ -419,7 +361,7 @@ export function IconButton(props: {
     disabled={props.disabled}
     onPress={props.onPress}
     style={{
-      width: 44, height: 44, borderRadius: RADIUS.control,
+      width: 48, height: 48, borderRadius: RADIUS.control,
       alignItems: "center", justifyContent: "center",
       backgroundColor: "transparent",
       transitionProperty: "opacity",
@@ -450,7 +392,7 @@ export function MoreButton(props: { label: string; onPress: () => void; disabled
     disabled={props.disabled}
     onPress={props.onPress}
     style={{
-      width: 44, height: 44, borderRadius: RADIUS.control,
+      width: 48, height: 48, borderRadius: RADIUS.control,
       alignItems: "center", justifyContent: "center",
       backgroundColor: "transparent",
     }}
@@ -471,22 +413,22 @@ export function ToggleSwitch(props: { checked: boolean; onChange: (checked: bool
     checked={props.checked}
     disabled={props.disabled}
     accessibilityLabel={props.label}
-    hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+    hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
     onChange={({ checked }) => { haptic(checked ? "toggleOn" : "toggleOff"); props.onChange(checked); }}
     style={{ width: 44, height: 26, opacity: props.disabled ? 0.4 : 1 }}
     trackStyle={{
       width: 44, height: 26, padding: 3, borderRadius: 13,
-      backgroundColor: props.checked ? checkedBg() : (dark() ? "#252b38" : "#cfd7e3"),
+      backgroundColor: props.checked ? checkedBg() : switchOffBg(),
       borderWidth: 1,
-      borderColor: props.checked ? checkedBg() : (dark() ? "#333b4d" : "#c1cad8"),
+      borderColor: props.checked ? checkedBg() : switchOffBorder(),
       transitionProperty: "background-color, border-color",
       transitionDuration: duration(),
       transitionTimingFunction: "ease-out",
     }}
     thumbStyle={{
       width: 18, height: 18, borderRadius: 9,
-      backgroundColor: "#ffffff",
-      boxShadow: [{ x: 0, y: 1, blur: 2, color: "#10182838" }],
+      backgroundColor: switchThumbBg,
+      boxShadow: [{ x: 0, y: 1, blur: 2, color: switchThumbShadow }],
       transform: props.checked ? [{ translateX: 18 }] : [{ translateX: 0 }],
       transitionProperty: "transform",
       transitionDuration: duration(),
@@ -505,22 +447,22 @@ export function Segmented(props: { items: SegmentedItem[]; value: string; onChan
   return <NativeTabs
     style={{
       flexDirection: "row", width: "100%", gap: 2, padding: 3, borderRadius: 12,
-      backgroundColor: dark() ? "#10131c" : "#e6eaf2",
-      borderWidth: 1, borderColor: dark() ? "#2a3042" : "#d6dce8",
+      backgroundColor: segmentedChrome().track,
+      borderWidth: 1, borderColor: segmentedChrome().trackBorder,
       opacity: props.disabled ? 0.5 : 1,
     }}
     indicatorStyle={{
       top: 3, bottom: 3, borderRadius: 9,
-      backgroundColor: dark() ? "#232a3c" : "#ffffff",
-      borderWidth: 1, borderColor: dark() ? "#39435c" : "#d8dfe9",
-      boxShadow: dark() ? [{ x: 0, y: 1, blur: 2, color: "#00000040" }] : [{ x: 0, y: 1, blur: 2, color: "#131c3018" }],
+      backgroundColor: segmentedChrome().indicator,
+      borderWidth: 1, borderColor: segmentedChrome().indicatorBorder,
+      boxShadow: segmentedChrome().indicatorShadow,
     }}>
     <Each of={props.items} key={item => item.id}>{item => <Tab
       testID={item().testID ?? (props.testIDPrefix ? `${props.testIDPrefix}-${item().id}` : undefined)}
       selected={props.value === item().id}
       disabled={props.disabled}
       onPress={() => { if (props.value !== item().id) haptic("selection"); props.onChange(item().id); }}
-      style={{ flex: 1, minHeight: 38, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
+      style={{ flex: 1, minHeight: 42, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
       hoverStyle={{ backgroundColor: props.value === item().id ? "transparent" : colors().hover }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
       <Text style={{ fontSize: 13, fontWeight: props.value === item().id ? "600" : "500", color: props.value === item().id ? colors().text : colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{item().label}</Text>
@@ -611,7 +553,7 @@ export function GroupRow(props: {
       <If when={!!props.icon}>
         <View style={{
           width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1,
-          backgroundColor: dark() ? "#232836" : colors().hover,
+          backgroundColor: liftedSurfaceHover(),
         }}>
           <Icon name={props.icon} size={17} color={props.iconColor ?? (props.danger ? colors().danger : colors().muted)} />
         </View>
@@ -660,7 +602,7 @@ export function SubpageHeader(props: { title: string; subtitle?: string; onBack:
       accessibilityLabel={tr("返回", "Back")}
       disabled={props.backDisabled}
       onPress={props.onBack}
-      style={{ flexDirection: "row", alignItems: "center", gap: 2, minWidth: 44, minHeight: 44, paddingHorizontal: 8, borderRadius: RADIUS.control }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 2, minWidth: 48, minHeight: 48, paddingHorizontal: 8, borderRadius: RADIUS.control }}
       hoverStyle={{ backgroundColor: colors().hover }}
       activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
@@ -722,14 +664,14 @@ export function Field(props: {
         autoComplete="off"
         readonly={props.disabled}
         style={{
-          minHeight: 44,
+          minHeight: 48,
           height: props.multiline ? (props.height ?? 150) : undefined,
           paddingHorizontal: 12, paddingVertical: 10,
           borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
           color: colors().text,
           fontSize: props.multiline ? 12 : 14,
           fontFamily: props.multiline ? "monospace" : undefined,
-          backgroundColor: colorScheme() === "dark" ? "#0b0d12" : "#ffffff",
+          backgroundColor: colors().inputBg,
           placeholderColor: colors().faint,
         }}
         focusStyle={{ borderColor: props.error ? colors().danger : colors().accent }} />
@@ -737,10 +679,10 @@ export function Field(props: {
     <If when={hasFrameAddon()}>
       <View
         style={{
-          flexDirection: "row", alignItems: "center", minHeight: 44,
+          flexDirection: "row", alignItems: "center", minHeight: 48,
           paddingLeft: 12, paddingRight: 2,
           borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
-          backgroundColor: colorScheme() === "dark" ? "#0b0d12" : "#ffffff",
+          backgroundColor: colors().inputBg,
         }}
         focusWithinStyle={{ borderColor: props.error ? colors().danger : colors().accent }}>
         <Input
@@ -781,7 +723,7 @@ export function Field(props: {
 
 export function SearchField(props: { value: string; onChange: (value: string) => void; placeholder: string; testID?: string; accessibilityLabel?: string }) {
   return <View style={{
-    flexDirection: "row", alignItems: "center", minHeight: 44, gap: 8,
+    flexDirection: "row", alignItems: "center", minHeight: 48, gap: 8,
     paddingLeft: 12, paddingRight: props.value ? 2 : 12,
     borderRadius: RADIUS.control, borderWidth: 1, borderColor: cardBorder(),
     backgroundColor: colors().surface,
@@ -796,13 +738,13 @@ export function SearchField(props: { value: string; onChange: (value: string) =>
       autoCorrect={false}
       autoCapitalize="none"
       autoComplete="off"
-      style={{ flex: 1, minWidth: 0, minHeight: 42, paddingHorizontal: 0, paddingVertical: 8, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 14 }} />
+      style={{ flex: 1, minWidth: 0, minHeight: 46, paddingHorizontal: 0, paddingVertical: 8, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 14 }} />
     <If when={!!props.value}>
       <Button
         testID={props.testID ? `${props.testID}-clear` : undefined}
         accessibilityLabel={tr("清空搜索", "Clear search")}
         onPress={() => props.onChange("")}
-        style={{ width: 40, height: 40, borderRadius: 8, alignItems: "center", justifyContent: "center" }}
+        style={{ width: 44, height: 44, borderRadius: 8, alignItems: "center", justifyContent: "center" }}
         hoverStyle={{ backgroundColor: colors().hover }}
         activeStyle={{ opacity: 0.7 }}>
         <Icon name="x" size={15} color={colors().muted} />
@@ -836,7 +778,7 @@ export function BottomSheet(props: {
       if (props.open) props.onClose();
     }
   });
-  const backdrop = () => ({ backgroundColor: colorScheme() === "dark" ? "#05070ca0" : "#0b122466" });
+  const backdrop = () => ({ backgroundColor: scrimColor() });
   const innerContent = (showHandle: boolean) => <View style={{ paddingBottom: showHandle ? "env(safe-area-inset-bottom)" : 0, maxHeight: "100%" }}>
     <If when={showHandle}>
       <View style={{ alignItems: "center", paddingTop: 10, paddingBottom: 4 }}>
@@ -931,17 +873,7 @@ export async function confirmDialog(options: {
   cancelLabel?: string;
   destructive?: boolean;
 }): Promise<boolean> {
-  const result = await AlertDialog.show({
-    title: options.title,
-    description: options.description,
-    presentation: "alert",
-    actions: [
-      { id: "cancel", label: options.cancelLabel ?? tr("取消", "Cancel"), role: "cancel" },
-      { id: "confirm", label: options.confirmLabel, role: options.destructive ? "destructive" : "default" },
-    ],
-  });
-  if (result.action === "confirm" && options.destructive) haptic("reject");
-  return result.action === "confirm";
+  return foundationConfirmDialog(options, () => haptic("reject"));
 }
 
 export function ToastHost() {
@@ -962,14 +894,23 @@ export function ToastHost() {
     <Overlay style={{ position: "fixed", left: 16, right: 16, bottom: compact() ? 78 : 24, marginBottom: "env(safe-area-inset-bottom)", alignItems: "center", pointerEvents: "none" }}>
       <View testID="toast-banner" style={{
         maxWidth: 420, paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.pill,
-        backgroundColor: colorScheme() === "dark" ? "#222736" : "#111622",
-        borderWidth: 1, borderColor: colorScheme() === "dark" ? "#343b4f" : "#262e40",
+        backgroundColor: toastChrome().bg,
+        borderWidth: 1, borderColor: toastChrome().border,
         boxShadow: elevation("popover"),
         opacity: progress,
         transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
       }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: "#ffffff", textAlign: "center" }}>{toast()}</Text>
+        <Text style={{ fontSize: 13, fontWeight: "500", color: toastChrome().fg, textAlign: "center" }}>{toast()}</Text>
       </View>
     </Overlay>
   </If>;
 }
+
+/** Full-row press target for feature pages; the look stays with the caller. */
+export function PressableRow(p: ButtonProps) { return <Button {...p} />; }
+
+/** Text input for feature pages that need a custom frame. */
+export function TextInput(p: InputProps) { return <Input {...p} />; }
+
+/** Determinate/indeterminate meter for feature pages. */
+export function Meter(p: ProgressProps) { return <Progress {...p} />; }

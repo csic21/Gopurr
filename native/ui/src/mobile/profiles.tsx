@@ -1,5 +1,6 @@
+import { PressableRow } from "./ui";
 import { Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+
 import { call } from "../client";
 import type { ParseResult, Profile, ProfileEditor, ProfileMutation } from "../client";
 import { tr } from "../i18n";
@@ -418,7 +419,7 @@ function ImportFormFields() {
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
         <Tag testID="import-detect-tag" text={detectionBadgeText()} tone="accent" />
         <If when={ambiguous()}>
-          <Button
+          <PressableRow
             testID="import-http-toggle"
             onPress={toggleHttpAmbiguity}
             style={{
@@ -429,7 +430,7 @@ function ImportFormFields() {
             <Text style={{ fontSize: 11.5, fontWeight: "500", color: colors().accent }}>
               {kind() === "url" ? tr("按 HTTP 节点导入", "Import as HTTP node") : tr("按订阅链接导入", "Import as subscription URL")}
             </Text>
-          </Button>
+          </PressableRow>
         </If>
       </View>
     </If>
@@ -466,7 +467,7 @@ function ImportFormFields() {
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             <Each of={UA_PRESETS} key={u => u.id || "default"}>{u => {
               const active = () => importUserAgent().trim() === u().id;
-              return <Button
+              return <PressableRow
                 onPress={() => { haptic("selection"); importUserAgent.set(u().id); }}
                 style={{
                   minHeight: 34, paddingHorizontal: 12, borderRadius: RADIUS.pill,
@@ -475,7 +476,7 @@ function ImportFormFields() {
                   borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
                 }}>
                 <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(u().zh, u().en)}</Text>
-              </Button>;
+              </PressableRow>;
             }}</Each>
           </View>
           <Field
@@ -570,7 +571,7 @@ export function Profiles() {
 
               <If when={!!overlayText}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Button
+                  <PressableRow
                     testID={`overlay-badge-${p.id}`}
                     onPress={() => handleOverlayBadgePress(p)}
                     style={{
@@ -581,7 +582,7 @@ export function Profiles() {
                     }}>
                     <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors().accent }}>{overlayText}</Text>
                     <Icon name="chevronRight" size={12} color={colors().accent} />
-                  </Button>
+                  </PressableRow>
                 </View>
               </If>
 
@@ -642,7 +643,7 @@ export function Profiles() {
                     <If when={!!p().isAggregate}><Tag text={tr("聚合", "Aggregate")} tone="accent" /></If>
                     <If when={!!p().isPureLocal}><Tag text={tr("纯本地", "Local")} tone="muted" /></If>
                     <If when={!!overlayText()}>
-                      <Button
+                      <PressableRow
                         testID={`overlay-badge-${p().id}`}
                         onPress={() => handleOverlayBadgePress(p())}
                         style={{
@@ -652,7 +653,7 @@ export function Profiles() {
                         }}>
                         <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors().accent }}>{overlayText()}</Text>
                         <Icon name="chevronRight" size={12} color={colors().accent} />
-                      </Button>
+                      </PressableRow>
                     </If>
                   </View>
                   <If when={!!p().lastError}>
@@ -703,7 +704,7 @@ export function Profiles() {
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             <Each of={UA_PRESETS} key={u => u.id || "default"}>{u => {
               const active = () => editUserAgent().trim() === u().id;
-              return <Button
+              return <PressableRow
                 onPress={() => { haptic("selection"); editUserAgent.set(u().id); }}
                 style={{
                   minHeight: 34, paddingHorizontal: 12, borderRadius: RADIUS.pill,
@@ -712,7 +713,7 @@ export function Profiles() {
                   borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
                 }}>
                 <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(u().zh, u().en)}</Text>
-              </Button>;
+              </PressableRow>;
             }}</Each>
           </View>
           <Field testID="edit-profile-ua" value={editUserAgent()} onChange={v => editUserAgent.set(v)} placeholder={tr("留空使用默认 User-Agent", "Default User-Agent")} disabled={mutationBusy()} />
@@ -730,7 +731,7 @@ export function Profiles() {
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             <Each of={AUTO_UPDATE_OPTIONS} key={opt => opt.id}>{opt => {
               const active = () => editUpdatePreset() === opt().id;
-              return <Button
+              return <PressableRow
                 testID={`edit-update-${opt().id}`}
                 onPress={() => { haptic("selection"); editUpdatePreset.set(opt().id); }}
                 style={{
@@ -740,7 +741,7 @@ export function Profiles() {
                   borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
                 }}>
                 <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(opt().zh, opt().en)}</Text>
-              </Button>;
+              </PressableRow>;
             }}</Each>
           </View>
           <If when={editUpdatePreset() === "custom"}>

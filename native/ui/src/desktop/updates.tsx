@@ -1,5 +1,5 @@
+import { Meter } from "./ui";
 import { Animated, cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, View } from 'nsh';
-import { Progress } from 'nsh/base';
 import type { PageProps } from './types';
 import { Action, Label, Modal, Row, fmtBytes, RADIUS } from './ui';
 import { colors } from './theme';
@@ -18,7 +18,7 @@ function UpdateProgress(p:{value:number;indeterminate:()=>boolean}) {
   cleanup(()=>animation?.stop());
   const shift=position.interpolate({inputRange:[0,1],outputRange:[-.3*width(),width()]});
   return <View onLayout={({bounds})=>width.set(bounds.size.width)}>
-    <Progress testID="desktop-update-progress" value={p.value} indeterminate={p.indeterminate()} accessibilityLabel={tr('更新进度','Update progress')}
+    <Meter testID="desktop-update-progress" value={p.value} indeterminate={p.indeterminate()} accessibilityLabel={tr('更新进度','Update progress')}
       trackStyle={{height:6,borderRadius:3,backgroundColor:colors().border,overflow:'hidden'}}
       indicatorStyle={{height:6,borderRadius:3,backgroundColor:colors().accent,...(p.indeterminate()?{width:'30%',transform:[{translateX:shift}]}:{})}}/>
   </View>;

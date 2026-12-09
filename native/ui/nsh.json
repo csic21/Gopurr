@@ -1,7 +1,7 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.119",
+  "version": "0.6.120",
   "build": 1,
   "icon": "assets/icon-master.png",
   "statusBar": {
@@ -53,5 +53,6 @@
       "android.haptic"
     ],
     "statusBar": true
-  }
+  },
+  "theme": "theme.json"
 }

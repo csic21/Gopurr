@@ -2,6 +2,18 @@
 
 调研日期：2026-11-08。下文分别记录实施进展与原始设计依据；当前已实现能力以最新状态更新、NSH 客户端说明和 README 为准。
 
+## 2026-12-09 UI 基础层收敛
+
+对照 NSH Design/Coding Guides 审计后完成第一阶段收敛（不合并页面壳、不改变平台边界）：
+
+- 新增共享基础层 `native/ui/src/ui/foundation.ts`：`tint`、`accentFill`、`elevation`、格式化、策略组类型标签、原生确认框及全部 chrome 颜色（开关、分段、Toast、遮罩、阴影）只在此定义；桌面/移动两层 ui 改为委托，保留各自密度与容器差异，消除同名复制与数值漂移（如手机 `cardBorder`、两套分段色、SWITCH 暗色边框）。
+- 配色 token 进 NSH 体系：Go palette 新增 `cardBorder`/`inputBg`/`primaryDark*` 字段，`sync-assets.py` 生成 `native/ui/theme.json`，`colors()` 改为经 `token()` 读取；明暗双分支重挂页面栈保留（原生按钮内容不随配色重绘的实测行为）。
+- 门禁 `scripts/check-ui-foundations.py` 挂入 `make native-check`：原始 hex 只许出现在生成的 `theme.ts` 与 `foundation.ts`；feature 页面不得直连 `nsh/base`，改用两层 ui 的 `PressableRow`/`Meter`/`TextInput`/`CheckboxControl`。已记录例外：`desktop/select.tsx`（Catalyst 选择器）、桌面导航叠层的原生 Tabs。
+- 移动端触控目标按 Android 48dp 收敛：图标按钮、主要操作、输入框、搜索框、子页返回与分段标签；桌面控件去掉 `cursor: pointer`（流量图 `crosshair` 保留）；策略组 `url-test` 中文名统一为「自动选择」。
+- 待办（不在本轮）：移动端 `NavStack` 迁移（需 store/BackHandler 一起改并做预测返回真机验收）、原生 `Select`/`Menu`/`Toast` 替换手写版（随 NSH 版本复评 Catalyst 行为）、桌面端固定高度控件的大字体验收。
+
+验证：`nsh check native/ui`、门禁脚本与 126 项 NSH 交互测试全绿；Go 侧 palette 新增字段不改变既有断言（对比度测试仍为跳过状态）。
+
 ## 2026-12-04 状态更新
 
 自 2026-11-08 基线以来，以下原属于后续规划的能力已在 v0.6.68–v0.6.77 落地：

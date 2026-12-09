@@ -49,7 +49,7 @@ export function OverviewPage(p:PageProps) {
  const heroGradient=()=>connected()?"radial-gradient(ellipse 460px 200px at 0% 0%, "+tint(colors().success,dark()?"14":"0f")+", transparent 70%)":undefined;
  const iconTile=(icon:string,active:boolean,tone:"success"|"accent")=> {
   const color=tone==="success"?colors().success:colors().accent;
-  return <View style={{width:28,height:28,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:active?tint(color,dark()?"16":"12"):(dark()?"#ffffff08":colors().hover),borderWidth:active?0:1,borderColor:colors().border}}><Icon name={icon} size={14} color={active?color:colors().muted}/></View>;
+  return <View style={{width:28,height:28,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:active?tint(color,dark()?"16":"12"):(dark()?tint(colors().text,"08"):colors().hover),borderWidth:active?0:1,borderColor:colors().border}}><Icon name={icon} size={14} color={active?color:colors().muted}/></View>;
  };
  const Control=(c:{title:string;desc:string;kind:"dns"|"sniffer";icon:string})=> {
   const active=()=>!!p.snapshot().features?.[c.kind]?.enable;

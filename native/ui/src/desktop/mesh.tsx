@@ -1,5 +1,5 @@
+import { CheckboxControl } from "./ui";
 import { colorScheme, effect, Image, List, Scroll, signal, Text, View, windowSize } from 'nsh';
-import { Checkbox } from 'nsh/base';
 import type { PageProps } from './types';
 import { Action, Empty, Feedback, Field, Group, GroupRow, Heading, Icon, Label, Modal, Row, SearchField, StatusDot, Tabs, Toggle, elevation, fmtTime, tint, RADIUS } from './ui';
 import { Select } from './select';
@@ -35,7 +35,7 @@ const labelWidth=()=>compact()?148:156;
 function Chip(p:{name:string;active?:boolean;tone?:"success"|"accent"}) {
   const dark=()=>colorScheme()==="dark";
   const color=()=>p.tone==="success"?colors().success:colors().accent;
-  return <View style={{width:28,height:28,flexShrink:0,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:p.active?tint(color(),dark()?"16":"12"):(dark()?"#ffffff08":colors().hover),borderWidth:p.active?0:1,borderColor:colors().border,...MOTION}}><Icon name={p.name} size={14} color={p.active?color():colors().muted}/></View>;
+  return <View style={{width:28,height:28,flexShrink:0,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:p.active?tint(color(),dark()?"16":"12"):(dark()?tint(colors().text,"08"):colors().hover),borderWidth:p.active?0:1,borderColor:colors().border,...MOTION}}><Icon name={p.name} size={14} color={p.active?color():colors().muted}/></View>;
 }
 
 /** A grouped setting line: title and explanation on the left, controls on the right. */
@@ -380,13 +380,13 @@ export function MeshPage(p:PageProps){
           <View style={{width:112}}><Field label={tr('服务端口','Service port')} testID="mesh-quick-port" accessibilityLabel={tr('连接服务端口','Connection service port')} value={quickPort()} onChange={v=>{quickPort.set(v);probe.set(null);}}/></View>
           <If when={quickKind()==='ssh'}><View style={{flex:1,minWidth:0}}><Field label={tr('用户名','Username')} testID="mesh-quick-user" accessibilityLabel={tr('SSH 用户名','SSH username')} value={quickUser()} onChange={v=>quickUser.set(v)} placeholder={tr('用户名（留空用客户端默认）','Username (client default if empty)')}/></View></If>
         </Row>
-        <Checkbox testID="mesh-quick-remember" checked={remember()} onChange={({checked})=>remember.set(checked)} accessibilityLabel={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')}
-          style={{cursor:"pointer",flexDirection:"row",alignItems:"center",gap:8,minHeight:24}}
+        <CheckboxControl testID="mesh-quick-remember" checked={remember()} onChange={({checked})=>remember.set(checked)} accessibilityLabel={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')}
+          style={{flexDirection:"row",alignItems:"center",gap:8,minHeight:24}}
           focusVisibleStyle={{outlineWidth:2,outlineColor:colors().accent,borderRadius:4}}
           indicatorStyle={{width:16,height:16,borderRadius:4,borderWidth:1,borderColor:remember()?colors().accent:colors().border,backgroundColor:remember()?colors().accent:colors().surface,alignItems:"center",justifyContent:"center",...MOTION}}
           indicator={<If when={remember()}><Image src={checkMark} style={{width:13,height:13,tintColor:colors().accentText}}/></If>}>
           <Label text={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')} size={12}/>
-        </Checkbox>
+        </CheckboxControl>
         <If when={!accessReady()}>
           <Feedback text={tr('请先准备本机网络，再打开客户端。连接设置草稿会保留。','Prepare this machine before opening a client. Your draft will be retained.')}/>
           <Row><Action label={tr('准备访问','Prepare access')} onPress={()=>prepare.set(true)}/></Row>

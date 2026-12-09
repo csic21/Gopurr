@@ -1,6 +1,7 @@
+import { PressableRow } from "./ui";
 import { cleanup, computed, effect, List, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button } from "nsh/base";
+
 import { call } from "../client";
 import type { GroupEdit, Member, ParsedProxyNode, ParseFailure, ParseResult, ProfileMutation, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
@@ -708,7 +709,7 @@ export function Proxies() {
         <Scroll horizontal scrollbar={false} style={{ flex: 1, height: 44 }} contentStyle={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Each of={visibleGroups()} key={g => g.name}>{g => {
             const active = () => !isAllNodesView() && selectedGroup()?.name === g().name;
-            return <Button
+            return <PressableRow
               testID={`group-${g().name}`}
               selected={active()}
               onPress={() => { if (!active()) haptic("selection"); switchGroup(g().name); }}
@@ -724,9 +725,9 @@ export function Proxies() {
               activeStyle={{ opacity: 0.78 }}
               focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
               <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1 }}>{g().name}</Text>
-            </Button>;
+            </PressableRow>;
           }}</Each>
-          <Button
+          <PressableRow
             testID={`group-${ALL_NODES_GROUP}`}
             selected={isAllNodesView()}
             onPress={() => { if (!isAllNodesView()) haptic("selection"); switchGroup(ALL_NODES_GROUP); }}
@@ -744,10 +745,10 @@ export function Proxies() {
             <Text style={{ fontSize: 13, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>
               {tr(`全部节点 (${allNodesList().length})`, `All nodes (${allNodesList().length})`)}
             </Text>
-          </Button>
+          </PressableRow>
         </Scroll>
         <If when={visibleGroups().length >= 1}>
-          <Button
+          <PressableRow
             testID="all-groups-trigger"
             onPress={() => groupPickerOpen.set(true)}
             style={{
@@ -760,7 +761,7 @@ export function Proxies() {
             activeStyle={{ opacity: 0.78 }}>
             <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().muted }}>{tr("全部", "All")}</Text>
             <Icon name="chevronDown" size={14} color={colors().muted} />
-          </Button>
+          </PressableRow>
         </If>
       </View>
 
@@ -791,12 +792,12 @@ export function Proxies() {
               : tr(`当前: ${selectedGroup()?.now || "—"} · ${filteredNodes().length} 项`, `Now: ${selectedGroup()?.now || "—"} · ${filteredNodes().length}`)}
           </Text>
           <If when={hasActiveFilterOrSort()}>
-            <Button
+            <PressableRow
               testID="nodes-clear-filter-chip"
               onPress={resetAllFilters}
               style={{ paddingHorizontal: 8, minHeight: 26, borderRadius: RADIUS.pill, backgroundColor: tint(colors().accent, "16"), alignItems: "center", justifyContent: "center" }}>
               <Text style={{ fontSize: 11, fontWeight: "600", color: colors().accent }}>{tr("清除筛选", "Clear")}</Text>
-            </Button>
+            </PressableRow>
           </If>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
@@ -874,7 +875,7 @@ export function Proxies() {
             paddingRight: 4,
           }}>
             <If when={isSelected() || isInspected()}><View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : colors().selectedBorder }} /></If>
-            <Button
+            <PressableRow
               testID={`node-${m().name}`}
               selected={isSelected()}
               disabled={!canSelectRow()}
@@ -906,11 +907,11 @@ export function Proxies() {
                 <Text style={{ fontSize: 13.5, color: colors().text, fontWeight: isSelected() ? "600" : "500", numberOfLines: 2 }}>{m().name}</Text>
                 <Label text={rowSubtitle(m(), isSelected())} muted size={11.5} lines={1} />
               </View>
-            </Button>
+            </PressableRow>
 
             {/* Hide latency button on DIRECT / REJECT* built-in policies */}
             <If when={!m().isBuiltin && !batchSelectMode()}>
-              <Button
+              <PressableRow
                 testID={`delay-${m().name}`}
                 accessibilityLabel={tr(`测速 ${m().name}`, `Test ${m().name}`)}
                 disabled={!status()?.running || (!batchProgress() && !!busy())}
@@ -929,7 +930,7 @@ export function Proxies() {
                 <If when={!testing() && !hasDelay()}>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted }}>{tr("测速", "Test")}</Text>
                 </If>
-              </Button>
+              </PressableRow>
             </If>
 
             <If when={!batchSelectMode()}>
@@ -1172,7 +1173,7 @@ export function Proxies() {
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Each of={availableProtocols()} key={p => p}>{p => {
                   const active = () => filterProtocol() === p();
-                  return <Button
+                  return <PressableRow
                     testID={`filter-proto-${p()}`}
                     onPress={() => { haptic("selection"); filterProtocol.set(p()); }}
                     style={{
@@ -1184,7 +1185,7 @@ export function Proxies() {
                     <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text }}>
                       {p() === "all" ? tr("全部协议", "All") : protocolLabel(p())}
                     </Text>
-                  </Button>;
+                  </PressableRow>;
                 }}</Each>
               </View>
             </View>

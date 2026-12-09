@@ -1,6 +1,7 @@
+import { PressableRow } from "./ui";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button } from "nsh/base";
+
 import { call } from "../client";
 import type { ProfileMutation, ProxyEditorNode, ProxyEditorPayload } from "../client";
 import { tr } from "../i18n";
@@ -814,7 +815,7 @@ export function NodeEditorBody(props: {
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 <Each of={FINGERPRINTS} key={fp => fp || "none"}>{fp => {
                   const active = () => draft().fingerprint === fp();
-                  return <Button
+                  return <PressableRow
                     onPress={() => { haptic("selection"); updateDraft({ fingerprint: fp() }); }}
                     style={{
                       minHeight: 36, paddingHorizontal: 12, borderRadius: RADIUS.pill,
@@ -823,7 +824,7 @@ export function NodeEditorBody(props: {
                       borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
                     }}>
                     <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{fp() || tr("默认", "Default")}</Text>
-                  </Button>;
+                  </PressableRow>;
                 }}</Each>
               </View>
             </View>

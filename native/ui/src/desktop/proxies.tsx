@@ -1,5 +1,6 @@
+import { PressableRow } from "./ui";
 import { batch, cleanup, colorScheme, computed, effect, keymap, List, Scroll, Text, View, signal, windowSize } from "nsh";
-import { Button } from "nsh/base";
+
 import { colors } from "./theme";
 import { tr } from "./i18n";
 import { pendingProxiesFilter, sidebarCollapsed } from "./client";
@@ -822,12 +823,12 @@ export function ProxiesPage(p: PageProps) {
 
     return <View style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: colors().grid, backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().surface, ...MOTION }} hoverStyle={{ backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().hover }}>
       <View style={{ position: "absolute", left: 4, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : isEditingThis() ? colors().warn : "transparent" }} />
-      <Button
+      <PressableRow
         testID={"proxy-" + name()}
         selected={isSelected()}
         disabled={!!p.busy() || !canSelect()}
         onPress={() => { focusedNode.set(name()); void p.run("select-proxy", () => p.call("desktop.group.select", { group: selectedGroup()?.name, member: name() })); }}
-        style={{ cursor: !!p.busy() || !canSelect() ? "default" : "pointer", flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 6, height: ROW_HEIGHT, backgroundColor: "transparent" }}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 6, height: ROW_HEIGHT, backgroundColor: "transparent" }}
         hoverStyle={{ backgroundColor: "transparent" }}
         activeStyle={{ backgroundColor: colors().selected }}
         focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
@@ -845,7 +846,7 @@ export function ProxiesPage(p: PageProps) {
           <Text style={{ fontSize: 11, color: isSelected() ? colors().muted : colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={subText()}>{subText()}</Text>
         </View>
         <View style={{ width: 68, alignItems: "flex-end", flexShrink: 0 }}><DelayTag item={live()} /></View>
-      </Button>
+      </PressableRow>
       <Row gap={2} style={{ paddingRight: 8, flexShrink: 0 }}>
         <If when={canEdit()}>
           <Action testID={"edit-proxy-" + name()} size="small" quiet label={tr("编辑", "Edit")} onPress={() => void openNodeInspector(name())} />
@@ -1028,8 +1029,8 @@ export function ProxiesPage(p: PageProps) {
                   const active = () => !isAllNodesView() && selectedGroup()?.name === group().name;
                   return <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 8, backgroundColor: active() ? colors().selected : "transparent", ...MOTION }} hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}>
                     <View style={{ position: "absolute", left: 3, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: active() ? colors().accent : "transparent" }} />
-                    <Button testID={"group-" + group().name} selected={active()} onPress={() => void switchGroup(group().name)}
-                      style={{ cursor: "pointer", flex: 1, minWidth: 0, paddingLeft: 11, paddingRight: 4, paddingVertical: 7, minHeight: 50, justifyContent: "center", backgroundColor: "transparent" }}
+                    <PressableRow testID={"group-" + group().name} selected={active()} onPress={() => void switchGroup(group().name)}
+                      style={{ flex: 1, minWidth: 0, paddingLeft: 11, paddingRight: 4, paddingVertical: 7, minHeight: 50, justifyContent: "center", backgroundColor: "transparent" }}
                       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                       <View style={{ gap: 2, minWidth: 0 }}>
                         <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={group().name}>{group().name}</Text>
@@ -1040,7 +1041,7 @@ export function ProxiesPage(p: PageProps) {
                           {`${groupTypeLabel(group().type ?? "")} · ${String(group().members?.length ?? 0)}`}
                         </Text>
                       </View>
-                    </Button>
+                    </PressableRow>
                     <If when={!!p.snapshot().activeProfile && group().name !== "GLOBAL"}>
                       <View style={{ paddingRight: 3, flexShrink: 0 }}>
                         <IconButton testID={"edit-group-" + group().name} size={24} icon="pencil" label={tr("编辑策略组 " + group().name, "Edit group " + group().name)} onPress={() => void openGroupInspector(group().name)} />
@@ -1052,8 +1053,8 @@ export function ProxiesPage(p: PageProps) {
 
               {/* Bottom hairline: Virtual "All Proxies (N)" view + "+ New group" */}
               <View style={{ borderTopWidth: 1, borderColor: colors().border, padding: 6, gap: 2 }}>
-                <Button testID="group-all-nodes" selected={isAllNodesView()} onPress={() => void switchGroup(ALL_NODES_VIEW)}
-                  style={{ cursor: "pointer", width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, minHeight: 36, borderRadius: 8, backgroundColor: isAllNodesView() ? colors().selected : "transparent", ...MOTION }}
+                <PressableRow testID="group-all-nodes" selected={isAllNodesView()} onPress={() => void switchGroup(ALL_NODES_VIEW)}
+                  style={{ width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, minHeight: 36, borderRadius: 8, backgroundColor: isAllNodesView() ? colors().selected : "transparent", ...MOTION }}
                   hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
                   focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                   <Row gap={6} style={{ flex: 1, minWidth: 0 }}>
@@ -1061,15 +1062,15 @@ export function ProxiesPage(p: PageProps) {
                     <Text style={{ fontSize: 12.5, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>{tr("全部节点", "All proxies")}</Text>
                   </Row>
                   <Text style={{ fontSize: 11, color: colors().faint, fontVariant: "tabular-nums" }}>{String(allNodesList().length)}</Text>
-                </Button>
+                </PressableRow>
                 <If when={!!p.snapshot().activeProfile}>
-                  <Button testID="add-group-btn" onPress={() => void openGroupInspector()}
-                    style={{ cursor: "pointer", width: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 32, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
+                  <PressableRow testID="add-group-btn" onPress={() => void openGroupInspector()}
+                    style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 32, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
                     hoverStyle={{ backgroundColor: colors().hover }}
                     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                     <Icon name="plus" size={13.5} color={colors().muted} />
                     <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted, numberOfLines: 1 }}>{tr("新建策略组", "New group")}</Text>
-                  </Button>
+                  </PressableRow>
                 </If>
               </View>
             </View>

@@ -1,8 +1,13 @@
 import { colorScheme, computed, host, Image, platform, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { JSX, ImageAsset } from "nsh";
-import { AlertDialog, Button, Checkbox, Dialog, Input, Popover, Progress, Switch, Tabs as NativeTabs, Tab } from "nsh/base";
+import { Button, Checkbox, Dialog, Input, Popover, Progress, Switch, Tabs as NativeTabs, Tab } from "nsh/base";
 import { colors } from "./theme";
 import { tr } from "./i18n";
+import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, switchTrackShadow, tint } from "../ui/foundation";
+import type { ButtonProps, CheckboxProps, ProgressProps } from "nsh/base";
+
+export { accentFill, groupTypeLabel, material, navEdgeShadow, tint };
+export type { MaterialRole } from "../ui/foundation";
 import cable from "../../assets/icons/cable.svg";
 import layers from "../../assets/icons/layers-2.svg";
 import filter from "../../assets/icons/list-filter.svg";
@@ -56,54 +61,9 @@ export const RADIUS = { control: 8, surface: 16, dialog: 16, pill: 999 } as cons
 export const SPACE = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 } as const;
 const MOTION = { transitionProperty: "background-color, border-color, color, opacity, box-shadow", transitionDuration: 140, transitionTimingFunction: "ease-out" } as const;
 
-/** A translucent step of a palette color, written as the 8-digit hex NSH takes. */
-export function tint(color: string, alpha: string): string { return color + alpha; }
-
-/**
- * How a surface is built on what is behind it. Pages ask for a role, never
- * for a platform: the resolver owns the glass, blur and solid fallbacks.
- */
-export type MaterialRole = "sidebar" | "popover" | "floating" | "dialog" | "scrim" | "status";
-
-const GLASS = { glassEffect: "regular" as const, backdropFilter: "blur(22px)", borderCurve: "continuous" as const };
-const SIDEBAR_SOLID = () => ({ backgroundColor: colors().side, backgroundImage: "linear-gradient(180deg, " + colors().side + " 0%, " + colors().bg + " 100%)" });
-
-/**
- * Liquid Glass for a macOS surface, with the solid and translucent fallbacks
- * each role had before the resolver existed. macOS 26+ draws the native
- * material; older Macs keep the blur. Windows uses solid fills or its existing
- * sidebar gradient because a view-level backdrop blur snapshots the window.
- */
-export function material(role: MaterialRole, fill?: string) {
-  const windows = platform.os === "windows";
-  switch (role) {
-    case "sidebar": return windows ? SIDEBAR_SOLID() : { backgroundColor: tint(colors().side, "c8"), ...GLASS };
-    case "status": return windows
-      ? { backgroundColor: colorScheme() === "dark" ? "#ffffff09" : "#ffffffcc" }
-      : { backgroundColor: colorScheme() === "dark" ? "#ffffff12" : "#ffffffb8", glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
-    case "popover": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
-    case "floating": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
-    case "dialog": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "c8"), ...GLASS };
-    case "scrim": {
-      const backgroundColor = colorScheme() === "dark" ? "#05070c8c" : "#0b122470";
-      return windows ? { backgroundColor } : { backgroundColor, glassEffect: "regular" as const, backdropFilter: "blur(22px)" };
-    }
-  }
-}
-
 /** How far a surface floats above the canvas. Kept low in light and deeper in the dark. */
-export function elevation(kind: "surface" | "popover" | "dialog" = "surface"): any[] {
-  const dark = colorScheme() === "dark";
-  if (kind === "popover") return dark ? [{ x: 0, y: 12, blur: 34, color: "#0000008c" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0d", inset: true }] : [{ x: 0, y: 12, blur: 32, color: "#131c3026" }, { x: 0, y: 1, blur: 2, color: "#131c300f" }];
-  if (kind === "dialog") return dark ? [{ x: 0, y: 30, blur: 76, color: "#000000b8" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0f", inset: true }] : [{ x: 0, y: 28, blur: 70, color: "#131c3033" }, { x: 0, y: 2, blur: 6, color: "#131c3012" }];
-  return dark ? [{ x: 0, y: 8, blur: 24, color: "#00000038" }, { x: 0, y: 1, blur: 0, color: "#ffffff0a", inset: true }] : [{ x: 0, y: 1, blur: 2, color: "#0f172a0a" }, { x: 0, y: 8, blur: 22, color: "#0f172a0d" }];
-}
-
-/** Saturated cobalt primary fill in dark mode with crisp white text; light uses palette accent. */
-export function accentFill(): { bg: string; hover: string; pressed: string; fg: string } {
-  return colorScheme() === "dark"
-    ? { bg: "#2e62e6", hover: "#386bf0", pressed: "#2452cc", fg: "#ffffff" }
-    : { bg: colors().accent, hover: colors().accentHover, pressed: colors().accentPressed, fg: colors().accentText };
+export function elevation(kind: "surface" | "popover" | "dialog" = "surface") {
+  return foundationElevation(kind, "desktop");
 }
 
 export function Label(p: { text: string; muted?: boolean; faint?: boolean; size?: number; weight?: number; bold?: boolean; color?: string; mono?: boolean; lines?: number; tabular?: boolean; tooltip?: string }) {
@@ -121,16 +81,12 @@ export function Action(p: { label: string; onPress: () => void; primary?: boolea
   const fill = () => accentFill();
   const fg = () => filled() ? fill().fg : p.danger ? colors().danger : colors().text;
   const height = p.size === "small" ? 26 : CONTROL_HEIGHT;
-  const shadow = () => filled()
-    ? (dark() ? [{ x: 0, y: 1, blur: 0, color: "#ffffff24", inset: true }, { x: 0, y: 2, blur: 6, color: "#0b1a4a55" }] : [{ x: 0, y: 1, blur: 0, color: "#ffffff28", inset: true }, { x: 0, y: 1, blur: 3, color: tint(colors().accent, "38") }])
-    : plain()
-      ? []
-      : (dark() ? [{ x: 0, y: 1, blur: 0, color: "#ffffff0b", inset: true }] : [{ x: 0, y: 1, blur: 2, color: "#0f172a0c" }]);
-  return <Button testID={p.testID} onPress={p.onPress} disabled={p.disabled} style={{ cursor: p.disabled ? "default" : "pointer", height, minHeight: height, paddingHorizontal: plain() ? 8 : filled() ? 14 : 12, borderRadius: RADIUS.control, alignItems: "center", justifyContent: "center", borderWidth: filled() || plain() ? 0 : 1, borderColor: dark() ? "#2a3040" : colors().border, backgroundColor: filled() ? fill().bg : plain() ? "transparent" : (dark() ? "#1b1f2a" : "#ffffff"), boxShadow: shadow(), ...MOTION }}
-    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : (dark() ? "#232836" : colors().hover) }}
+  const shadow = () => filled() ? primaryShadow("desktop") : plain() ? [] : liftedShadow();
+  return <Button testID={p.testID} onPress={p.onPress} disabled={p.disabled} style={{ height, minHeight: height, paddingHorizontal: plain() ? 8 : filled() ? 14 : 12, borderRadius: RADIUS.control, alignItems: "center", justifyContent: "center", borderWidth: filled() || plain() ? 0 : 1, borderColor: liftedBorder(), backgroundColor: filled() ? fill().bg : plain() ? "transparent" : liftedSurface(), boxShadow: shadow(), ...MOTION }}
+    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : liftedSurfaceHover() }}
     activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.92 }}
     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
-    disabledStyle={{ opacity: 0.38, cursor: "default" }}>
+    disabledStyle={{ opacity: 0.38 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <If when={!!p.icon}><Icon name={p.icon ?? "circle"} size={filled() ? 14 : 13.5} color={filled() ? fg() : p.danger ? colors().danger : colors().muted} /></If>
       <Text style={{ fontSize: p.size === "small" ? 12 : 12.5, fontWeight: filled() || p.bold ? 600 : 500, color: fg(), numberOfLines: 1 }}>{p.label}</Text>
@@ -139,11 +95,11 @@ export function Action(p: { label: string; onPress: () => void; primary?: boolea
 }
 
 export function IconButton(p: { icon: string; label: string; onPress: () => void; disabled?: boolean; testID?: string; flat?: boolean; size?: number }) {
-  return <Button testID={p.testID} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress} style={{ cursor: p.disabled ? "default" : "pointer", width: p.size ?? CONTROL_HEIGHT, height: p.size ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: "transparent", ...MOTION }}
+  return <Button testID={p.testID} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress} style={{ width: p.size ?? CONTROL_HEIGHT, height: p.size ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: "transparent", ...MOTION }}
     hoverStyle={{ backgroundColor: colors().hover }}
     activeStyle={{ backgroundColor: colors().selected }}
     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}
-    disabledStyle={{ opacity: 0.35, cursor: "default" }}><Icon name={p.icon} size={15} color={colors().muted} /></Button>;
+    disabledStyle={{ opacity: 0.35 }}><Icon name={p.icon} size={15} color={colors().muted} /></Button>;
 }
 
 export function StatusDot(p: { on: boolean; size?: number; color?: string; glow?: boolean }) {
@@ -218,7 +174,7 @@ export function SearchField(p: { value: string; onChange: (value: string) => voi
     focusWithinStyle={{ borderColor: colors().accent, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1c") }] }}>
     <Icon name="search" size={14} color={colors().faint} />
     <Input testID={p.testID} accessibilityLabel={p.label ?? p.placeholder} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} autoComplete="off" autoCorrect={false} autoCapitalize="none" style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 12.5 }} />
-    <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ cursor: "pointer", width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
+    <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
   </View>;
 }
 
@@ -231,9 +187,9 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
   const dark = () => colorScheme() === "dark";
   const checkedBg = () => accentFill().bg;
   return <Row><If when={!!p.label && p.showLabel !== false}><Label text={p.label ?? ""} /></If>
-    <Switch testID={p.testID} checked={p.checked} disabled={p.disabled} accessibilityLabel={p.label} onChange={({ checked }) => p.onChange(checked)} style={{ cursor: p.disabled ? "default" : "pointer", width: 36, height: 20, opacity: p.disabled ? 0.38 : 1 }}
-      trackStyle={{ cursor: p.disabled ? "default" : "pointer", width: 36, height: 20, padding: 2, backgroundColor: p.checked ? checkedBg() : (dark() ? "#252b38" : "#d4dbe6"), borderRadius: 10, borderWidth: 1, borderColor: p.checked ? checkedBg() : (dark() ? "#32394a" : "#c5cedc"), boxShadow: p.checked ? (dark() ? [{ x: 0, y: 1, blur: 2, color: "#00000038" }] : [{ x: 0, y: 1, blur: 2, color: "#0f172a1a" }]) : [{ x: 0, y: 1, blur: 1, color: "#0000000f", inset: true }], transitionProperty: "background-color, border-color, box-shadow", transitionDuration: duration, transitionTimingFunction: "ease-out" }}
-      thumbStyle={{ width: 14, height: 14, borderRadius: 7, backgroundColor: "#ffffff", boxShadow: [{ x: 0, y: 1, blur: 2.5, color: "#1018283d" }], transform: switchThumbTransform(p.checked), transitionProperty: "transform", transitionDuration: duration, transitionTimingFunction: "ease-out" }} /></Row>;
+    <Switch testID={p.testID} checked={p.checked} disabled={p.disabled} accessibilityLabel={p.label} onChange={({ checked }) => p.onChange(checked)} style={{ width: 36, height: 20, opacity: p.disabled ? 0.38 : 1 }}
+      trackStyle={{ width: 36, height: 20, padding: 2, backgroundColor: p.checked ? checkedBg() : switchOffBg(), borderRadius: 10, borderWidth: 1, borderColor: p.checked ? checkedBg() : switchOffBorder(), boxShadow: switchTrackShadow(p.checked), transitionProperty: "background-color, border-color, box-shadow", transitionDuration: duration, transitionTimingFunction: "ease-out" }}
+      thumbStyle={{ width: 14, height: 14, borderRadius: 7, backgroundColor: switchThumbBg, boxShadow: [{ x: 0, y: 1, blur: 2.5, color: switchThumbShadow }], transform: switchThumbTransform(p.checked), transitionProperty: "transform", transitionDuration: duration, transitionTimingFunction: "ease-out" }} /></Row>;
 }
 
 /**
@@ -247,10 +203,11 @@ export function Tabs(p: { items: { id: string; label: string }[]; value: string;
   // track, stranding the selected pill at the far end instead of on its tab.
   // Hugging tabs therefore get a minimum width and centered labels too, so
   // short labels (rule/global/direct) stay equal and centered on both hosts.
-  return <NativeTabs style={{ flexDirection: "row", ...(p.fit ? { width: "100%" } : { alignSelf: "flex-start" }), gap: 2, padding: 3, borderRadius: 10, backgroundColor: dark() ? "#0b0d12" : "#e6eaf2", borderWidth: 1, borderColor: dark() ? "#222733" : "#d6dce8" }}
-    indicatorStyle={{ top: 3, bottom: 3, borderRadius: 7, backgroundColor: dark() ? "#202532" : "#ffffff", borderWidth: 1, borderColor: dark() ? "#2e3546" : "#d8dfe9", boxShadow: dark() ? [{ x: 0, y: 1, blur: 2, color: "#00000040" }] : [{ x: 0, y: 1, blur: 2, color: "#131c3018" }] }}>
+  const chrome = segmentedChrome();
+  return <NativeTabs style={{ flexDirection: "row", ...(p.fit ? { width: "100%" } : { alignSelf: "flex-start" }), gap: 2, padding: 3, borderRadius: 10, backgroundColor: chrome.track, borderWidth: 1, borderColor: chrome.trackBorder }}
+    indicatorStyle={{ top: 3, bottom: 3, borderRadius: 7, backgroundColor: chrome.indicator, borderWidth: 1, borderColor: chrome.indicatorBorder, boxShadow: chrome.indicatorShadow }}>
     <Each of={p.items} key={(item) => item.id}>{(item) => <Tab testID={`${p.testIDPrefix ?? "desktop-tab"}-${item().id}`} selected={p.value === item().id} disabled={p.disabled} onPress={() => p.onChange(item().id)}
-      style={{ cursor: p.disabled ? "default" : "pointer", ...(p.fit ? { flex: 1 } : { minWidth: 56 }), alignItems: "center", justifyContent: "center", paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
+      style={{ ...(p.fit ? { flex: 1 } : { minWidth: 56 }), alignItems: "center", justifyContent: "center", paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
       hoverStyle={{ backgroundColor: p.value === item().id ? "transparent" : colors().hover }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
       <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: p.value === item().id ? "600" : "500", letterSpacing: p.value === item().id ? -0.1 : 0, color: p.value === item().id ? colors().text : colors().muted }}>{item().label}</Text>
@@ -325,10 +282,9 @@ export function Stat(p: { label: string; value: string; tooltip?: string }) {
   </View>;
 }
 
-export function fmtBytes(value: number): string { let n = Math.max(0, value || 0), i = 0; const units = ["B", "KB", "MB", "GB", "TB"]; while (n >= 1024 && i < 4) { n /= 1024; i++; } return `${n.toFixed(i ? 1 : 0)} ${units[i]}`; }
+export function fmtBytes(value: number): string { return bytes(value); }
 export function fmtRate(value: number): string { return `${fmtBytes(value)}/s`; }
 export function fmtTime(value: string | number): string { if (!value) return "—"; const d = new Date(value); return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString(); }
-export function groupTypeLabel(kind: string): string { switch (String(kind).toLowerCase()) { case "selector": case "select": return tr("手动选择", "Manual"); case "urltest": case "url-test": return tr("自动选择", "Auto"); case "fallback": return tr("故障转移", "Fallback"); case "loadbalance": case "load-balance": return tr("负载均衡", "Load balance"); case "relay": return tr("链式代理", "Relay"); default: return kind; } }
 export function modeLabel(mode: string): string { switch (mode) { case "global": return tr("全局", "Global"); case "direct": return tr("直连", "Direct"); default: return tr("规则", "Rule"); } }
 
 /** Native AlertDialog confirmation helper (default action = keep editing / cancel). */
@@ -339,16 +295,7 @@ export async function confirmDialog(options: {
   cancelLabel?: string;
   destructive?: boolean;
 }): Promise<boolean> {
-  const result = await AlertDialog.show({
-    title: options.title,
-    description: options.description,
-    presentation: "alert",
-    actions: [
-      { id: "cancel", label: options.cancelLabel ?? tr("取消", "Cancel"), role: "cancel" },
-      { id: "confirm", label: options.confirmLabel, role: options.destructive ? "destructive" : "default" },
-    ],
-  });
-  return result.action === "confirm";
+  return foundationConfirmDialog(options);
 }
 
 /** Secret input with masked text and a 26x26 eye / eye-off reveal button. */
@@ -361,7 +308,7 @@ export function SecretField(p: { label?: string; value: string; onChange: (value
       <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} masked={!revealed()} autoComplete="off" autoCorrect={false} autoCapitalize="none"
         style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: TYPE.body, fontFamily: "system-ui" }} />
       <Button testID={p.testID ? `${p.testID}-toggle` : undefined} accessibilityLabel={revealed() ? tr("隐藏内容", "Hide value") : tr("显示内容", "Show value")} onPress={() => revealed.set(!revealed())}
-        style={{ cursor: "pointer", width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }}
+        style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }}
         hoverStyle={{ backgroundColor: colors().hover }}
         focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
         <Icon name={revealed() ? "eyeOff" : "eye"} size={14} color={colors().muted} />
@@ -386,7 +333,7 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
   return <Popover open={open()} onOpenChange={({ open: next }) => open.set(next && !p.disabled)} placement="bottom" align="end" offset={4} margin={12}
     popupStyle={{ minWidth: 176, maxWidth: 260, padding: 5, borderWidth: 1, borderColor: colors().border, borderRadius: 10, boxShadow: elevation("popover"), gap: 2, ...material("popover") }}
     trigger={<View testID={p.testID} role="button" accessibilityLabel={p.triggerLabel} accessibilityState={{ expanded: open(), disabled: !!p.disabled }} disabled={p.disabled}
-      style={{ cursor: p.disabled ? "default" : "pointer", width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
+      style={{ width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
       hoverStyle={{ backgroundColor: colors().hover }}
       activeStyle={{ backgroundColor: colors().selected }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}>
@@ -396,11 +343,11 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
       <Each of={p.items} key={(it) => it.id}>{(it) => <View style={{ gap: 2 }}>
         <If when={!!it().dividerBefore}><View style={{ height: 1, backgroundColor: colors().grid, marginVertical: 3, marginHorizontal: 6 }} /></If>
         <Button testID={p.testID ? `${p.testID}-${it().id}` : undefined} disabled={it().disabled} onPress={() => { open.set(false); it().onPress(); }}
-          style={{ cursor: it().disabled ? "default" : "pointer", minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "transparent", ...MOTION }}
+          style={{ minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "transparent", ...MOTION }}
           hoverStyle={{ backgroundColor: colors().hover }}
           activeStyle={{ backgroundColor: colors().selected }}
           focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-          disabledStyle={{ opacity: 0.38, cursor: "default" }}>
+          disabledStyle={{ opacity: 0.38 }}>
           <If when={!!it().icon}><Icon name={it().icon ?? "circle"} size={14} color={it().danger ? colors().danger : colors().muted} /></If>
           <Text style={{ fontSize: 12.5, fontWeight: "500", color: it().danger ? colors().danger : colors().text, numberOfLines: 1, flexShrink: 1 }}>{it().label}</Text>
         </Button>
@@ -413,10 +360,10 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
 export function CheckRow(p: { checked: boolean; onChange: (checked: boolean) => void; label: string; subtitle?: string; disabled?: boolean; testID?: string; trailing?: () => JSX.Element }) {
   const fill = () => accentFill();
   return <Checkbox testID={p.testID} checked={p.checked} disabled={p.disabled} onChange={({ checked }) => p.onChange(checked)}
-    style={{ cursor: p.disabled ? "default" : "pointer", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
+    style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
     hoverStyle={{ backgroundColor: colors().hover }}
     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-    disabledStyle={{ opacity: 0.4, cursor: "default" }}
+    disabledStyle={{ opacity: 0.4 }}
     indicatorStyle={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: p.checked ? fill().bg : colors().border, backgroundColor: p.checked ? fill().bg : (colorScheme() === "dark" ? colors().bg : colors().surface), alignItems: "center", justifyContent: "center", flexShrink: 0 }}
     indicator={<If when={p.checked}><Icon name="checkMark" size={11} color={fill().fg} /></If>}>
     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -438,9 +385,9 @@ export function QuotaBar(p: { ratio: number; tone?: "accent" | "warn" | "danger"
 
 /** Collapsible disclosure section for progressive forms. */
 export function Collapsible(p: { title: string; summary?: string; open: boolean; onToggle: () => void; children?: JSX.Element; testID?: string }) {
-  return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? "#ffffff03" : tint(colors().bg, "70"), overflow: "hidden" }}>
+  return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().text, "03") : tint(colors().bg, "70"), overflow: "hidden" }}>
     <Button testID={p.testID} onPress={p.onToggle}
-      style={{ cursor: "pointer", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
+      style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
       hoverStyle={{ backgroundColor: colors().hover }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
       <Row gap={7} style={{ flex: 1, minWidth: 0 }}>
@@ -452,3 +399,12 @@ export function Collapsible(p: { title: string; summary?: string; open: boolean;
     <If when={p.open}><View style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12, gap: 10, borderTopWidth: 1, borderColor: colors().grid }}>{p.children}</View></If>
   </View>;
 }
+
+/** Full-row press target for feature pages; the look stays with the caller. */
+export function PressableRow(p: ButtonProps) { return <Button {...p} />; }
+
+/** Determinate/indeterminate meter for feature pages. */
+export function Meter(p: ProgressProps) { return <Progress {...p} />; }
+
+/** Checkbox with a caller-drawn indicator, for rows CheckRow does not fit. */
+export function CheckboxControl(p: CheckboxProps) { return <Checkbox {...p} />; }

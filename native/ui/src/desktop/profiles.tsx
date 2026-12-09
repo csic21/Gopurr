@@ -1,5 +1,6 @@
+import { PressableRow } from "./ui";
 import { colorScheme, effect, Scroll, Text, View, signal, windowSize } from "nsh";
-import { Button } from "nsh/base";
+
 import { colors } from "./theme";
 import { tr } from "./i18n";
 import { nativeCall, pendingImport, pendingProxiesFilter } from "./client";
@@ -482,15 +483,15 @@ export function ProfilesPage(p: PageProps) {
       editN ? tr(`${editN} 修改`, `${editN} edited`) : "",
       !localN && !editN && editG ? tr(`${editG} 组修改`, `${editG} groups`) : "",
     ].filter(Boolean);
-    return <Button
+    return <PressableRow
       testID={`overlay-pill-${item.id}`}
       onPress={() => openOverlayJump(item)}
-      style={{ cursor: "pointer", height: 22, paddingHorizontal: 8, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: tint(colors().accent, dark() ? "18" : "10"), borderWidth: 1, borderColor: tint(colors().accent, dark() ? "30" : "22") }}
+      style={{ height: 22, paddingHorizontal: 8, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: tint(colors().accent, dark() ? "18" : "10"), borderWidth: 1, borderColor: tint(colors().accent, dark() ? "30" : "22") }}
       hoverStyle={{ backgroundColor: tint(colors().accent, dark() ? "26" : "1c") }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     >
       <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors().accent, numberOfLines: 1 }}>{parts.join(" · ")}</Text>
-    </Button>;
+    </PressableRow>;
   };
 
   const metaLine = (item: any): string => {
@@ -545,7 +546,7 @@ export function ProfilesPage(p: PageProps) {
   };
 
   const iconTile = (icon: string, size: number, active = false) => (
-    <View style={{ width: size, height: size, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: active ? tint(colors().accent, dark() ? "18" : "12") : (dark() ? "#ffffff08" : colors().hover), borderWidth: active ? 0 : 1, borderColor: colors().border, flexShrink: 0 }}>
+    <View style={{ width: size, height: size, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: active ? tint(colors().accent, dark() ? "18" : "12") : (dark() ? tint(colors().text, "08") : colors().hover), borderWidth: active ? 0 : 1, borderColor: colors().border, flexShrink: 0 }}>
       <Icon name={icon} size={size > 28 ? 16 : 15} color={active ? colors().accent : colors().muted} />
     </View>
   );
@@ -876,7 +877,7 @@ export function ProfilesPage(p: PageProps) {
       </If>
 
       {/* Overlay Summary Card */}
-      <View style={{ padding: 13, borderRadius: 12, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? "#ffffff04" : tint(colors().bg, "80"), gap: 9 }}>
+      <View style={{ padding: 13, borderRadius: 12, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 9 }}>
         <Row justify="space-between" gap={8}>
           <Label text={tr("本地叠加层摘要", "Local overlay summary")} weight={600} size={12.5} />
           <Row gap={6}>
@@ -966,7 +967,7 @@ export function ProfilesPage(p: PageProps) {
       </View>
 
       {/* Section 3: Lightweight Live Preview (includeYaml: false) */}
-      <View testID="aggregate-preview-panel" style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? "#ffffff04" : tint(colors().bg, "80"), gap: 8 }}>
+      <View testID="aggregate-preview-panel" style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 8 }}>
         <Row justify="space-between" gap={8}>
           <Label text={tr("3. 实时结果预览", "3. Live result preview")} weight={600} size={12} />
           <If when={aggPreviewLoading()}><Label text={tr("计算中…", "Calculating…")} faint size={11} /></If>

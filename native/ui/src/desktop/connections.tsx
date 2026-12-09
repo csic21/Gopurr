@@ -1,5 +1,6 @@
+import { PressableRow , tint } from "./ui";
 import { colorScheme, computed, List, Scroll, Text, View, signal, windowSize } from "nsh";
-import { Button } from "nsh/base";
+
 import { colors } from "./theme";
 import { tr } from "./i18n";
 import { nativeCall } from "./client";
@@ -89,8 +90,8 @@ export function ConnectionsPage(p:PageProps) {
       </Row>
     </DetailSection>
   </View>;};
-  const connectionRow=(item:any)=>{const active=()=>selected()?.id===item().id;return <Button testID={"connection-"+item().id} selected={active()} onPress={()=>selected.set(item())}
-    style={{cursor:"pointer",minHeight:sideDetail()?58:52,paddingHorizontal:16,paddingVertical:6,backgroundColor:active()?colors().selected:colors().surface,transitionProperty:"background-color, border-color",transitionDuration:140,transitionTimingFunction:"ease-out"}}
+  const connectionRow=(item:any)=>{const active=()=>selected()?.id===item().id;return <PressableRow testID={"connection-"+item().id} selected={active()} onPress={()=>selected.set(item())}
+    style={{minHeight:sideDetail()?58:52,paddingHorizontal:16,paddingVertical:6,backgroundColor:active()?colors().selected:colors().surface,transitionProperty:"background-color, border-color",transitionDuration:140,transitionTimingFunction:"ease-out"}}
     hoverStyle={{backgroundColor:active()?colors().selected:colors().hover}}
     focusVisibleStyle={{outlineWidth:2,outlineColor:colors().accent,outlineOffset:-2}}>
     <View style={{position:"absolute",left:4,top:10,bottom:10,width:2.5,borderRadius:2,backgroundColor:active()?colors().accent:"transparent"}}/>
@@ -107,7 +108,7 @@ export function ConnectionsPage(p:PageProps) {
       <View style={{width:RATE_WIDTH,alignItems:"flex-end"}}><Row justify="flex-end" gap={4}><Icon name="down" size={11} color={colors().down}/><Text style={{fontSize:12,fontWeight:"500",color:colors().text,fontVariant:"tabular-nums",numberOfLines:1}}>{fmtBytes(item().down)}</Text></Row></View>
       <View style={{width:RATE_WIDTH,alignItems:"flex-end"}}><Row justify="flex-end" gap={4}><Icon name="up" size={11} color={colors().up}/><Text style={{fontSize:12,fontWeight:"500",color:colors().text,fontVariant:"tabular-nums",numberOfLines:1}}>{fmtBytes(item().up)}</Text></Row></View>
     </View>
-  </Button>;};
+  </PressableRow>;};
   return <View testID="desktop-connections" style={{flex:1,minHeight:0}}>
     <View style={{flex:1,minHeight:0,paddingHorizontal:PAD(),paddingTop:compact()?10:20,paddingBottom:compact()?12:20,gap:compact()?10:16}}>
     <Heading title={tr("连接","Connections")} description={paused()?tr(`已暂停 · ${all().length} 个连接保持快照`,`Paused · ${all().length} connections frozen`):tr(`${all().length} 个活跃连接 · 自动刷新`,`${all().length} active connections · auto-refresh`)} action={()=><Row gap={8}><Action label={paused()?tr("继续更新","Resume"):tr("暂停更新","Pause")} onPress={()=>{if(!paused())frozen.set([...all()]);paused.set(!paused());}}/><Action quiet danger label={tr("断开全部…","Disconnect all…")} disabled={!all().length||!!p.busy()} onPress={()=>confirm.set(true)}/></Row>}/>
@@ -135,7 +136,7 @@ export function ConnectionsPage(p:PageProps) {
         <Card style={{width:320}}>
           <Row justify="space-between" gap={8} style={{paddingLeft:14,paddingRight:8,paddingVertical:8,borderBottomWidth:1,borderColor:colors().border}}>
             <Row gap={9} style={{flex:1,minWidth:0}}>
-              <View style={{width:26,height:26,borderRadius:8,alignItems:"center",justifyContent:"center",backgroundColor:colorScheme()==="dark"?"#ffffff08":colors().hover,borderWidth:1,borderColor:colors().border}}><Icon name="conns" size={14} color={colors().muted}/></View>
+              <View style={{width:26,height:26,borderRadius:8,alignItems:"center",justifyContent:"center",backgroundColor:colorScheme()==="dark"?tint(colors().text,"08"):colors().hover,borderWidth:1,borderColor:colors().border}}><Icon name="conns" size={14} color={colors().muted}/></View>
               <Label text={tr("连接详情","Connection details")} weight={600} size={13} lines={1}/>
             </Row>
             <IconButton testID="connection-detail-close" icon="x" label={tr("关闭详情","Close details")} onPress={()=>selected.set(null)}/>

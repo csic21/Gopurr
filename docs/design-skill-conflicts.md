@@ -26,7 +26,7 @@
 
 | 来源 | 项目规则 | Skill 规则 | 分类 | 决策与动作 |
 | --- | --- | --- | --- | --- |
-| NSH 设计指南 | 桌面与 Web 共享桌面 idiom；移动端使用 44pt/48dp | NSH 明确区分桌面 24–32pt 控件和移动触控目标 | `platform-specific` | 桌面保持 30 高控件；移动保持 44×44 与 ≥54 行高。无需改项目规则。 |
+| NSH 设计指南 | 桌面控件 30 高；移动端触控目标按 Android 48dp | NSH 明确区分桌面 24–32pt 控件和移动触控目标，Android 为 48dp | `platform-specific` | 桌面保持 30 高控件；移动图标按钮、主要操作、输入框与分段标签达到 48dp，行高 ≥54。已按 48dp 落地（原 44pt 为 iOS 线，Android 侧偏小）。 |
 | NSH 设计指南 | 桌面正文 12–13，移动正文可更小 | NSH 移动正文建议至少 16pt | `platform-specific` | 只在移动端评估 16pt 正文；桌面 12–13 是既定密度，不套用移动字号。 |
 | Impeccable | 侧栏选中项是 8 圆角胶囊，并明确“不在圆角上绘制左缘竖线” | Craft floor 拒绝圆角盒单边竖条装饰 | `non-conflict`（与后文一致） | 统一以 `DESIGN.md` 后文和实现为准；修正前文残留的“左缘 2.5 像素竖线”。 |
 | Impeccable | 订阅当前项使用 3.5px 强调色状态条 | Craft floor 拒绝单边竖条；建议用完整边框、底色或前置图标 | `project-overrides-skill` | 这是当前项的持续状态标记，不是通用卡片装饰；保留项目视觉。若后续改版，可统一为完整强调边框 + 状态文字。 |
@@ -38,7 +38,10 @@
 | Impeccable | 项目已有 `DESIGN.md` 和固定 palette | Impeccable 可能要求 `PRODUCT.md`、浏览器截图、detector、持久化报告 | `project-overrides-skill` | 只使用其 native/reference 评审方法；不生成 `PRODUCT.md`，不运行 detector 或持久化。 |
 | Emil | 项目使用 NSH 原生控件和 `createAnimatedValue` | Emil 示例多为 CSS/Motion/React | `project-overrides-skill` | 只取交互原则（按压、悬停、原点、时长），实现必须使用 NSH 动画 API。 |
 | Refactoring UI | 项目已有语义 token 和受约束间距 | Refactoring UI 建议灰度优先、约束尺度 | `non-conflict` | 作为层级审查清单；不引入 Tailwind、不替换现有 token。 |
-| NSH 设计指南 | 组件来自共享 `native/ui/src/desktop/ui.tsx` 等 | NSH 要求 app-owned `ui` 层，特性页面不直接重设控件 | `non-conflict` | 继续通过共享组件扩展 variant；避免在页面里复制按钮样式。 |
+| NSH 设计指南 | 组件来自共享 `native/ui/src/desktop/ui.tsx` 等 | NSH 要求一层 app-owned `ui`，特性页面不直接 import `nsh/base`、不重设控件 | `skill-overrides-project`（已落地第一步） | 原实现是桌面/移动两套 ui 层同名复制。2026-12 已收敛：共享原语与全部 chrome 颜色进 `native/ui/src/ui/foundation.ts`，两层 ui 改为委托并保留各自密度；feature 页面改用 `PressableRow`/`Meter`/`TextInput`/`CheckboxControl` 包装。`scripts/check-ui-foundations.py`（`make native-check`）禁止 hex 散落与 feature 直连 `nsh/base`。页面壳、路由与 store 仍按平台分开（官方的 Desktop/Mobile family 划分）。 |
+| NSH 设计指南 | 配色是 Go palette 生成的 `theme.ts` 常量，切换靠重挂页面栈 | token 定义在 `nsh.json` 的 theme，`token()`/类随外观原生更新 | `non-conflict`（已落地） | `sync-assets.py` 同时生成 `native/ui/theme.json`（cssVars token），`colors()` 改为经 `token()` 读取；明暗双分支的页面栈重挂保留：实测 NSH 原生按钮内容不随配色重绘，待 NSH 版本行为变化后评估去掉。 |
+| NSH 设计指南 | 桌面选择器用 `Popover`+`Command` 手写，溢出菜单用 `Popover` 列表，移动导航是信号 page/subpage | `Select` 应包原生 `Select`、`Menu` 应包 `Menu`+`Submenu`、手机导航用 `NavStack` | `skill-overrides-project`（待办） | Select 的例外成立（Catalyst 上原生 Select 开手机底部面板，已有 `DesktopSelect.test` 兜底），随 NSH 升级复评原生 Select/Menu。NavStack 尚未迁移：子页含编辑器草稿与返回确认，迁移需同时改 store/BackHandler 并做 Android 预测返回真机验收，列为后续项，不在本轮冒险替换。 |
+| NSH 设计指南 | 桌面控件设置 `cursor: pointer` | 控件不设 cursor（默认箭头），仅链接用手型 | `skill-follows-project`（已改项目） | 已去掉桌面控件的 `cursor: pointer`；流量图保留 `crosshair`（实际操作光标）。 |
 | NSH 设计指南 | 动效分散在 `internal/app/motion.go` 与 NSH 页面 | NSH 要求每个页面有 motion inventory | `skill-overrides-project`（仅流程补充） | 不重写动效代码；后续 UI 改动在 `DESIGN.md` 或页面说明中记录 motion inventory，并实际验证。 |
 
 ## 使用流程
