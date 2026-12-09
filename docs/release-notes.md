@@ -1,14 +1,12 @@
-Gopurr 0.6.121 收敛桌面与移动的界面基础层：共享原语与颜色只保留一份，配色进入 NSH token 体系，并新增防回退门禁。无功能变化。
+Gopurr 0.6.122 修复移动端深色卡片顶边出现双线的问题。
 
-- 基础层统一：此前桌面与移动各维护一套 UI 组件，同名实现容易数值漂移（边框档位、阴影、分段控件颜色各写一份）。现统一到共享基础层，两端只保留各自的密度与页面结构。
-- 配色 token 化：调色板仍以 Go 为唯一来源，构建时生成 NSH 的 `theme.json` token，浅色／深色随系统原生切换。
-- 移动端细节：触控目标按 Android 规范提升到 48dp；策略组「自动选择」的中文名两端统一。
+- 双线修复：卡片表面阴影的内高光改为柔和过渡（模糊半径 0 → 2），不再在 Android 上沿边框内侧形成一条平行的内弧线；连接页流量卡等 Panel、分组卡与列表卡一并生效。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.121-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.121-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.121-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.122-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.122-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.122-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 
