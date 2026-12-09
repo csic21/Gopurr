@@ -127,8 +127,8 @@ void GopurrFree(char *response_json);
 | `proxies.delay` | `{name,url?}` |
 | `logs.list` | 无 |
 | `mesh.status` / `mesh.action` / `mesh.services` / `mesh.block` / `mesh.autoConnect` / `mesh.probe` / `mesh.networkChanged` | 内置组网状态、操作、入站服务、封禁、自动连接、端口探测与切网自愈 |
-| `clipboard.status` / `clipboard.enable` / `clipboard.send` | 共享剪贴板状态与单开关启停（开启即自动广播；`clipboard.send` 供系统分享与 Android 前台焦点同步调用） |
-| `clipboard.peer.update` | 按组网设备调整双向/单向发送接收授权 |
+| `clipboard.status` / `clipboard.enable` / `clipboard.send` | 共享剪贴板状态与单开关启停（`enable` 可带 `autoSend` 切手动模式；`clipboard.send` 供系统分享与 Android 前台焦点同步调用，可带 `deviceId` 定向发送） |
+| `clipboard.peer.update` | 按组网设备调整双向/单向发送接收授权；`resetPin:true` 重置该设备身份指纹 pin（对方换证后重新配对） |
 | `clipboard.poll` / `clipboard.peek` / `clipboard.consume` / `clipboard.dismiss` | Android 宿主拉取、后台直写预读、复制消费或忽略待通知的加密剪贴板推送 |
 | `clipboard.offerFile` / `clipboard.fetchFile` / `clipboard.fileProgress` / `clipboard.cancelFile` | 最高 500 MiB 文件延迟按需分享、拉取到暂存区、进度查询与取消 |
 

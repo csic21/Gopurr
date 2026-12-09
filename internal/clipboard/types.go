@@ -16,16 +16,20 @@ const (
 
 	MIMEText  = "text/plain; charset=utf-8"
 	MIMEImage = "image/png"
+	MIMEJPEG  = "image/jpeg"
+	MIMEWebP  = "image/webp"
+	MIMEGIF   = "image/gif"
 	MIMEFile  = "application/octet-stream"
 
-	MaxTextBytes              = 1 << 20    // 1 MiB
-	MaxImageBytes             = 25 << 20   // 25 MiB normalized PNG cap for desktop
-	MaxMobileImageBytes       = 10 << 20   // 10 MiB cap for mobile (!SupportsAutoWatch)
-	MaxRawImageBytes          = 128 << 20  // 128 MiB raw TIFF/DIB read cap before NormalizeImage
-	MaxInlineFileBytes  int64 = 25 << 20   // 25 MiB total for Tier-1 single-stream eager push
-	MaxAutoPullBytes    int64 = 100 << 20  // 100 MiB total for Tier-2 automatic desktop background pull
-	MaxFileBytes        int64 = 500 << 20  // 500 MiB max total per clipboard file item
-	MaxFileCount              = 256        // max total entries across multi-file / directory copy
+	MaxTextBytes              = 1 << 20   // 1 MiB plain text
+	MaxHTMLBytes              = 4 << 20   // 4 MiB optional HTML flavor accompanying text
+	MaxImageBytes             = 25 << 20  // 25 MiB wire image cap for desktop (original encoding or PNG)
+	MaxMobileImageBytes       = 10 << 20  // 10 MiB cap for mobile (!SupportsAutoWatch)
+	MaxRawImageBytes          = 128 << 20 // 128 MiB raw TIFF/DIB read cap before NormalizeImage
+	MaxInlineFileBytes  int64 = 25 << 20  // 25 MiB total for Tier-1 single-stream eager push
+	MaxAutoPullBytes    int64 = 100 << 20 // 100 MiB total for Tier-2 automatic desktop background pull
+	MaxFileBytes        int64 = 500 << 20 // 500 MiB max total per clipboard file item
+	MaxFileCount              = 256       // max total entries across multi-file / directory copy
 	MaxImageDim               = 8192
 	MaxImagePixels            = 33_554_432 // 32M pixels (~128 MiB RGBA cap)
 
@@ -46,9 +50,13 @@ var (
 // Payload represents an in-memory clipboard item or one or more local file/dir references.
 // Callers must call Zero() promptly after encryption or OS writeback.
 type Payload struct {
-	Kind      string
-	MIME      string
-	Data      []byte
+	Kind string
+	MIME string
+	Data []byte
+	// HTML is an optional rich-text flavor accompanying a KindText payload.
+	// It is only sent to peers that negotiated SupportsHTML; the plain text
+	// in Data always remains the fallback.
+	HTML      []byte
 	SHA256    [32]byte
 	FilePath  string
 	FilePaths []string
@@ -73,6 +81,8 @@ func (p *Payload) Zero() {
 	}
 	clear(p.Data)
 	p.Data = nil
+	clear(p.HTML)
+	p.HTML = nil
 	clear(p.SHA256[:])
 }
 
@@ -112,6 +122,13 @@ type PeerView struct {
 	Blocked      bool   `json:"blocked"`
 	AllowSend    bool   `json:"allowSend"`
 	AllowReceive bool   `json:"allowReceive"`
+	// Fingerprint is the pinned Ed25519 identity fingerprint learned on the
+	// first successful handshake (TOFU); empty until the peer is pinned.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// PinMismatch is true when the peer presented a different identity key
+	// than the pinned one; sync to/from that peer is refused until the user
+	// explicitly resets the pin from the peer row.
+	PinMismatch bool `json:"pinMismatch,omitempty"`
 }
 
 // Status exposes current clipboard sharing state without any history list or

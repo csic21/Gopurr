@@ -64,15 +64,22 @@ test('desktop mesh clipboard auto-broadcasts with opt-in, shows peers immediatel
   await app.press('id:desktop-tab-clipboard');
   await app.waitFor('id:mesh-clipboard-enable');
   expect(app.shows('id:mesh-clipboard-send')).toBe(false);
-  expect(app.shows('id:mesh-clipboard-autosend')).toBe(false);
   expect(app.shows('id:clip-dir-peer-2')).toBe(false);
 
   await app.press('id:mesh-clipboard-enable');
   await app.waitFor('id:clip-dir-peer-2');
   expect(f.calls.some(c=>c.method==='desktop.clipboard.enable'&&c.params?.enabled===true)).toBe(true);
   expect(app.shows('id:mesh-clipboard-send')).toBe(false);
-  expect(app.shows('id:mesh-clipboard-autosend')).toBe(false);
   expect(app.texts()).not.toContain('Clipboard history');
+  // Auto-send toggle is exposed now and wires through clipboard.enable.
+  expect(app.shows('id:mesh-clipboard-auto-send')).toBe(true);
+  await app.press('id:mesh-clipboard-auto-send');
+  await app.waitUntil(()=>f.calls.some(c=>c.method==='desktop.clipboard.enable'&&c.params?.autoSend===false));
+  // Pinned peer offers targeted send; fingerprint-mismatch peer offers re-pair.
+  expect(app.shows('id:clip-send-peer-1')).toBe(true);
+  expect(app.shows('id:clip-repair-peer-2')).toBe(true);
+  await app.press('id:clip-repair-peer-2');
+  await app.waitUntil(()=>f.calls.some(c=>c.method==='desktop.clipboard.peer.update'&&c.params?.deviceId==='peer-2'&&c.params?.resetPin===true));
 
   // Update per-peer direction without pairing or manual send
   await app.press('id:clip-dir-peer-2');

@@ -77,6 +77,10 @@ type itemPushHeader struct {
 	DisplayName string      `json:"displayName,omitempty"`
 	Roots       []string    `json:"roots,omitempty"`
 	Entries     []FileEntry `json:"entries,omitempty"`
+	// HTMLSize/HTMLSHA256 describe the optional HTML flavor streamed after
+	// the main text payload as chunk entry 1 (text only, streamed form).
+	HTMLSize   int64  `json:"htmlSize,omitempty"`
+	HTMLSHA256 string `json:"htmlSha256,omitempty"`
 }
 
 type itemOfferMsg struct {
@@ -280,11 +284,21 @@ func writeBlobPushStream(ctx context.Context, ac *AEADConn, itemID string, origi
 		if len(p.Data) == 0 || len(p.Data) > MaxImageBytes {
 			return errors.New("invalid image payload size")
 		}
+		if p.MIME == "" {
+			p.MIME = MIMEImage
+		}
+		if !isPreservedImageMIME(p.MIME) {
+			return errors.New("unsupported image MIME")
+		}
 	default:
 		return errors.New("unsupported blob payload kind")
 	}
 	sum := sha256.Sum256(p.Data)
 	sumHex := hex.EncodeToString(sum[:])
+
+	// The HTML flavor only travels when both sides negotiated it; otherwise
+	// the payload degrades to plain text exactly as before.
+	includeHTML := p.Kind == KindText && ac.PeerCaps().SupportsHTML && sanitizeHTMLFlavor(p.HTML) != nil
 
 	hdr := itemPushHeader{
 		ItemID:    itemID,
@@ -294,7 +308,12 @@ func writeBlobPushStream(ctx context.Context, ac *AEADConn, itemID string, origi
 		Size:      int64(len(p.Data)),
 		SHA256:    sumHex,
 	}
-	if len(p.Data) <= StreamChunkBytes {
+	if includeHTML {
+		htmlSum := sha256.Sum256(p.HTML)
+		hdr.HTMLSize = int64(len(p.HTML))
+		hdr.HTMLSHA256 = hex.EncodeToString(htmlSum[:])
+	}
+	if len(p.Data) <= StreamChunkBytes && !includeHTML {
 		hdr.Inline = true
 		frame, err := encodeItemPushFrame(hdr, p.Data)
 		if err != nil {
@@ -330,6 +349,24 @@ func writeBlobPushStream(ctx context.Context, ac *AEADConn, itemID string, origi
 		}
 	}
 
+	if includeHTML {
+		for offset := 0; offset < len(p.HTML); offset += StreamChunkBytes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			end := min(offset+StreamChunkBytes, len(p.HTML))
+			n := end - offset
+			chunkBuf[0] = msgDataChunk
+			binary.BigEndian.PutUint32(chunkBuf[1:5], 1)
+			binary.BigEndian.PutUint64(chunkBuf[5:13], uint64(offset))
+			binary.BigEndian.PutUint32(chunkBuf[13:17], uint32(n))
+			copy(chunkBuf[17:17+n], p.HTML[offset:end])
+			if err := ac.WritePlain(chunkBuf[:17+n]); err != nil {
+				return err
+			}
+		}
+	}
+
 	endRaw, err := encodeTypedJSON(msgDataEnd, dataEndMsg{
 		ItemID: itemID,
 		SHA256: sumHex,
@@ -355,9 +392,32 @@ func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, i
 	if hdr.Kind == KindText {
 		mimeType = MIMEText
 	} else if hdr.Kind == KindImage {
-		mimeType = MIMEImage
+		if mimeType == "" {
+			mimeType = MIMEImage
+		} else if !isPreservedImageMIME(mimeType) {
+			return Payload{}, errors.New("unsupported image MIME")
+		}
 	} else {
 		return Payload{}, errors.New("unexpected blob kind")
+	}
+
+	// Optional HTML flavor: text only, streamed (never inline), size-capped
+	// and digest-checked like the main payload.
+	var expectedHTMLSum [32]byte
+	var htmlBuf []byte
+	var htmlReceived int64
+	if hdr.HTMLSize > 0 {
+		if hdr.Kind != KindText || hdr.HTMLSize > MaxHTMLBytes || hdr.Inline {
+			return Payload{}, errors.New("invalid HTML flavor header")
+		}
+		decHTMLSum, err := hex.DecodeString(hdr.HTMLSHA256)
+		if err != nil || len(decHTMLSum) != 32 {
+			return Payload{}, errors.New("invalid HTML sha256 header")
+		}
+		copy(expectedHTMLSum[:], decHTMLSum)
+		htmlBuf = make([]byte, int(hdr.HTMLSize))
+	} else if hdr.HTMLSHA256 != "" {
+		return Payload{}, errors.New("invalid HTML flavor header")
 	}
 
 	var data []byte
@@ -373,15 +433,18 @@ func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, i
 		for {
 			if err := ctx.Err(); err != nil {
 				clear(data)
+				clear(htmlBuf)
 				return Payload{}, err
 			}
 			frame, err := ac.ReadPlain()
 			if err != nil {
 				clear(data)
+				clear(htmlBuf)
 				return Payload{}, err
 			}
 			if len(frame) == 0 {
 				clear(data)
+				clear(htmlBuf)
 				return Payload{}, errors.New("empty stream frame")
 			}
 			switch frame[0] {
@@ -389,15 +452,30 @@ func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, i
 				if len(frame) < 17 {
 					clear(frame)
 					clear(data)
+					clear(htmlBuf)
 					return Payload{}, errors.New("truncated data chunk")
 				}
 				entryIdx := binary.BigEndian.Uint32(frame[1:5])
 				offset := binary.BigEndian.Uint64(frame[5:13])
 				chunkLen := int(binary.BigEndian.Uint32(frame[13:17]))
+				if entryIdx == 1 {
+					if htmlBuf == nil || chunkLen <= 0 || chunkLen > StreamChunkBytes ||
+						len(frame) != 17+chunkLen || int64(offset) != htmlReceived || htmlReceived+int64(chunkLen) > hdr.HTMLSize {
+						clear(frame)
+						clear(data)
+						clear(htmlBuf)
+						return Payload{}, errors.New("invalid HTML chunk bounds or sequence")
+					}
+					copy(htmlBuf[htmlReceived:htmlReceived+int64(chunkLen)], frame[17:])
+					htmlReceived += int64(chunkLen)
+					clear(frame)
+					break
+				}
 				if entryIdx != 0 || chunkLen <= 0 || chunkLen > StreamChunkBytes ||
 					len(frame) != 17+chunkLen || int64(offset) != received || received+int64(chunkLen) > hdr.Size {
 					clear(frame)
 					clear(data)
+					clear(htmlBuf)
 					return Payload{}, errors.New("invalid blob chunk bounds or sequence")
 				}
 				copy(data[received:received+int64(chunkLen)], frame[17:])
@@ -407,14 +485,16 @@ func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, i
 				var end dataEndMsg
 				decErr := decodeTypedJSON(frame, msgDataEnd, &end)
 				clear(frame)
-				if decErr != nil || end.ItemID != hdr.ItemID || end.SHA256 != hdr.SHA256 || received != hdr.Size {
+				if decErr != nil || end.ItemID != hdr.ItemID || end.SHA256 != hdr.SHA256 || received != hdr.Size || htmlReceived != hdr.HTMLSize {
 					clear(data)
+					clear(htmlBuf)
 					return Payload{}, errors.New("incomplete or mismatched blob stream")
 				}
 				goto verify
 			default:
 				clear(frame)
 				clear(data)
+				clear(htmlBuf)
 				return Payload{}, errors.New("unexpected frame during blob stream")
 			}
 		}
@@ -423,17 +503,29 @@ func readBlobPushStream(ctx context.Context, ac *AEADConn, hdr itemPushHeader, i
 verify:
 	if hdr.Kind == KindText && !utf8.Valid(data) {
 		clear(data)
+		clear(htmlBuf)
 		return Payload{}, errors.New("invalid UTF-8 text")
 	}
 	actual := sha256.Sum256(data)
 	if actual != expectedSum {
 		clear(data)
+		clear(htmlBuf)
 		return Payload{}, errors.New("payload sha256 mismatch")
+	}
+	if hdr.HTMLSize > 0 && sha256.Sum256(htmlBuf) != expectedHTMLSum {
+		clear(data)
+		clear(htmlBuf)
+		return Payload{}, errors.New("HTML sha256 mismatch")
+	}
+	cleanHTML := sanitizeHTMLFlavor(htmlBuf)
+	if cleanHTML == nil && htmlBuf != nil {
+		clear(htmlBuf)
 	}
 	return Payload{
 		Kind:   hdr.Kind,
 		MIME:   mimeType,
 		Data:   data,
+		HTML:   cleanHTML,
 		SHA256: actual,
 	}, nil
 }

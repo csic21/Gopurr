@@ -12,9 +12,9 @@ export function meshFixtureTransport(language:'en'|'zh-Hans'='zh-Hans') {
     s.clipboard={
       enabled:true,autoSend:true,supportsWatch:true,meshRunning:true,selfDeviceId:'self',selfFingerprint:'A1B2-C3D4-E5F6-7890',
       peers:[
-        {deviceId:'peer-1',name:'KarldeMacBook-Air.local-gopurr · 用于远程工作的 MacBook',online:true,blocked:false,allowSend:true,allowReceive:true},
-        {deviceId:'peer-2',name:'Home Server',online:true,blocked:false,allowSend:true,allowReceive:false},
-        {deviceId:'peer-3',name:'DESKTOP-IH8OK35-gopurr',online:false,blocked:false,allowSend:true,allowReceive:true},
+        {deviceId:'peer-1',name:'KarldeMacBook-Air.local-gopurr · 用于远程工作的 MacBook',online:true,blocked:false,allowSend:true,allowReceive:true,fingerprint:'B2C3-D4E5-F607-1829-3A4B-5C6D-7E8F-90A1'},
+        {deviceId:'peer-2',name:'Home Server',online:true,blocked:false,allowSend:true,allowReceive:false,fingerprint:'C4D5-E6F7-0819-2A3B-4C5D-6E7F-8091-A2B3',pinMismatch:true},
+        {deviceId:'peer-3',name:'DESKTOP-IH8OK35-gopurr',online:false,blocked:false,allowSend:true,allowReceive:true,fingerprint:'D5E6-F708-192A-3B4C-5D6E-7F80-91A2-B3C4'},
       ],
       lastActivity:language==='en'?'Applied from KarldeMacBook-Air: text (42 B)':'已接收来自 KarldeMacBook-Air 的文本（42 B）',error:'',
     };

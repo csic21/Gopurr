@@ -3,6 +3,7 @@ package clipboard
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,12 +62,14 @@ func bindConnCancel(ctx context.Context, conn net.Conn) func() {
 func (s *Service) localCaps() PeerCaps {
 	if s.sys.SupportsAutoWatch() {
 		return PeerCaps{
-			AutoWatch:          true,
-			MaxImageBytes:      MaxImageBytes,
-			MaxInlineFileBytes: MaxInlineFileBytes,
-			MaxFileBytes:       MaxFileBytes,
-			SupportsMultiFile:  true,
-			SupportsDirs:       true,
+			AutoWatch:             true,
+			MaxImageBytes:         MaxImageBytes,
+			MaxInlineFileBytes:    MaxInlineFileBytes,
+			MaxFileBytes:          MaxFileBytes,
+			SupportsMultiFile:     true,
+			SupportsDirs:          true,
+			SupportsHTML:          true,
+			SupportsOriginalImage: true,
 		}
 	}
 	return PeerCaps{
@@ -76,6 +79,10 @@ func (s *Service) localCaps() PeerCaps {
 		MaxFileBytes:       MaxFileBytes,
 		SupportsMultiFile:  true,
 		SupportsDirs:       true,
+		// Mobile stays on the plain-text / canonical-PNG path: the Android
+		// clipboard bridge has no HTML flavor and its image provider is PNG.
+		SupportsHTML:          false,
+		SupportsOriginalImage: false,
 	}
 }
 
@@ -126,6 +133,33 @@ func (s *Service) dialClipboardPeer(ctx context.Context, targetID string) (net.C
 	return conn, dev, nil
 }
 
+// handshakeClient runs the sync handshake against a peer, enforcing the
+// pinned identity key when one exists and pinning the presented key on
+// first contact (TOFU). A pin mismatch is recorded for the UI and refused.
+func (s *Service) handshakeClient(conn net.Conn, id *identity, selfID, targetID string) (*AEADConn, error) {
+	expected := s.expectedPeerPub(targetID)
+	ac, presented, err := HandshakeSyncClientWithPeerPub(conn, id, selfID, targetID, expected, s.localCaps(), s.sessionID, s.now())
+	if err != nil {
+		if len(expected) != 0 && len(presented) != 0 {
+			s.notePinMismatch(targetID, presented)
+		}
+		return nil, err
+	}
+	if len(expected) == 0 {
+		if rerr := s.rememberPeerPub(targetID, presented); rerr != nil {
+			s.logf("pin peer=%s failed: %v", targetID, rerr)
+			if errors.Is(rerr, errPinMismatch) {
+				s.notePinMismatch(targetID, presented)
+			}
+			_ = conn.Close()
+			return nil, rerr
+		}
+	} else {
+		s.clearPinMismatch(targetID)
+	}
+	return ac, nil
+}
+
 func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targetID, itemID string, originSeq uint64, p Payload) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -138,14 +172,30 @@ func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targ
 	unbind := bindConnCancel(ctx, conn)
 	defer unbind()
 
-	ac, err := HandshakeSyncClient(conn, id, selfID, targetID, nil, s.localCaps(), s.sessionID, s.now())
+	ac, err := s.handshakeClient(conn, id, selfID, targetID)
 	if err != nil {
 		return err
 	}
-	if p.Kind == KindImage && len(p.Data) > ac.PeerCaps().MaxImageBytes {
-		return errors.New(localize.Text("剪贴板图片超过对端接收上限"))
+	// Pick the wire encoding per peer: peers that negotiated original-image
+	// support receive the prepared payload as-is; everyone else receives
+	// canonical PNG transcoded here.
+	wire := p
+	if p.Kind == KindImage {
+		if !(ac.PeerCaps().SupportsOriginalImage && isPreservedImageMIME(p.MIME)) {
+			norm, err := NormalizeImage(p.Data)
+			if err != nil {
+				return err
+			}
+			defer clear(norm)
+			wire.Data = norm
+			wire.MIME = MIMEImage
+			wire.SHA256 = sha256.Sum256(norm)
+		}
+		if len(wire.Data) > ac.PeerCaps().MaxImageBytes {
+			return errors.New(localize.Text("剪贴板图片超过对端接收上限"))
+		}
 	}
-	if err := writeBlobPushStream(ctx, ac, itemID, originSeq, p); err != nil {
+	if err := writeBlobPushStream(ctx, ac, itemID, originSeq, wire); err != nil {
 		return err
 	}
 	ack, err := readAck(ac)
@@ -177,7 +227,7 @@ func (s *Service) sendManifestToPeer(
 	unbind := bindConnCancel(ctx, conn)
 	defer unbind()
 
-	ac, err := HandshakeSyncClient(conn, id, selfID, targetID, nil, s.localCaps(), s.sessionID, s.now())
+	ac, err := s.handshakeClient(conn, id, selfID, targetID)
 	if err != nil {
 		return false, err
 	}
@@ -285,10 +335,25 @@ func (s *Service) handleInboundConn(peer mesh.Device, conn net.Conn) {
 		return
 	}
 
-	ac, err := HandshakeSyncServer(conn, helloRaw, h, id, self.ID, peer.ID, nil, s.localCaps(), s.sessionID, s.now())
+	expectedPub := s.expectedPeerPub(peer.ID)
+	ac, err := HandshakeSyncServer(conn, helloRaw, h, id, self.ID, peer.ID, expectedPub, s.localCaps(), s.sessionID, s.now())
 	if err != nil {
+		if len(expectedPub) != 0 {
+			s.notePinMismatch(peer.ID, h.EdPub)
+		}
 		s.logf("inbound peer=%s handshake failed: %v", peer.ID, err)
 		return
+	}
+	if len(expectedPub) == 0 {
+		if rerr := s.rememberPeerPub(peer.ID, h.EdPub); rerr != nil {
+			s.logf("pin inbound peer=%s failed: %v", peer.ID, rerr)
+			if errors.Is(rerr, errPinMismatch) {
+				s.notePinMismatch(peer.ID, h.EdPub)
+			}
+			return
+		}
+	} else {
+		s.clearPinMismatch(peer.ID)
 	}
 	firstRaw, err := ac.ReadPlain()
 	if err != nil || len(firstRaw) == 0 {
@@ -381,7 +446,7 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 	defer push.Zero()
 
 	if push.Kind == KindImage {
-		if err := validateReceivedPNG(push.Data, maxBytes); err != nil {
+		if err := validateReceivedImage(push.Data, push.MIME, maxBytes); err != nil {
 			s.logf("inbound image peer=%s item=%s invalid PNG: %v", peer.ID, hdr.ItemID, err)
 			_ = writeAck(ac, false, hdr.ItemID, "invalid_image", err.Error())
 			return
@@ -444,6 +509,7 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 			Kind:   push.Kind,
 			MIME:   push.MIME,
 			Data:   copyData,
+			HTML:   append([]byte(nil), push.HTML...),
 			SHA256: push.SHA256,
 		},
 	}
@@ -1116,7 +1182,7 @@ func (s *Service) executeFilePull(
 	unbind := bindConnCancel(ctx, conn)
 	defer unbind()
 
-	ac, err := HandshakeSyncClient(conn, id, self.ID, fromID, nil, s.localCaps(), s.sessionID, s.now())
+	ac, err := s.handshakeClient(conn, id, self.ID, fromID)
 	if err != nil {
 		if ctx.Err() != nil {
 			s.logf("file pull handshake canceled peer=%s offer=%s: %v", fromID, offerID, ctx.Err())

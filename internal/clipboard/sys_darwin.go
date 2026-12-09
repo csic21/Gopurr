@@ -39,18 +39,22 @@ var darwinRichTextUTIs = map[string]bool{
 	"com.microsoft.Object-Descriptor":        true,
 }
 
+// darwinImageUTIs is in preference order: preserved original encodings
+// first (GIF keeps animation), TIFF last because it is often only a
+// Finder thumbnail beside a file URL.
 var darwinImageUTIs = []string{
+	"com.compuserve.gif",
 	"public.png",
-	"public.tiff",
 	"public.jpeg",
 	"org.webmproject.webp",
+	"public.tiff",
 }
 
 // pasteboardHasCopiedImage reports whether the pasteboard already holds the
 // picture the user copied. PNG, JPEG, and WebP are that picture. A lone
 // public.tiff beside a file URL is Finder's thumbnail, so the file is read.
 func pasteboardHasCopiedImage(have map[string]bool) bool {
-	return have["public.png"] || have["public.jpeg"] || have["org.webmproject.webp"]
+	return have["public.png"] || have["public.jpeg"] || have["org.webmproject.webp"] || have["com.compuserve.gif"]
 }
 
 func isGIFName(name string) bool {
@@ -206,11 +210,15 @@ func (a *darwinPasteboardAPI) nsData(b []byte) objc.ID {
 }
 
 func (a *darwinPasteboardAPI) goString(ns objc.ID) string {
+	return a.goStringCapped(ns, MaxTextBytes)
+}
+
+func (a *darwinPasteboardAPI) goStringCapped(ns objc.ID, maxLen int) string {
 	if ns == 0 {
 		return ""
 	}
 	n := objc.Send[uint64](ns, a.selLenUTF8, nsUTF8StringEncoding)
-	if n == 0 || n > MaxTextBytes {
+	if n == 0 || n > uint64(maxLen) {
 		return ""
 	}
 	ptr := objc.Send[*byte](ns, a.selUTF8String)
@@ -596,6 +604,41 @@ func (c *darwinClipboard) readTextBytes(api *darwinPasteboardAPI, expectedCount 
 	return data, nil
 }
 
+// readHTMLBytes returns the sanitized public.html flavor, or nil when the
+// pasteboard has none usable. The plain text remains the fallback.
+func (c *darwinClipboard) readHTMLBytes(api *darwinPasteboardAPI, expectedCount int64) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := api.poolPush()
+	defer api.poolPop(pool)
+
+	pb := c.pasteboard(api)
+	if pb == 0 {
+		return nil
+	}
+	if expectedCount != 0 && objc.Send[int64](pb, api.selChangeCount) != expectedCount {
+		return nil
+	}
+	nsType := api.nsString("public.html")
+	strObj := pb.Send(api.selStringForType, nsType)
+	nsType.Send(api.selRelease)
+	if strObj == 0 {
+		return nil
+	}
+	s := api.goStringCapped(strObj, MaxHTMLBytes)
+	if s == "" {
+		return nil
+	}
+	b := []byte(s)
+	if sanitizeHTMLFlavor(b) == nil {
+		clear(b)
+		return nil
+	}
+	return b
+}
+
 func (c *darwinClipboard) Read() (Payload, error) {
 	api, err := loadDarwinPasteboard()
 	if err != nil {
@@ -730,32 +773,36 @@ func (c *darwinClipboard) Read() (Payload, error) {
 			if !ok {
 				continue
 			}
-			norm, normErr := NormalizeImage(raw)
+			mime, data, prepErr := prepareImageForWire(raw)
 			clear(raw)
-			if normErr != nil {
+			if prepErr != nil {
 				continue
 			}
 			return Payload{
 				Kind:   KindImage,
-				MIME:   MIMEImage,
-				Data:   norm,
-				SHA256: sha256.Sum256(norm),
+				MIME:   mime,
+				Data:   data,
+				SHA256: sha256.Sum256(data),
 			}, nil
 		}
 	}
 
-	// Step 4: plain UTF-8 text.
+	// Step 4: plain UTF-8 text, carrying the HTML flavor when present.
 	if hasText {
 		data, textErr := c.readTextBytes(api, startCount)
 		if textErr != nil {
 			return Payload{}, textErr
 		}
-		return Payload{
+		payload := Payload{
 			Kind:   KindText,
 			MIME:   MIMEText,
 			Data:   data,
 			SHA256: sha256.Sum256(data),
-		}, nil
+		}
+		if html := c.readHTMLBytes(api, startCount); html != nil {
+			payload.HTML = html
+		}
+		return payload, nil
 	}
 
 	return Payload{}, ErrUnsupported
@@ -821,6 +868,15 @@ func (c *darwinClipboard) Write(p Payload) error {
 		if !setOK {
 			return errors.New("NSPasteboardItem setString failed")
 		}
+		if len(p.HTML) > 0 {
+			nsHTMLType := api.nsString("public.html")
+			nsHTMLData := api.nsData(p.HTML)
+			htmlOK := objc.Send[bool](item, api.selSetDataForType, nsHTMLData, nsHTMLType)
+			nsHTMLType.Send(api.selRelease)
+			if !htmlOK {
+				return errors.New("NSPasteboardItem setData public.html failed")
+			}
+		}
 		arr := objc.ID(api.clsNSArray).Send(api.selArrayWithObject, item)
 		pb.Send(api.selClearContents)
 		ok = objc.Send[bool](pb, api.selWriteObjects, arr)
@@ -831,20 +887,35 @@ func (c *darwinClipboard) Write(p Payload) error {
 		}
 		defer item.Send(api.selRelease)
 
-		// Flavor order: public.png (1st), public.tiff (2nd) — matches screencapture -c.
-		nsPNGType := api.nsString("public.png")
-		nsPNGData := api.nsData(p.Data)
-		pngOK := objc.Send[bool](item, api.selSetDataForType, nsPNGData, nsPNGType)
-		nsPNGType.Send(api.selRelease)
-		if !pngOK {
-			return errors.New("NSPasteboardItem setData public.png failed")
+		// Flavors: the preserved original encoding first (keeps JPEG size /
+		// WebP / GIF animation for apps that accept it), then public.png for
+		// PNG payloads, and public.tiff as the universal static companion.
+		setFlavor := func(uti string, data []byte) bool {
+			nsType := api.nsString(uti)
+			nsData := api.nsData(data)
+			ok := objc.Send[bool](item, api.selSetDataForType, nsData, nsType)
+			nsType.Send(api.selRelease)
+			return ok
 		}
-
-		nsTIFFType := api.nsString("public.tiff")
-		nsTIFFData := api.nsData(tiffBytes)
-		tiffOK := objc.Send[bool](item, api.selSetDataForType, nsTIFFData, nsTIFFType)
-		nsTIFFType.Send(api.selRelease)
-		if !tiffOK {
+		switch p.MIME {
+		case MIMEJPEG:
+			if !setFlavor("public.jpeg", p.Data) {
+				return errors.New("NSPasteboardItem setData public.jpeg failed")
+			}
+		case MIMEWebP:
+			if !setFlavor("org.webmproject.webp", p.Data) {
+				return errors.New("NSPasteboardItem setData webp failed")
+			}
+		case MIMEGIF:
+			if !setFlavor("com.compuserve.gif", p.Data) {
+				return errors.New("NSPasteboardItem setData gif failed")
+			}
+		default: // PNG (or unspecified, treated as PNG)
+			if !setFlavor("public.png", p.Data) {
+				return errors.New("NSPasteboardItem setData public.png failed")
+			}
+		}
+		if !setFlavor("public.tiff", tiffBytes) {
 			return errors.New("NSPasteboardItem setData public.tiff failed")
 		}
 

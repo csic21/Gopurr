@@ -27,6 +27,11 @@ type PeerCaps struct {
 	MaxFileBytes       int64 `json:"maxFileBytes,omitempty"`
 	SupportsMultiFile  bool  `json:"supportsMultiFile,omitempty"`
 	SupportsDirs       bool  `json:"supportsDirs,omitempty"`
+	// SupportsHTML accepts an HTML flavor alongside plain text.
+	SupportsHTML bool `json:"supportsHtml,omitempty"`
+	// SupportsOriginalImage accepts JPEG/WebP/GIF in their original encoding
+	// instead of only canonical PNG.
+	SupportsOriginalImage bool `json:"supportsOriginalImage,omitempty"`
 }
 
 func (c PeerCaps) normalized() PeerCaps {
@@ -202,16 +207,24 @@ func writeLenPrefixed(h interface{ Write([]byte) (int, error) }, b []byte) {
 }
 
 func HandshakeSyncClient(conn net.Conn, id *identity, selfID, expectedPeerID string, expectedPeerPub ed25519.PublicKey, localCaps PeerCaps, sessionID string, now time.Time) (*AEADConn, error) {
+	ac, _, err := HandshakeSyncClientWithPeerPub(conn, id, selfID, expectedPeerID, expectedPeerPub, localCaps, sessionID, now)
+	return ac, err
+}
+
+// HandshakeSyncClientWithPeerPub is HandshakeSyncClient plus the presented
+// peer public key (returned even on verification failure, so callers can
+// record a pin mismatch). The returned key is a copy.
+func HandshakeSyncClientWithPeerPub(conn net.Conn, id *identity, selfID, expectedPeerID string, expectedPeerPub ed25519.PublicKey, localCaps PeerCaps, sessionID string, now time.Time) (*AEADConn, ed25519.PublicKey, error) {
 	if id == nil || selfID == "" || expectedPeerID == "" || (len(expectedPeerPub) != 0 && len(expectedPeerPub) != ed25519.PublicKeySize) {
-		return nil, errors.New("invalid sync handshake identity")
+		return nil, nil, errors.New("invalid sync handshake identity")
 	}
 	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	helloRaw, err := json.Marshal(helloHeader{
 		Version:   protocolVersion,
@@ -225,53 +238,55 @@ func HandshakeSyncClient(conn net.Conn, id *identity, selfID, expectedPeerID str
 		Caps:      localCaps,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := writeFrame(conn, handshakeMaxFrame, dialHandshakeTimeout, helloRaw); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	shRaw, err := readFrame(conn, handshakeMaxFrame, dialHandshakeTimeout)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var sh serverHello
 	if err := json.Unmarshal(shRaw, &sh); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	presented := append(ed25519.PublicKey(nil), sh.EdPub...)
 	verifyPub := expectedPeerPub
 	if len(verifyPub) == 0 {
 		verifyPub = sh.EdPub
 	}
 	if sh.ServerID != expectedPeerID || len(verifyPub) != ed25519.PublicKeySize || len(sh.EphPub) != 32 || len(sh.Nonce) != 16 || len(sh.Sig) != ed25519.SignatureSize {
-		return nil, errors.New("unexpected server handshake identity")
+		return nil, presented, errors.New("unexpected server handshake identity")
 	}
 	peerEph, err := ecdh.X25519().NewPublicKey(sh.EphPub)
 	if err != nil {
-		return nil, err
+		return nil, presented, err
 	}
 	serverCapsRaw, err := json.Marshal(sh.Caps)
 	if err != nil {
-		return nil, err
+		return nil, presented, err
 	}
 	transcript := syncTranscript(helloRaw, sh.ServerID, sh.EdPub, sh.EphPub, sh.Nonce, serverCapsRaw)
 	if !ed25519.Verify(verifyPub, transcript[:], sh.Sig) {
-		return nil, errors.New("server signature verification failed")
+		return nil, presented, errors.New("server signature verification failed")
 	}
 	clientLabel := append([]byte("gopurr-clip-v2-client"), transcript[:]...)
 	sig := ed25519.Sign(id.priv, clientLabel)
 	finRaw, err := json.Marshal(clientFinish{Sig: sig})
 	if err != nil {
-		return nil, err
+		return nil, presented, err
 	}
 	if err := writeFrame(conn, handshakeMaxFrame, dialHandshakeTimeout, finRaw); err != nil {
-		return nil, err
+		return nil, presented, err
 	}
 	ss, err := ephPriv.ECDH(peerEph)
 	if err != nil {
-		return nil, err
+		return nil, presented, err
 	}
 	defer clear(ss)
-	return newAEADConn(conn, transcript, true, ss, sh.Caps, sh.SessionID)
+	ac, err := newAEADConn(conn, transcript, true, ss, sh.Caps, sh.SessionID)
+	return ac, presented, err
 }
 
 func HandshakeSyncServer(conn net.Conn, helloRaw []byte, h helloHeader, id *identity, selfID, peerID string, peerPub ed25519.PublicKey, localCaps PeerCaps, sessionID string, now time.Time) (*AEADConn, error) {

@@ -118,6 +118,8 @@ export interface ClipboardPeer {
   blocked: boolean;
   allowSend: boolean;
   allowReceive: boolean;
+  fingerprint?: string;
+  pinMismatch?: boolean;
 }
 
 export interface PendingClipboardFile {
@@ -605,6 +607,17 @@ export function MeshPage(props: { onBack: () => void }) {
     }, false, msg => clipError.set(msg));
   }
 
+  function toggleClipboardAutoSend(nextAutoSend: boolean) {
+    return mutate(async () => {
+      const next = await call<ClipboardStatus>("clipboard.enable", { enabled: clipSnap()?.enabled ?? true, autoSend: nextAutoSend });
+      if (!disposed) {
+        clipSnap.set(next);
+        haptic(nextAutoSend ? "toggleOn" : "toggleOff");
+        showToast(nextAutoSend ? tr("已开启自动发送", "Auto-send enabled") : tr("已关闭自动发送，可用磁贴/通知手动发送", "Auto-send off; use tile/notification to send manually"));
+      }
+    }, false, msg => clipError.set(msg));
+  }
+
   async function requestClipboardBackgroundPermission() {
     if (!androidHost()) return;
     try {
@@ -657,7 +670,7 @@ export function MeshPage(props: { onBack: () => void }) {
     }, false, msg => clipError.set(msg));
   }
 
-  function updateClipboardPeer(deviceId: string, patch: { allowSend?: boolean; allowReceive?: boolean }) {
+  function updateClipboardPeer(deviceId: string, patch: { allowSend?: boolean; allowReceive?: boolean; resetPin?: boolean }) {
     return mutate(async () => {
       const next = await call<ClipboardStatus>("clipboard.peer.update", { deviceId, ...patch });
       if (!disposed) {
@@ -1109,6 +1122,19 @@ export function MeshPage(props: { onBack: () => void }) {
               onChange={next => void toggleClipboardEnabled(next)}
             />}
           />
+          <GroupRow
+            icon="arrowUp"
+            iconColor={clipSnap()?.enabled && clipSnap()?.autoSend !== false ? colors().accent : colors().muted}
+            title={tr("自动发送", "Auto-send")}
+            subtitle={tr("开启后复制自动发送；关闭后用快捷磁贴、分享菜单或通知栏按钮手动发送", "When on, copies send automatically; when off, send manually via tile, Share sheet, or notification button")}
+            trailing={() => <ToggleSwitch
+              testID="mesh-clipboard-auto-send"
+              checked={clipSnap()?.autoSend !== false}
+              disabled={busy() || !clipSnap()?.enabled}
+              label={tr("自动发送", "Auto-send")}
+              onChange={next => void toggleClipboardAutoSend(next)}
+            />}
+          />
         </Group>
 
         <If when={!!clipError() || !!clipSnap()?.error}>
@@ -1217,8 +1243,11 @@ export function MeshPage(props: { onBack: () => void }) {
               {peer => <Group>
                 <GroupRow
                   title={peer().name}
-                  value={peer().blocked ? tr("组网已封禁", "Blocked") : peer().online ? tr("在线", "Online") : tr("离线", "Offline")}
-                  valueTone={peer().blocked ? "danger" : peer().online ? "success" : "muted"}
+                  subtitle={peer().pinMismatch
+                    ? tr("指纹不匹配，已拒绝同步，请重新配对", "Fingerprint mismatch · sync refused, please re-pair")
+                    : peer().fingerprint ? `${tr("指纹", "Fingerprint")} ${peer().fingerprint}` : undefined}
+                  value={peer().pinMismatch ? tr("指纹不匹配", "Mismatch") : peer().blocked ? tr("组网已封禁", "Blocked") : peer().online ? tr("在线", "Online") : tr("离线", "Offline")}
+                  valueTone={peer().pinMismatch || peer().blocked ? "danger" : peer().online ? "success" : "muted"}
                 />
                 <View style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
                   <Segmented
@@ -1233,6 +1262,18 @@ export function MeshPage(props: { onBack: () => void }) {
                       { id: "paused", label: tr("暂停", "Paused") },
                     ]}
                   />
+                  <If when={peer().pinMismatch}>
+                    <View style={{ marginTop: 10 }}>
+                      <Action
+                        testID={`mesh-clip-repair-${peer().deviceId}`}
+                        danger
+                        size="compact"
+                        label={tr("重新配对（重置指纹）", "Re-pair (reset fingerprint)")}
+                        disabled={busy()}
+                        onPress={() => void updateClipboardPeer(peer().deviceId, { resetPin: true })}
+                      />
+                    </View>
+                  </If>
                 </View>
               </Group>}
             </Each>

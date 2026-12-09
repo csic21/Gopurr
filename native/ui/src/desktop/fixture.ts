@@ -178,6 +178,7 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
           blocked: false,
           allowSend: true,
           allowReceive: true,
+          fingerprint: "B2C3-D4E5-F607-1829-3A4B-5C6D-7E8F-90A1",
         },
         {
           deviceId: "peer-2",
@@ -186,6 +187,8 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
           blocked: false,
           allowSend: true,
           allowReceive: true,
+          fingerprint: "C4D5-E6F7-0819-2A3B-4C5D-6E7F-8091-A2B3",
+          pinMismatch: true,
         },
       ],
       lastActivity: "",
@@ -364,6 +367,7 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       if (peer) {
         if (typeof params.allowSend === "boolean") peer.allowSend = params.allowSend;
         if (typeof params.allowReceive === "boolean") peer.allowReceive = params.allowReceive;
+        if (params.resetPin) { peer.pinMismatch = false; peer.fingerprint = ""; }
       }
       return state.clipboard;
     }

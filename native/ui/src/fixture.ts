@@ -185,6 +185,7 @@ export function fixtureTransport(empty = false): Transport {
     error: "",
   };
   const clipPerms = new Map<string, { allowSend: boolean; allowReceive: boolean }>();
+  const clipPinReset = new Set<string>();
   const syncClipPeers = () => {
     clip.meshRunning = mesh.status.running;
     clip.peers = mesh.status.peers.map(p => {
@@ -196,6 +197,8 @@ export function fixtureTransport(empty = false): Transport {
         blocked: mesh.status.blocked.includes(p.id),
         allowSend: perm.allowSend,
         allowReceive: perm.allowReceive,
+        fingerprint: clipPinReset.has(p.id) ? "" : "1A2B-3C4D-5E6F-7081-92A3-B4C5-D6E7-F809",
+        pinMismatch: false,
       };
     });
   };
@@ -646,6 +649,7 @@ export function fixtureTransport(empty = false): Transport {
         return JSON.parse(JSON.stringify(clip));
       case "clipboard.enable":
         clip.enabled = !!params.enabled;
+        if (typeof params.autoSend === "boolean") clip.autoSend = params.autoSend;
         if (!clip.enabled) {
           clip.lastActivity = "";
         }
@@ -658,6 +662,7 @@ export function fixtureTransport(empty = false): Transport {
           allowSend: typeof params.allowSend === "boolean" ? params.allowSend : prev.allowSend,
           allowReceive: typeof params.allowReceive === "boolean" ? params.allowReceive : prev.allowReceive,
         });
+        if (params.resetPin) clipPinReset.add(id);
         syncClipPeers();
         return JSON.parse(JSON.stringify(clip));
       }

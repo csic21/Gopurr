@@ -2,6 +2,7 @@ package clipboard
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -94,6 +95,7 @@ type pendingFileState struct {
 type Service struct {
 	accessMu sync.Mutex
 	applyMu  sync.Mutex
+	trustMu  sync.Mutex // serializes trust-list read-modify-write (pinning, peer updates)
 	mu       sync.Mutex
 
 	dir          string
@@ -122,6 +124,20 @@ type Service struct {
 	lastPeerSeq    map[string]peerSeqState
 	peerRetryAt    map[string]time.Time
 	echoRing       []echoRecord
+	// pinMismatch marks peers whose presented identity key differed from the
+	// pinned key; they stay refused until ResetPeerPin is called locally.
+	pinMismatch map[string]bool
+	// deliveredHash is the last content hash successfully delivered to each
+	// peer, used to re-push missed content when a peer comes back online.
+	deliveredHash map[string][32]byte
+	// lastLocalHash is the hash of the most recent local clipboard content
+	// observed while enabled (via watch or an explicit send). Reconnect
+	// re-push only ever sends content matching this hash, never whatever
+	// happens to be on the clipboard before enabling.
+	lastLocalHash [32]byte
+	// knownOnline tracks the previous reconcile's online peer set so a peer
+	// coming online can be detected exactly once per transition.
+	knownOnline map[string]bool
 
 	nextSeq              uint64
 	tokenSeq             map[string]uint64
@@ -164,6 +180,9 @@ func New(dir string, transport Transport, sys SystemClipboard, wake func()) *Ser
 		peerPurgeGen:         make(map[string]uint64),
 		lastPeerSeq:          make(map[string]peerSeqState),
 		peerRetryAt:          make(map[string]time.Time),
+		pinMismatch:          make(map[string]bool),
+		deliveredHash:        make(map[string][32]byte),
+		knownOnline:          make(map[string]bool),
 		tokenSeq:             make(map[string]uint64),
 		localOffers:          make(map[string]*localFileOffer),
 		activeInboundCancels: make(map[uint64]activeInboundPush),
@@ -261,6 +280,163 @@ func (s *Service) peerPermissionsLocked(deviceID string) (allowSend, allowReceiv
 	return true, true
 }
 
+var errPinMismatch = errors.New("peer identity key does not match pinned key")
+
+// peerPubLocked returns the pinned Ed25519 public key for a peer, or nil when
+// the peer has not been pinned yet. Caller must hold s.mu.
+func (s *Service) peerPubLocked(deviceID string) ed25519.PublicKey {
+	for _, p := range s.peers {
+		if p.DeviceID == deviceID && len(p.PublicKey) == ed25519.PublicKeySize {
+			return append(ed25519.PublicKey(nil), p.PublicKey...)
+		}
+	}
+	return nil
+}
+
+func (s *Service) expectedPeerPub(deviceID string) ed25519.PublicKey {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.peerPubLocked(deviceID)
+}
+
+// rememberPeerPub pins a peer's identity key on first successful handshake
+// (TOFU) and rejects any later key that differs from the pinned one.
+func (s *Service) rememberPeerPub(deviceID string, pub []byte) error {
+	if deviceID == "" || len(pub) != ed25519.PublicKeySize {
+		return errors.New("invalid peer identity key")
+	}
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
+
+	s.mu.Lock()
+	idx := slices.IndexFunc(s.peers, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
+	if idx >= 0 && len(s.peers[idx].PublicKey) == ed25519.PublicKeySize {
+		if string(s.peers[idx].PublicKey) == string(pub) {
+			delete(s.pinMismatch, deviceID)
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Unlock()
+		return errPinMismatch
+	}
+	next := slices.Clone(s.peers)
+	if idx >= 0 {
+		next[idx].PublicKey = append([]byte(nil), pub...)
+		if next[idx].PairedAt.IsZero() {
+			next[idx].PairedAt = s.now()
+		}
+	} else {
+		next = append(next, TrustedPeer{
+			DeviceID:     deviceID,
+			PublicKey:    append([]byte(nil), pub...),
+			AllowSend:    true,
+			AllowReceive: true,
+			PairedAt:     s.now(),
+		})
+	}
+	s.mu.Unlock()
+
+	if err := saveTrust(s.dir, next); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// trustMu serializes writers, so s.peers can only have changed through a
+	// path that also holds trustMu; re-check defensively before assigning.
+	cur := slices.IndexFunc(s.peers, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
+	if cur >= 0 && len(s.peers[cur].PublicKey) == ed25519.PublicKeySize && string(s.peers[cur].PublicKey) != string(pub) {
+		return errPinMismatch
+	}
+	s.peers = next
+	if s.pinMismatch == nil {
+		s.pinMismatch = map[string]bool{}
+	}
+	delete(s.pinMismatch, deviceID)
+	return nil
+}
+
+func (s *Service) notePinMismatch(deviceID string, presented []byte) {
+	if deviceID == "" || len(presented) != ed25519.PublicKeySize {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pinned := s.peerPubLocked(deviceID)
+	if pinned != nil && string(pinned) != string(presented) {
+		if s.pinMismatch == nil {
+			s.pinMismatch = map[string]bool{}
+		}
+		s.pinMismatch[deviceID] = true
+	}
+}
+
+func (s *Service) clearPinMismatch(deviceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.pinMismatch, deviceID)
+}
+
+// ResetPeerPin clears a peer's pinned identity key (e.g. after that device
+// was reinstalled and generated a new identity). The next successful
+// handshake pins the new key. Direction preferences are preserved.
+func (s *Service) ResetPeerPin(deviceID string) error {
+	if deviceID == "" {
+		return errors.New("deviceId is required")
+	}
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
+
+	s.mu.Lock()
+	next := slices.Clone(s.peers)
+	idx := slices.IndexFunc(next, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
+	if idx >= 0 {
+		next[idx].PublicKey = nil
+		next[idx].PairedAt = time.Time{}
+	}
+	s.mu.Unlock()
+
+	if err := saveTrust(s.dir, next); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.peers = next
+	delete(s.pinMismatch, deviceID)
+	if s.deliveredHash != nil {
+		delete(s.deliveredHash, deviceID)
+	}
+	return nil
+}
+
+func (s *Service) noteDelivered(peerID string, h [32]byte) {
+	if peerID == "" || h == ([32]byte{}) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deliveredHash == nil {
+		s.deliveredHash = map[string][32]byte{}
+	}
+	s.deliveredHash[peerID] = h
+}
+
+func (s *Service) noteLocalHash(h [32]byte) {
+	if h == ([32]byte{}) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastLocalHash = h
+}
+
+func (s *Service) deliveredHashFor(peerID string) [32]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deliveredHash[peerID]
+}
+
 func (s *Service) nextOriginSeq() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -314,6 +490,8 @@ func (s *Service) Status() Status {
 			Blocked:      slices.Contains(blocked, mp.ID),
 			AllowSend:    allowSend,
 			AllowReceive: allowRecv,
+			Fingerprint:  KeyFingerprint(s.peerPubLocked(mp.ID)),
+			PinMismatch:  s.pinMismatch[mp.ID],
 		})
 	}
 	sort.Slice(peerViews, func(i, j int) bool {
@@ -383,9 +561,12 @@ func (s *Service) reconcileMeshState() {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
 
+	var self mesh.Device
+	var meshPeers []mesh.Device
+	var blocked []string
 	var running bool
 	if s.transport != nil {
-		_, _, running, _ = s.transport.ClipboardPeers()
+		self, meshPeers, running, blocked = s.transport.ClipboardPeers()
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -400,6 +581,9 @@ func (s *Service) reconcileMeshState() {
 	}
 	if !enabled || !running {
 		s.stopMeshRetryLocked(true)
+	}
+	if !running {
+		s.knownOnline = map[string]bool{}
 	}
 	s.mu.Unlock()
 
@@ -437,12 +621,88 @@ func (s *Service) reconcileMeshState() {
 			s.mu.Lock()
 			s.stopMeshRetryLocked(true)
 			s.mu.Unlock()
+			// A peer that just came online may have missed the last local
+			// copy; schedule a targeted re-push of that content only.
+			newly := s.updateKnownOnlineLocked(self, meshPeers, blocked)
+			if len(newly) > 0 {
+				s.mu.Lock()
+				autoSend := s.autoSend
+				s.mu.Unlock()
+				if autoSend {
+					s.mu.Lock()
+					s.startTaskLocked(func() { s.repushCurrentToPeers(newly) })
+					s.mu.Unlock()
+				}
+			}
 		}
 	} else {
 		s.logf("mesh reconcile: running=%v enabled=%v", running, enabled)
+		if running {
+			// Track transitions even while disabled so enabling later does
+			// not replay stale "newly online" events.
+			s.updateKnownOnlineLocked(self, meshPeers, blocked)
+		}
 	}
 	s.syncWatcher()
 	s.notify()
+}
+
+// updateKnownOnlineLocked reconciles s.knownOnline with the current peer set
+// and returns peers that transitioned to online since the last reconcile and
+// are eligible to receive from us. Caller must NOT hold s.mu.
+func (s *Service) updateKnownOnlineLocked(self mesh.Device, peers []mesh.Device, blocked []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.knownOnline == nil {
+		s.knownOnline = map[string]bool{}
+	}
+	current := make(map[string]bool, len(peers))
+	var newly []string
+	for _, mp := range peers {
+		if mp.ID == "" || mp.ID == self.ID || !mp.Online {
+			continue
+		}
+		current[mp.ID] = true
+		if slices.Contains(blocked, mp.ID) {
+			continue
+		}
+		allowSend, _ := s.peerPermissionsLocked(mp.ID)
+		if allowSend && !s.knownOnline[mp.ID] {
+			newly = append(newly, mp.ID)
+		}
+	}
+	s.knownOnline = current
+	return newly
+}
+
+// repushCurrentToPeers re-sends the most recent locally observed clipboard
+// content (lastLocalHash) to peers that just came online and have not yet
+// received that exact content. It never sends clipboard content that was
+// merely sitting on the clipboard before sharing was enabled.
+func (s *Service) repushCurrentToPeers(targets []string) {
+	if len(targets) == 0 || !s.sys.SupportsAutoWatch() {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || !s.enabled || !s.autoSend {
+		s.mu.Unlock()
+		return
+	}
+	hash := s.lastLocalHash
+	s.mu.Unlock()
+	if hash == ([32]byte{}) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.svcCtx, 30*time.Second)
+	defer cancel()
+	for _, target := range targets {
+		if s.deliveredHashFor(target) == hash {
+			continue
+		}
+		if err := s.sendFromSystem(ctx, true, target, hash); err != nil {
+			s.logf("repush to peer=%s failed: %v", target, err)
+		}
+	}
 }
 
 func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) error {
@@ -518,6 +778,9 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool, autoSend *bool) 
 		s.fileProgress = FileProgress{}
 		s.lastActivity = ""
 		s.echoRing = nil
+		s.deliveredHash = map[string][32]byte{}
+		s.lastLocalHash = [32]byte{}
+		s.knownOnline = map[string]bool{}
 	}
 	s.mu.Unlock()
 
@@ -538,6 +801,8 @@ func (s *Service) UpdatePeer(deviceID string, allowSend, allowReceive *bool) err
 	if deviceID == "" {
 		return errors.New("deviceId is required")
 	}
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
 	s.mu.Lock()
 	next := slices.Clone(s.peers)
 	idx := slices.IndexFunc(next, func(p TrustedPeer) bool { return p.DeviceID == deviceID })
@@ -593,6 +858,13 @@ func (s *Service) onPeerRevoked(deviceID string) {
 	if s.pendingFile != nil && (deviceID == "" || s.pendingFile.meta.FromDeviceID == deviceID) {
 		s.fileProgress = FileProgress{}
 		s.clearPendingFileSlotLocked(false)
+	}
+	if deviceID == "" {
+		s.deliveredHash = map[string][32]byte{}
+		s.knownOnline = map[string]bool{}
+	} else {
+		delete(s.deliveredHash, deviceID)
+		delete(s.knownOnline, deviceID)
 	}
 	s.mu.Unlock()
 
@@ -731,6 +1003,18 @@ func (s *Service) cancelOutboundLocked() {
 // received-cache path echo guards, and 2-layer echo suppression, then sends
 // text, images, or files/directories to eligible online peers.
 func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
+	return s.sendFromSystem(ctx, fromWatch, "", [32]byte{})
+}
+
+// SendFromSystemTo is SendFromSystem targeted at a single online peer.
+func (s *Service) SendFromSystemTo(ctx context.Context, deviceID string) error {
+	return s.sendFromSystem(ctx, false, deviceID, [32]byte{})
+}
+
+// sendFromSystem implements SendFromSystem. When repushHash is non-zero the
+// send is a reconnect re-push: content whose hash differs from repushHash, or
+// that the target already received, is skipped silently.
+func (s *Service) sendFromSystem(ctx context.Context, fromWatch bool, target string, repushHash [32]byte) error {
 	s.mu.Lock()
 	if s.closed || !s.enabled {
 		s.mu.Unlock()
@@ -815,14 +1099,22 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 			return friendly
 		} else if ok {
 			s.logf("local read: kind=file name=%q promoted to image bytes=%d fromWatch=%v", manifest.DisplayName, len(img.Data), fromWatch)
+			s.noteLocalHash(img.SHA256)
+			if repushHash != ([32]byte{}) && (repushHash != img.SHA256 || s.deliveredHashFor(target) == img.SHA256) {
+				return nil
+			}
 			s.markLocalCopySupersede()
-			return s.SendPayload(ctx, img)
+			return s.sendPayload(ctx, img, target)
 		}
 		s.logf("local read: kind=file name=%q count=%d bytes=%d fromWatch=%v", manifest.DisplayName, manifest.FileCount, manifest.TotalSize, fromWatch)
+		s.noteLocalHash(manifest.Fingerprint)
+		if repushHash != ([32]byte{}) && (repushHash != manifest.Fingerprint || s.deliveredHashFor(target) == manifest.Fingerprint) {
+			return nil
+		}
 		// A genuine local copy supersedes any in-flight remote pull so the old
 		// download cannot clobber the user's new clipboard item.
 		s.markLocalCopySupersede()
-		return s.sendManifest(ctx, manifest, false, nil)
+		return s.sendManifestTarget(ctx, manifest, false, nil, target)
 	}
 
 	sum := p.SHA256
@@ -834,8 +1126,12 @@ func (s *Service) SendFromSystem(ctx context.Context, fromWatch bool) error {
 		return nil
 	}
 	s.logf("local read: kind=%s bytes=%d fromWatch=%v", p.Kind, len(p.Data), fromWatch)
+	s.noteLocalHash(sum)
+	if repushHash != ([32]byte{}) && (repushHash != sum || s.deliveredHashFor(target) == sum) {
+		return nil
+	}
 	s.markLocalCopySupersede()
-	return s.SendPayload(ctx, p)
+	return s.sendPayload(ctx, p, target)
 }
 
 func (s *Service) markLocalCopySupersede() {
@@ -845,7 +1141,9 @@ func (s *Service) markLocalCopySupersede() {
 	s.mu.Unlock()
 }
 
-func (s *Service) resolveSendTargets() (*identity, string, []string, error) {
+// resolveSendTargets returns the online peers eligible to receive from us.
+// A non-empty target restricts the result to that single peer.
+func (s *Service) resolveSendTargets(target string) (*identity, string, []string, error) {
 	if s.transport == nil {
 		return nil, "", nil, errors.New(localize.Text("请先连接内置组网"))
 	}
@@ -862,6 +1160,22 @@ func (s *Service) resolveSendTargets() (*identity, string, []string, error) {
 	id, err := s.ensureIdentityLocked()
 	if err != nil {
 		return nil, "", nil, err
+	}
+	if target != "" {
+		for _, mp := range meshPeers {
+			if mp.ID != target {
+				continue
+			}
+			if !mp.Online || slices.Contains(blocked, mp.ID) {
+				return nil, "", nil, errors.New(localize.Text("目标设备离线或不可用"))
+			}
+			allowSend, _ := s.peerPermissionsLocked(mp.ID)
+			if !allowSend {
+				return nil, "", nil, errors.New(localize.Text("已设置为不向该设备发送"))
+			}
+			return id, self.ID, []string{target}, nil
+		}
+		return nil, "", nil, errors.New(localize.Text("在组网设备中未找到目标设备"))
 	}
 	var targets []string
 	for _, mp := range meshPeers {
@@ -882,6 +1196,15 @@ func (s *Service) resolveSendTargets() (*identity, string, []string, error) {
 // OfferFile registers and shares a single local file (using Tier-1 inline push
 // for desktop peers <= 25 MiB and Tier-2 offer+pull for mobile or >25 MiB).
 func (s *Service) OfferFile(ctx context.Context, path, displayName, mimeType string, ownedTemp bool) error {
+	return s.offerFile(ctx, path, displayName, mimeType, ownedTemp, "")
+}
+
+// OfferFileTo is OfferFile targeted at a single online peer.
+func (s *Service) OfferFileTo(ctx context.Context, path, displayName, mimeType string, ownedTemp bool, deviceID string) error {
+	return s.offerFile(ctx, path, displayName, mimeType, ownedTemp, deviceID)
+}
+
+func (s *Service) offerFile(ctx context.Context, path, displayName, mimeType string, ownedTemp bool, target string) error {
 	cleanupOwned := func() {
 		if ownedTemp && path != "" {
 			_ = os.Remove(path)
@@ -905,11 +1228,20 @@ func (s *Service) OfferFile(ctx context.Context, path, displayName, mimeType str
 			manifest.MIME = detectFileMIME(manifest.DisplayName)
 		}
 	}
-	return s.sendManifest(ctx, manifest, ownedTemp, cleanupOwned)
+	return s.sendManifestTarget(ctx, manifest, ownedTemp, cleanupOwned, target)
 }
 
 // OfferFiles validates and shares 1..N local files and/or directories.
 func (s *Service) OfferFiles(ctx context.Context, paths []string, ownedTemp bool) error {
+	return s.offerFiles(ctx, paths, ownedTemp, "")
+}
+
+// OfferFilesTo is OfferFiles targeted at a single online peer.
+func (s *Service) OfferFilesTo(ctx context.Context, paths []string, ownedTemp bool, deviceID string) error {
+	return s.offerFiles(ctx, paths, ownedTemp, deviceID)
+}
+
+func (s *Service) offerFiles(ctx context.Context, paths []string, ownedTemp bool, target string) error {
 	cleanupOwned := func() {
 		if ownedTemp {
 			for _, p := range paths {
@@ -924,11 +1256,15 @@ func (s *Service) OfferFiles(ctx context.Context, paths []string, ownedTemp bool
 		cleanupOwned()
 		return err
 	}
-	return s.sendManifest(ctx, manifest, ownedTemp, cleanupOwned)
+	return s.sendManifestTarget(ctx, manifest, ownedTemp, cleanupOwned, target)
 }
 
 func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, ownedTemp bool, cleanupOwned func()) error {
-	id, selfID, targets, err := s.resolveSendTargets()
+	return s.sendManifestTarget(ctx, manifest, ownedTemp, cleanupOwned, "")
+}
+
+func (s *Service) sendManifestTarget(ctx context.Context, manifest FileManifest, ownedTemp bool, cleanupOwned func(), target string) error {
+	id, selfID, targets, err := s.resolveSendTargets(target)
 	if err != nil {
 		if cleanupOwned != nil {
 			cleanupOwned()
@@ -1059,6 +1395,9 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 		if sendErr == nil && usedOffer {
 			offeredCount.Add(1)
 		}
+		if sendErr == nil {
+			s.noteDelivered(targetID, manifest.Fingerprint)
+		}
 		if !errors.Is(sendErr, errPeerCoolingDown) {
 			s.logf("send file peer=%s item=%s name=%q count=%d bytes=%d offer=%v err=%v", targetID, itemID, manifest.DisplayName, manifest.FileCount, manifest.TotalSize, usedOffer, sendErr)
 		}
@@ -1111,6 +1450,15 @@ func (s *Service) sendManifest(ctx context.Context, manifest FileManifest, owned
 // SendPayload encrypts and pushes a text or image payload directly to all
 // online eligible peers. Zeroes caller-copied buffers on return.
 func (s *Service) SendPayload(ctx context.Context, p Payload) error {
+	return s.sendPayload(ctx, p, "")
+}
+
+// SendPayloadTo is SendPayload targeted at a single online peer.
+func (s *Service) SendPayloadTo(ctx context.Context, p Payload, deviceID string) error {
+	return s.sendPayload(ctx, p, deviceID)
+}
+
+func (s *Service) sendPayload(ctx context.Context, p Payload, target string) error {
 	defer p.Zero()
 	switch p.Kind {
 	case KindText:
@@ -1122,20 +1470,25 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 		}
 		p.MIME = MIMEText
 		p.SHA256 = sha256.Sum256(p.Data)
+		// An unusable HTML flavor is dropped, never blocking the text.
+		if sanitizeHTMLFlavor(p.HTML) == nil && len(p.HTML) > 0 {
+			clear(p.HTML)
+			p.HTML = nil
+		}
 	case KindImage:
-		norm, err := NormalizeImage(p.Data)
+		mime, data, err := prepareImageForWire(p.Data)
 		if err != nil {
 			return err
 		}
 		clear(p.Data)
-		p.Data = norm
-		p.MIME = MIMEImage
+		p.Data = data
+		p.MIME = mime
 		p.SHA256 = sha256.Sum256(p.Data)
 	default:
 		return errors.New(localize.Text("不支持的剪贴板内容类型"))
 	}
 
-	id, selfID, targets, err := s.resolveSendTargets()
+	id, selfID, targets, err := s.resolveSendTargets(target)
 	if err != nil {
 		return err
 	}
@@ -1147,6 +1500,9 @@ func (s *Service) SendPayload(ctx context.Context, p Payload) error {
 
 	sentCount, firstErr := fanoutPeers(targets, func(targetID string) error {
 		sendErr := s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p)
+		if sendErr == nil {
+			s.noteDelivered(targetID, p.SHA256)
+		}
 		if !errors.Is(sendErr, errPeerCoolingDown) {
 			s.logf("send %s peer=%s item=%s bytes=%d err=%v", p.Kind, targetID, itemID, len(p.Data), sendErr)
 		}
@@ -1380,6 +1736,7 @@ func (s *Service) readPending(token string, consume bool) (Payload, bool) {
 		Kind:   s.pending.payload.Kind,
 		MIME:   s.pending.payload.MIME,
 		Data:   append([]byte(nil), s.pending.payload.Data...),
+		HTML:   append([]byte(nil), s.pending.payload.HTML...),
 		SHA256: s.pending.payload.SHA256,
 	}
 	if consume {

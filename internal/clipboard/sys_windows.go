@@ -235,10 +235,14 @@ type windowsClipboard struct {
 	fmtCloud          uint32
 	fmtPNG            uint32
 	fmtImagePNG       uint32
+	fmtImageJPEG      uint32
+	fmtImageWebP      uint32
+	fmtImageGIF       uint32
 	fmtDropEffect     uint32
 	fmtRTF            uint32
 	fmtXMLSpreadsheet uint32
 	fmtBiff8          uint32
+	fmtHTML           uint32
 }
 
 func NewSystemClipboard() SystemClipboard {
@@ -260,6 +264,10 @@ func (c *windowsClipboard) initFormats() {
 		c.fmtCloud = registerFormat("CanUploadToCloudClipboard")
 		c.fmtPNG = registerFormat("PNG")
 		c.fmtImagePNG = registerFormat("image/png")
+		c.fmtImageJPEG = registerFormat("image/jpeg")
+		c.fmtImageWebP = registerFormat("image/webp")
+		c.fmtImageGIF = registerFormat("image/gif")
+		c.fmtHTML = registerFormat("HTML Format")
 		c.fmtDropEffect = registerFormat("Preferred DropEffect")
 		c.fmtRTF = registerFormat("Rich Text Format")
 		c.fmtXMLSpreadsheet = registerFormat("XML Spreadsheet")
@@ -556,16 +564,20 @@ func (c *windowsClipboard) Read() (Payload, error) {
 	c.initFormats()
 
 	var (
-		startSeq    uint32
-		dropRaw     []byte
-		hasDrop     bool
-		hasText     bool
-		hasRichText bool
-		hasPNG      bool
-		hasImagePNG bool
-		hasDIBV5    bool
-		hasDIB      bool
-		metaErr     error
+		startSeq     uint32
+		dropRaw      []byte
+		hasDrop      bool
+		hasText      bool
+		hasRichText  bool
+		hasPNG       bool
+		hasImagePNG  bool
+		hasImageJPEG bool
+		hasImageWebP bool
+		hasImageGIF  bool
+		hasHTML      bool
+		hasDIBV5     bool
+		hasDIB       bool
+		metaErr      error
 	)
 
 	// Step 1: inspect formats & sensitivity atomically under OpenClipboard.
@@ -589,6 +601,10 @@ func (c *windowsClipboard) Read() (Payload, error) {
 		hasRichText = isFormatAvailable(c.fmtRTF) || isFormatAvailable(c.fmtXMLSpreadsheet) || isFormatAvailable(c.fmtBiff8)
 		hasPNG = isFormatAvailable(c.fmtPNG)
 		hasImagePNG = isFormatAvailable(c.fmtImagePNG)
+		hasImageJPEG = isFormatAvailable(c.fmtImageJPEG)
+		hasImageWebP = isFormatAvailable(c.fmtImageWebP)
+		hasImageGIF = isFormatAvailable(c.fmtImageGIF)
+		hasHTML = isFormatAvailable(c.fmtHTML)
 		hasDIBV5 = isFormatAvailable(cfDIBV5)
 		hasDIB = isFormatAvailable(cfDIB)
 
@@ -602,7 +618,7 @@ func (c *windowsClipboard) Read() (Payload, error) {
 		return Payload{}, metaErr
 	}
 
-	hasImage := hasPNG || hasImagePNG || hasDIBV5 || hasDIB
+	hasImage := hasPNG || hasImagePNG || hasImageJPEG || hasImageWebP || hasImageGIF || hasDIBV5 || hasDIB
 
 	// Step 2: CF_HDROP multi-file/directory paths (with WeChat/QQ .pic temp-file fallback).
 	if len(dropRaw) > 0 {
@@ -634,8 +650,13 @@ func (c *windowsClipboard) Read() (Payload, error) {
 			fmtID uint32
 			isDIB bool
 		}
+		// Preference: preserved originals (GIF animation, JPEG/WebP size)
+		// before DIB pixel data, which has no original encoding to keep.
 		candidates := []imgCandidate{
+			{avail: hasImageGIF, fmtID: c.fmtImageGIF, isDIB: false},
 			{avail: hasPNG, fmtID: c.fmtPNG, isDIB: false},
+			{avail: hasImageJPEG, fmtID: c.fmtImageJPEG, isDIB: false},
+			{avail: hasImageWebP, fmtID: c.fmtImageWebP, isDIB: false},
 			{avail: hasImagePNG, fmtID: c.fmtImagePNG, isDIB: false},
 			{avail: hasDIBV5, fmtID: cfDIBV5, isDIB: true},
 			{avail: hasDIB, fmtID: cfDIB, isDIB: true},
@@ -654,11 +675,12 @@ func (c *windowsClipboard) Read() (Payload, error) {
 			var (
 				norm    []byte
 				normErr error
+				mime    = MIMEImage
 			)
 			if cand.isDIB {
 				norm, normErr = DIBToPNG(raw)
 			} else {
-				norm, normErr = NormalizeImage(raw)
+				mime, norm, normErr = prepareImageForWire(raw)
 			}
 			clear(raw)
 			if normErr != nil {
@@ -666,7 +688,7 @@ func (c *windowsClipboard) Read() (Payload, error) {
 			}
 			return Payload{
 				Kind:   KindImage,
-				MIME:   MIMEImage,
+				MIME:   mime,
 				Data:   norm,
 				SHA256: sha256.Sum256(norm),
 			}, nil
@@ -702,12 +724,22 @@ func (c *windowsClipboard) Read() (Payload, error) {
 			return Payload{}, errors.New("clipboard text exceeds 1 MiB limit")
 		}
 		data := []byte(text)
-		return Payload{
+		payload := Payload{
 			Kind:   KindText,
 			MIME:   MIMEText,
 			Data:   data,
 			SHA256: sha256.Sum256(data),
-		}, nil
+		}
+		if hasHTML {
+			if htmlRaw, htmlErr := c.readFormatBytes(c.fmtHTML, MaxHTMLBytes+8192, startSeq); htmlErr == nil {
+				fragment := extractCFHTMLFragment(htmlRaw)
+				clear(htmlRaw)
+				if clean := sanitizeHTMLFlavor(fragment); clean != nil {
+					payload.HTML = append([]byte(nil), clean...)
+				}
+			}
+		}
+		return payload, nil
 	}
 
 	return Payload{}, ErrUnsupported
@@ -718,6 +750,7 @@ func (c *windowsClipboard) Write(p Payload) error {
 
 	var (
 		textRaw  []byte
+		htmlRaw  []byte
 		dibV5Raw []byte
 		dibRaw   []byte
 		dropRaw  []byte
@@ -729,6 +762,10 @@ func (c *windowsClipboard) Write(p Payload) error {
 	case KindText:
 		textRaw = encodeUTF16Text(p.Data)
 		defer clear(textRaw)
+		if sanitizeHTMLFlavor(p.HTML) != nil {
+			htmlRaw = buildCFHTML(p.HTML)
+			defer clear(htmlRaw)
+		}
 	case KindImage:
 		if len(p.Data) == 0 {
 			return ErrEmpty
@@ -774,13 +811,33 @@ func (c *windowsClipboard) Write(p Payload) error {
 			if err := allocAndSetClipboard(cfUnicodeText, textRaw); err != nil {
 				return err
 			}
-		case KindImage:
-			// Flavor order: "PNG" (1st) -> "image/png" (2nd) -> CF_DIBV5 (3rd) -> white-composited CF_DIB (4th).
-			if c.fmtPNG != 0 {
-				_ = allocAndSetClipboard(c.fmtPNG, p.Data)
+			if htmlRaw != nil && c.fmtHTML != 0 {
+				_ = allocAndSetClipboard(c.fmtHTML, htmlRaw)
 			}
-			if c.fmtImagePNG != 0 {
-				_ = allocAndSetClipboard(c.fmtImagePNG, p.Data)
+		case KindImage:
+			// Flavors: preserved original encoding ("image/jpeg" /
+			// "image/webp" / "image/gif", or legacy "PNG" + "image/png" for
+			// PNG payloads) -> CF_DIBV5 -> white-composited CF_DIB.
+			switch p.MIME {
+			case MIMEJPEG:
+				if c.fmtImageJPEG != 0 {
+					_ = allocAndSetClipboard(c.fmtImageJPEG, p.Data)
+				}
+			case MIMEWebP:
+				if c.fmtImageWebP != 0 {
+					_ = allocAndSetClipboard(c.fmtImageWebP, p.Data)
+				}
+			case MIMEGIF:
+				if c.fmtImageGIF != 0 {
+					_ = allocAndSetClipboard(c.fmtImageGIF, p.Data)
+				}
+			default:
+				if c.fmtPNG != 0 {
+					_ = allocAndSetClipboard(c.fmtPNG, p.Data)
+				}
+				if c.fmtImagePNG != 0 {
+					_ = allocAndSetClipboard(c.fmtImagePNG, p.Data)
+				}
 			}
 			if err := allocAndSetClipboard(cfDIBV5, dibV5Raw); err != nil {
 				return err

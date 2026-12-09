@@ -183,6 +183,7 @@ func (m *mockSysClipboard) Write(p Payload) error {
 		Kind:      p.Kind,
 		MIME:      p.MIME,
 		Data:      append([]byte(nil), p.Data...),
+		HTML:      append([]byte(nil), p.HTML...),
 		SHA256:    p.SHA256,
 		FilePath:  p.FilePath,
 		FilePaths: append([]string(nil), p.FilePaths...),
@@ -211,6 +212,18 @@ func (m *mockSysClipboard) waitWrites(t *testing.T, want int, timeout time.Durat
 	defer m.mu.Unlock()
 	t.Fatalf("timed out waiting for %d writes, got %d", want, len(m.writes))
 	return nil
+}
+
+// serviceIdentity returns a service's established identity for raw-handshake
+// tests, which must present the pinned key now that pinning is enforced.
+func serviceIdentity(t *testing.T, s *Service) *identity {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.id == nil {
+		t.Fatal("service identity not established")
+	}
+	return s.id
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -637,7 +650,7 @@ func TestTier2DesktopAutoPullAndManualLargeOfferOver100MiB(t *testing.T) {
 	trB.dialCount.Store(0)
 	c1, c2 := net.Pipe()
 	go svcB.handleInboundConn(trA.self, c2)
-	idA, _ := loadOrCreateIdentity(t.TempDir())
+	idA := serviceIdentity(t, svcA)
 	ac, err := HandshakeSyncClient(c1, idA, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), "sess-huge", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -741,7 +754,7 @@ func TestCancelWithoutRetryAndStalePullEpochRejection(t *testing.T) {
 		// Inject a 30 MiB offer directly so B starts auto-pulling immediately.
 		c1, c2 := net.Pipe()
 		go svcB.handleInboundConn(trA.self, c2)
-		idA, _ := loadOrCreateIdentity(t.TempDir())
+		idA := serviceIdentity(t, svcA)
 		ac, err := HandshakeSyncClient(c1, idA, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), "sess-cancel", time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -822,7 +835,7 @@ func TestCancelWithoutRetryAndStalePullEpochRejection(t *testing.T) {
 		sendWithSeq := func(sessID string, seq uint64, text string) {
 			c1, c2 := net.Pipe()
 			go svcB.handleInboundConn(trA.self, c2)
-			idA, _ := loadOrCreateIdentity(t.TempDir())
+			idA := serviceIdentity(t, svcA)
 			ac, err := HandshakeSyncClient(c1, idA, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), sessID, time.Now())
 			if err != nil {
 				t.Fatal(err)
@@ -1014,7 +1027,7 @@ func TestSingleFlightWaiterDoesNotRetryAfterCancelFileTransfer(t *testing.T) {
 
 	c1, c2 := net.Pipe()
 	go svcB.handleInboundConn(trA.self, c2)
-	idA, _ := loadOrCreateIdentity(t.TempDir())
+	idA := serviceIdentity(t, svcA)
 	ac, err := HandshakeSyncClient(c1, idA, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), "sess-sf", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -1260,7 +1273,7 @@ func TestCancelTier1FilePushSanitizedDisplayNameAndSensitiveSupersede(t *testing
 		defer c1.Close()
 		go svcB.handleInboundConn(trA.self, c2)
 
-		idA, _ := loadOrCreateIdentity(t.TempDir())
+		idA := serviceIdentity(t, svcA)
 		ac, err := HandshakeSyncClient(c1, idA, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), "sess-t1", time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -1719,5 +1732,174 @@ func TestUnreachablePeerDoesNotDelayLaterCopies(t *testing.T) {
 	}
 	if hits := flaky.hits.Load(); hits != 2 {
 		t.Fatalf("cooled-down send dialed again, hits=%d", hits)
+	}
+}
+
+func TestPinMismatchRefusedAndResetRePins(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	_ = svcA.SetEnabled(context.Background(), true, nil)
+	_ = svcB.SetEnabled(context.Background(), true, nil)
+
+	// First successful exchange pins A's identity on B (TOFU).
+	if err := svcA.SendPayload(context.Background(), Payload{Kind: KindText, Data: []byte("first")}); err != nil {
+		t.Fatal(err)
+	}
+	sysB.waitWrites(t, 1, 2*time.Second)
+	wantFP := KeyFingerprint(serviceIdentity(t, svcA).pub)
+	st := svcB.Status()
+	var peerA *PeerView
+	for i := range st.Peers {
+		if st.Peers[i].DeviceID == "dev-A" {
+			peerA = &st.Peers[i]
+		}
+	}
+	if peerA == nil || peerA.Fingerprint != wantFP || peerA.PinMismatch {
+		t.Fatalf("expected pinned fingerprint %q, got %+v", wantFP, peerA)
+	}
+
+	// An impostor presenting a fresh identity as dev-A must be refused.
+	impostor, _ := loadOrCreateIdentity(t.TempDir())
+	attempt := func(text string) {
+		c1, c2 := net.Pipe()
+		go svcB.handleInboundConn(trA.self, c2)
+		ac, err := HandshakeSyncClient(c1, impostor, trA.self.ID, trB.self.ID, nil, svcA.localCaps(), "sess-impostor", time.Now())
+		if err != nil {
+			_ = c1.Close()
+			return
+		}
+		_ = writeBlobPushStream(context.Background(), ac, "item-"+text, 42, Payload{Kind: KindText, MIME: MIMEText, Data: []byte(text)})
+		_, _ = readAck(ac)
+		_ = c1.Close()
+	}
+	attempt("impostor-text")
+	time.Sleep(250 * time.Millisecond)
+	sysB.mu.Lock()
+	nWrites := len(sysB.writes)
+	sysB.mu.Unlock()
+	if nWrites != 1 {
+		t.Fatalf("impostor write landed on clipboard: writes=%d", nWrites)
+	}
+	st = svcB.Status()
+	for i := range st.Peers {
+		if st.Peers[i].DeviceID == "dev-A" && !st.Peers[i].PinMismatch {
+			t.Fatal("expected PinMismatch=true after impostor attempt")
+		}
+	}
+
+	// Explicit local reset re-pins: the same (now legitimate) new identity works.
+	if err := svcB.ResetPeerPin("dev-A"); err != nil {
+		t.Fatal(err)
+	}
+	attempt("after-reset")
+	writes := sysB.waitWrites(t, 2, 2*time.Second)
+	if string(writes[1].Data) != "after-reset" {
+		t.Fatalf("post-reset payload = %q", writes[1].Data)
+	}
+}
+
+func TestSendFromSystemToOnlyTargetPeer(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+	trC := hub.add("dev-C", "Linux")
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysB := &mockSysClipboard{autoWatch: true}
+	sysC := &mockSysClipboard{autoWatch: true}
+	sysA.readFn = func() (Payload, error) {
+		return Payload{Kind: KindText, MIME: MIMEText, Data: []byte("only-for-b")}, nil
+	}
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	svcC := New(t.TempDir(), trC, sysC, nil)
+	defer svcC.Close()
+	for _, s := range []*Service{svcA, svcB, svcC} {
+		_ = s.SetEnabled(context.Background(), true, nil)
+	}
+
+	if err := svcA.SendFromSystemTo(context.Background(), "dev-B"); err != nil {
+		t.Fatal(err)
+	}
+	writes := sysB.waitWrites(t, 1, 2*time.Second)
+	if string(writes[0].Data) != "only-for-b" {
+		t.Fatalf("targeted payload = %q", writes[0].Data)
+	}
+	time.Sleep(300 * time.Millisecond)
+	sysC.mu.Lock()
+	nC := len(sysC.writes)
+	sysC.mu.Unlock()
+	if nC != 0 {
+		t.Fatalf("non-target peer received targeted send: %d writes", nC)
+	}
+
+	// Targeting an offline peer fails cleanly instead of broadcasting.
+	trC.hub.mu.Lock()
+	trC.running = false
+	trC.hub.mu.Unlock()
+	if err := svcA.SendFromSystemTo(context.Background(), "dev-C"); err == nil {
+		t.Fatal("expected targeted send to offline peer to fail")
+	}
+}
+
+func TestRepushLastLocalCopyToPeerComingOnline(t *testing.T) {
+	hub := newFakeMeshHub()
+	trA := hub.add("dev-A", "Mac")
+	trB := hub.add("dev-B", "Win")
+	trB.hub.mu.Lock()
+	trB.running = false
+	trB.hub.mu.Unlock()
+
+	sysA := &mockSysClipboard{autoWatch: true}
+	sysA.readFn = func() (Payload, error) {
+		return Payload{Kind: KindText, MIME: MIMEText, Data: []byte("copied-while-offline")}, nil
+	}
+	sysB := &mockSysClipboard{autoWatch: true}
+	svcA := New(t.TempDir(), trA, sysA, nil)
+	defer svcA.Close()
+	svcB := New(t.TempDir(), trB, sysB, nil)
+	defer svcB.Close()
+	_ = svcA.SetEnabled(context.Background(), true, nil)
+	_ = svcB.SetEnabled(context.Background(), true, nil)
+
+	// Local copy while B is offline: the broadcast finds no target, but the
+	// content hash is remembered for reconnect re-push.
+	sysA.trigger()
+	waitUntil(t, 2*time.Second, "lastLocalHash recorded", func() bool {
+		svcA.mu.Lock()
+		defer svcA.mu.Unlock()
+		return svcA.lastLocalHash != ([32]byte{})
+	})
+	time.Sleep(150 * time.Millisecond)
+	sysB.mu.Lock()
+	nB := len(sysB.writes)
+	sysB.mu.Unlock()
+	if nB != 0 {
+		t.Fatalf("offline peer unexpectedly received copy: %d writes", nB)
+	}
+
+	// B comes online: its own reconcile opens clipboard access, then A's
+	// reconcile detects the transition and re-pushes the missed copy.
+	trB.hub.mu.Lock()
+	trB.running = true
+	trB.hub.mu.Unlock()
+	svcB.OnMeshStateChanged(true)
+	waitUntil(t, 2*time.Second, "B clipboard access open", func() bool {
+		trB.hub.mu.Lock()
+		defer trB.hub.mu.Unlock()
+		return trB.allow
+	})
+	svcA.OnMeshStateChanged(true)
+	writes := sysB.waitWrites(t, 1, 5*time.Second)
+	if string(writes[0].Data) != "copied-while-offline" {
+		t.Fatalf("repushed payload = %q", writes[0].Data)
 	}
 }

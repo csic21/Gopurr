@@ -14,6 +14,7 @@ const deviceIP=(d:any)=>(d?.ips??[]).find((ip:string)=>!ip.includes(':'))??d?.ip
 const formatClipBytes=(n:number)=>n>=(1<<30)?`${(n/(1<<30)).toFixed(2)} GiB`:n>=(1<<20)?`${(n/(1<<20)).toFixed(1)} MiB`:n>=1024?`${(n/1024).toFixed(1)} KiB`:`${Math.max(0,n)} B`;
 const peerDirection=(p:{allowSend?:boolean;allowReceive?:boolean})=>p.allowSend&&p.allowReceive?'both':p.allowSend?'send':p.allowReceive?'receive':'paused';
 const directionFlags=(dir:string)=>({allowSend:dir==='both'||dir==='send',allowReceive:dir==='both'||dir==='receive'});
+const peerClipStatus=(peer:any)=>peer.pinMismatch?tr('指纹不匹配，已拒绝同步','Fingerprint mismatch · sync refused'):peer.blocked?tr('组网已封禁','Blocked'):`${peer.online?tr('在线','Online'):tr('离线','Offline')}${peer.fingerprint?` · ${tr('指纹','Fingerprint')} ${peer.fingerprint}`:''}`;
 export function filterDevices(devices:any[],query:string){const q=query.trim().toLowerCase();return devices.filter(d=>!q||[d.name,d.dnsName,d.owner,d.login,...(d.ips??[])].join(' ').toLowerCase().includes(q));}
 export function serviceProtocol(services:{protocol:string;port:number}[]){return services.map(s=>`${s.port}/${s.protocol}`).join(',');}
 
@@ -171,6 +172,12 @@ export function MeshPage(p:PageProps){
             <Toggle testID="mesh-clipboard-enable" checked={!!clip().enabled} disabled={busy()||(!s().running&&!clip().enabled)}
               onChange={enabled=>void work(async()=>{await p.call('desktop.clipboard.enable',{enabled});})}/>
           </InfoRow>
+          <InfoRow icon="up" active={!!clip().enabled&&clip().autoSend!==false} tone="accent"
+            title={tr('自动发送','Auto-send')}
+            description={tr('开启后每次复制自动发送；关闭后用设备行的「发送当前」手动发送','When on, every copy sends automatically; when off, use the peer row’s Send current')}>
+            <Toggle testID="mesh-clipboard-auto-send" checked={clip().autoSend!==false} disabled={busy()||!clip().enabled}
+              onChange={autoSend=>void work(async()=>{await p.call('desktop.clipboard.enable',{enabled:true,autoSend});})}/>
+          </InfoRow>
         </Group>
         <If when={!!clip().error}><Feedback text={clip().error} danger/></If>
         <If when={!!clip().enabled && !!clip().lastActivity}><Feedback text={clip().lastActivity}/></If>
@@ -202,9 +209,17 @@ export function MeshPage(p:PageProps){
                   <StatusDot on={!!peer().online} size={7} color={peer().blocked?colors().danger:peer().online?colors().success:colors().faint}/>
                   <View style={{flex:1,minWidth:0,gap:2}}>
                     <Label text={peer().name} weight={500} size={13} lines={1} tooltip={peer().name}/>
-                    <Label text={peer().blocked?tr('组网已封禁','Blocked'):peer().online?tr('在线','Online'):tr('离线','Offline')} muted size={11.5} lines={1}/>
+                    <Label text={peerClipStatus(peer())} muted size={11.5} lines={1} tooltip={peerClipStatus(peer())} color={peer().pinMismatch?colors().danger:undefined}/>
                   </View>
                   <Row gap={10} style={{flexShrink:0,alignItems:"center"}}>
+                    <If when={peer().pinMismatch}>
+                      <Action testID={"clip-repair-"+peer().deviceId} quiet danger label={tr('重新配对','Re-pair')} disabled={busy()}
+                        onPress={()=>void work(async()=>{await p.call('desktop.clipboard.peer.update',{deviceId:peer().deviceId,resetPin:true});})}/>
+                    </If>
+                    <If when={!peer().pinMismatch}>
+                      <Action testID={"clip-send-"+peer().deviceId} quiet label={tr('发送当前','Send current')} disabled={busy()||!peer().online||peer().blocked||!clip().enabled}
+                        onPress={()=>void work(async()=>{await p.call('desktop.clipboard.send',{deviceId:peer().deviceId});})}/>
+                    </If>
                     <Select
                       testID={"clip-dir-"+peer().deviceId}
                       label={tr('同步方向','Direction')}

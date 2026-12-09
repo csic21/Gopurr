@@ -37,12 +37,13 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		return svc.Status(), nil
 	case "clipboard.enable":
 		var p struct {
-			Enabled bool `json:"enabled"`
+			Enabled  bool  `json:"enabled"`
+			AutoSend *bool `json:"autoSend"`
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
-		if err := svc.SetEnabled(ctx, p.Enabled, nil); err != nil {
+		if err := svc.SetEnabled(ctx, p.Enabled, p.AutoSend); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil
@@ -51,12 +52,18 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 			DeviceID     string `json:"deviceId"`
 			AllowSend    *bool  `json:"allowSend"`
 			AllowReceive *bool  `json:"allowReceive"`
+			ResetPin     bool   `json:"resetPin"`
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		if p.DeviceID == "" {
 			return nil, failure("invalid_params", "设备标识无效")
+		}
+		if p.ResetPin {
+			if err := svc.ResetPeerPin(p.DeviceID); err != nil {
+				return nil, err
+			}
 		}
 		if err := svc.UpdatePeer(p.DeviceID, p.AllowSend, p.AllowReceive); err != nil {
 			return nil, err
@@ -66,7 +73,9 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		var p struct {
 			Kind       string `json:"kind"`
 			Text       string `json:"text"`
+			HTML       string `json:"html"`
 			DataBase64 string `json:"dataBase64"`
+			DeviceID   string `json:"deviceId"`
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
@@ -74,7 +83,7 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		var payload clipboard.Payload
 		switch p.Kind {
 		case clipboard.KindText:
-			payload = clipboard.Payload{Kind: clipboard.KindText, Data: []byte(p.Text)}
+			payload = clipboard.Payload{Kind: clipboard.KindText, Data: []byte(p.Text), HTML: []byte(p.HTML)}
 		case clipboard.KindImage:
 			raw, decErr := base64.StdEncoding.DecodeString(p.DataBase64)
 			if decErr != nil {
@@ -84,7 +93,7 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		default:
 			return nil, failure("invalid_params", "不支持的剪贴板内容类型")
 		}
-		if err := svc.SendPayload(ctx, payload); err != nil {
+		if err := svc.SendPayloadTo(ctx, payload, p.DeviceID); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil
@@ -115,10 +124,14 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 				"dataBase64": base64.StdEncoding.EncodeToString(payload.Data),
 			}, nil
 		}
-		return map[string]any{
+		out := map[string]any{
 			"kind": clipboard.KindText,
 			"text": string(payload.Data),
-		}, nil
+		}
+		if len(payload.HTML) > 0 {
+			out["html"] = string(payload.HTML)
+		}
+		return out, nil
 	case "clipboard.dismiss":
 		var p struct {
 			Token string `json:"token"`
@@ -133,6 +146,7 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 			Path     string `json:"path"`
 			FileName string `json:"fileName"`
 			MIME     string `json:"mime"`
+			DeviceID string `json:"deviceId"`
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
@@ -140,7 +154,7 @@ func (e *Engine) clipboardCall(ctx context.Context, method string, params json.R
 		if p.Path == "" {
 			return nil, failure("invalid_params", "文件路径无效")
 		}
-		if err := svc.OfferFile(ctx, p.Path, p.FileName, p.MIME, true); err != nil {
+		if err := svc.OfferFileTo(ctx, p.Path, p.FileName, p.MIME, true, p.DeviceID); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil

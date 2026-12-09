@@ -145,6 +145,128 @@ func NormalizeImage(raw []byte) ([]byte, error) {
 	return encodeBoundedPNG(img, png.DefaultCompression)
 }
 
+// preservedImageMIMEs are encodings carried on the wire unchanged instead of
+// being transcoded to PNG first.
+func isPreservedImageMIME(mime string) bool {
+	switch mime {
+	case MIMEImage, MIMEJPEG, MIMEWebP, MIMEGIF:
+		return true
+	}
+	return false
+}
+
+// prepareImageForWire validates a clipboard image and returns the MIME and
+// bytes to put on the wire: PNG/JPEG/WebP/GIF keep their original encoding
+// (bounded by MaxImageBytes), everything else is normalized to PNG. The
+// returned slice is always a fresh copy; callers may clear raw immediately.
+func prepareImageForWire(raw []byte) (string, []byte, error) {
+	if len(raw) == 0 {
+		return "", nil, ErrEmpty
+	}
+	if len(raw) > MaxRawImageBytes {
+		return "", nil, errors.New(localize.Text("剪贴板图片超过大小上限"))
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return "", nil, errors.New(localize.Text("不支持或损坏的图片格式"))
+	}
+	if err := checkImageBounds(cfg.Width, cfg.Height); err != nil {
+		return "", nil, err
+	}
+	switch format {
+	case "png":
+		if len(raw) > MaxImageBytes {
+			return "", nil, errors.New(localize.Text("剪贴板图片超过 25 MiB 上限"))
+		}
+		if err := validatePNGStructure(raw); err != nil {
+			return "", nil, errors.New(localize.Text("剪贴板图片解码失败"))
+		}
+		return MIMEImage, append([]byte(nil), raw...), nil
+	case "jpeg":
+		if len(raw) > MaxImageBytes {
+			return "", nil, errors.New(localize.Text("剪贴板图片超过 25 MiB 上限"))
+		}
+		if _, _, err := image.Decode(bytes.NewReader(raw)); err != nil {
+			return "", nil, errors.New(localize.Text("剪贴板图片解码失败"))
+		}
+		return MIMEJPEG, append([]byte(nil), raw...), nil
+	case "gif":
+		if len(raw) > MaxImageBytes {
+			return "", nil, errors.New(localize.Text("剪贴板图片超过 25 MiB 上限"))
+		}
+		g, err := gif.DecodeAll(bytes.NewReader(raw))
+		if err != nil || len(g.Image) == 0 {
+			return "", nil, errors.New(localize.Text("剪贴板图片解码失败"))
+		}
+		return MIMEGIF, append([]byte(nil), raw...), nil
+	case "webp":
+		if len(raw) > MaxImageBytes {
+			return "", nil, errors.New(localize.Text("剪贴板图片超过 25 MiB 上限"))
+		}
+		if !isWebPContainer(raw) {
+			return "", nil, errors.New(localize.Text("剪贴板图片解码失败"))
+		}
+		return MIMEWebP, append([]byte(nil), raw...), nil
+	}
+	norm, err := NormalizeImage(raw)
+	if err != nil {
+		return "", nil, err
+	}
+	return MIMEImage, norm, nil
+}
+
+func isWebPContainer(raw []byte) bool {
+	if len(raw) < 12 || string(raw[0:4]) != "RIFF" || string(raw[8:12]) != "WEBP" {
+		return false
+	}
+	riffSize := binary.LittleEndian.Uint32(raw[4:8])
+	return int64(riffSize)+8 <= int64(len(raw))
+}
+
+// validateReceivedImage checks an inbound image whose encoding is declared
+// by mime: container magic, dimensions/pixel bounds, and a full decode for
+// JPEG/GIF (WebP is container-checked, as animated variants may not decode
+// with the still-image decoder).
+func validateReceivedImage(raw []byte, mime string, maxBytes int) error {
+	if len(raw) == 0 || len(raw) > maxBytes {
+		return errors.New("invalid image payload size")
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return errors.New("invalid image header")
+	}
+	if err := checkImageBounds(cfg.Width, cfg.Height); err != nil {
+		return errors.New("image dimensions exceed safe bounds")
+	}
+	wantFormat := map[string]string{
+		MIMEImage: "png",
+		MIMEJPEG:  "jpeg",
+		MIMEWebP:  "webp",
+		MIMEGIF:   "gif",
+	}[mime]
+	if wantFormat == "" || format != wantFormat {
+		return errors.New("image format does not match declared MIME")
+	}
+	switch format {
+	case "png":
+		return validateReceivedPNG(raw, maxBytes)
+	case "jpeg":
+		if _, _, err := image.Decode(bytes.NewReader(raw)); err != nil {
+			return errors.New("corrupt JPEG pixel stream")
+		}
+	case "gif":
+		g, err := gif.DecodeAll(bytes.NewReader(raw))
+		if err != nil || len(g.Image) == 0 {
+			return errors.New("corrupt GIF stream")
+		}
+	case "webp":
+		if !isWebPContainer(raw) {
+			return errors.New("corrupt WebP container")
+		}
+	}
+	return nil
+}
+
 func encodeBoundedPNG(img image.Image, initial png.CompressionLevel) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := png.Encoder{CompressionLevel: initial}
@@ -600,18 +722,22 @@ func PNGToDIB(pngBytes []byte) ([]byte, error) {
 	return imageToDIBWhiteOpaque(img)
 }
 
+// decodeBoundedPNG decodes a bounded image in PNG or any preserved original
+// encoding (JPEG/WebP/GIF). Despite the name it is the shared decoder for
+// TIFF/DIB companion generation from wire images.
 func decodeBoundedPNG(pngBytes []byte) (image.Image, error) {
 	if len(pngBytes) == 0 {
 		return nil, ErrEmpty
 	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(pngBytes))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(pngBytes))
 	if err != nil {
 		return nil, err
 	}
 	if err := checkImageBounds(cfg.Width, cfg.Height); err != nil {
 		return nil, err
 	}
-	return png.Decode(bytes.NewReader(pngBytes))
+	img, _, err := image.Decode(bytes.NewReader(pngBytes))
+	return img, err
 }
 
 func imageToDIBV5(img image.Image) ([]byte, error) {
@@ -895,15 +1021,15 @@ func imagePayloadFromBytes(raw []byte) (Payload, bool) {
 	if len(raw) == 0 || int64(len(raw)) > MaxRawImageBytes || isAnimatedGIF(raw) {
 		return Payload{}, false
 	}
-	norm, err := NormalizeImage(raw)
+	mime, data, err := prepareImageForWire(raw)
 	if err != nil {
 		return Payload{}, false
 	}
 	return Payload{
 		Kind:   KindImage,
-		MIME:   MIMEImage,
-		Data:   norm,
-		SHA256: sha256.Sum256(norm),
+		MIME:   mime,
+		Data:   data,
+		SHA256: sha256.Sum256(data),
 	}, true
 }
 

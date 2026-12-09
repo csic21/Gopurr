@@ -21,9 +21,10 @@ func TestImagePayloadFromBytesKeepsStaticGIFAndSkipsAnimation(t *testing.T) {
 	if err := gif.EncodeAll(&buf, &gif.GIF{Image: []*image.Paletted{one}, Delay: []int{1}}); err != nil {
 		t.Fatal(err)
 	}
+	wantGIF := append([]byte(nil), buf.Bytes()...)
 	payload, ok := imagePayloadFromBytes(append([]byte(nil), buf.Bytes()...))
-	if !ok || payload.Kind != KindImage || payload.MIME != MIMEImage || len(payload.Data) == 0 {
-		t.Fatalf("static GIF should paste as an image, ok=%v payload=%+v", ok, payload)
+	if !ok || payload.Kind != KindImage || payload.MIME != MIMEGIF || !bytes.Equal(payload.Data, wantGIF) {
+		t.Fatalf("static GIF should paste as a preserved GIF image, ok=%v payload=%+v", ok, payload)
 	}
 
 	buf.Reset()

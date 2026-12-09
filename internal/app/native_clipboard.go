@@ -69,12 +69,23 @@ func (a *App) nativeClipboardCall(ctx context.Context, method string, p map[stri
 			}
 			allowReceive = &b
 		}
+		if raw, ok := p["resetPin"]; ok && string(raw) != "null" {
+			var b bool
+			if json.Unmarshal(raw, &b) != nil {
+				return nil, errors.New("resetPin must be a boolean")
+			}
+			if b {
+				if err := svc.ResetPeerPin(deviceID); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if err := svc.UpdatePeer(deviceID, allowSend, allowReceive); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil
 	case "desktop.clipboard.send":
-		if err := svc.SendFromSystem(ctx, false); err != nil {
+		if err := svc.SendFromSystemTo(ctx, nativeString(p, "deviceId")); err != nil {
 			return nil, err
 		}
 		return svc.Status(), nil
