@@ -16,7 +16,7 @@ import {
 } from "./proxy-helpers";
 import { openNodeEditor } from "./node-editor";
 import {
-  Action, BottomSheet, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
+  Action, BottomSheet, cardBorder, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
   Icon, IconButton, Label, MobileCheckbox, Notice, RADIUS, SearchField, SectionLabel,
   Segmented, SubpageHeader, Tag,
 } from "./ui";
@@ -233,7 +233,7 @@ export function GroupsManagerPage() {
           testID="manager-nodes-list"
           each={filteredNodes()}
           keyExtractor={(n: ProxyEditorNode) => n.localId || n.source || n.name}
-          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border }}
+          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
           empty={<Empty icon="server" title={tr("暂无节点", "No nodes")} description={tr("点击右上角「新增节点」添加。", "Tap Add node to create one.")} />}>
           {n => {
             const badge = () => !n().source
@@ -624,7 +624,7 @@ export function GroupEditorPage() {
       paddingHorizontal: 16, paddingVertical: 12,
       marginBottom: "env(keyboard-inset-height)",
       backgroundColor: colors().surface,
-      borderTopWidth: 1, borderColor: colors().border,
+      borderTopWidth: 1, borderColor: cardBorder(),
     }}>
       <Action
         testID="group-editor-save"
@@ -672,7 +672,7 @@ export function GroupEditorPage() {
           testID="member-picker-list"
           each={filteredCandidates()}
           keyExtractor={item => item.name}
-          style={{ height: 300, borderRadius: RADIUS.control, backgroundColor: colors().bg, borderWidth: 1, borderColor: colors().border }}
+          style={{ height: 300, borderRadius: RADIUS.control, backgroundColor: colors().bg, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
           empty={<Empty icon="search" title={tr("没有可选成员", "No available members")} description={tr("调整筛选或清除搜索。", "Adjust filter or clear search.")} />}>
           {item => {
             const checked = () => currentList().includes(item().name);
@@ -683,7 +683,7 @@ export function GroupEditorPage() {
               style={{
                 flexDirection: "row", alignItems: "center", gap: 10, minHeight: 50,
                 paddingHorizontal: 12, paddingVertical: 8,
-                borderBottomWidth: 1, borderColor: colors().border,
+                borderBottomWidth: 1, borderColor: cardBorder(),
                 backgroundColor: checked() ? colors().selected : colors().surface,
               }}
               disabledStyle={{ opacity: 0.45 }}>

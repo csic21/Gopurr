@@ -17,6 +17,7 @@ import {
 import {
   Action,
   BottomSheet,
+  cardBorder,
   confirmDialog,
   Empty,
   Field,
@@ -285,7 +286,7 @@ export function MeshGlanceCard(props: { onOpen: () => void }) {
       const routeText = m.error
         ? m.error
         : connected()
-          ? tr("经当前 VPN 协同路由", "Routed with active VPN")
+          ? tr("经 VPN 协同路由", "Routed with active VPN")
           : meshTunnel()
             ? tr("仅接管组网流量", "Mesh traffic only")
             : m.accessReady
@@ -293,7 +294,7 @@ export function MeshGlanceCard(props: { onOpen: () => void }) {
               : tr("路由未就绪，点此查看", "Routing not ready, tap to view");
       return [identity, peers, routeText].filter(Boolean).join(" · ");
     }
-    return tr("通过 Tailscale 互联自己的设备，独立于代理", "Connect your own devices via Tailscale, independent of proxy");
+    return tr("互联自己的设备，独立于代理", "Connect your own devices, independent of proxy");
   };
 
   return <Group>
@@ -1073,7 +1074,7 @@ export function MeshPage(props: { onBack: () => void }) {
             return <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
               <View style={{
                 flexDirection: "row", alignItems: "center", minHeight: 64,
-                borderRadius: 12, borderWidth: 1, borderColor: colors().border,
+                borderRadius: 12, borderWidth: 1, borderColor: cardBorder(),
                 backgroundColor: colors().surface, overflow: "hidden",
               }}>
                 <Button

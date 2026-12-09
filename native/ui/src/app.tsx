@@ -14,9 +14,9 @@ import {
 import { androidCall, androidHost, haptic } from "./mobile/platform";
 import type { AppScope, AppUpdate, InstalledApp, NotificationSettings } from "./mobile/platform";
 import {
-  Action, BottomSheet, bytes, compact, confirmDialog, Empty, formatRateParts,
+  Action, BottomSheet, bytes, cardBorder, compact, confirmDialog, Empty, formatRateParts,
   formatUpdated, Group, GroupRow, Heading, Icon, IconButton, Label, Notice, Panel,
-  RADIUS, SearchField, SectionLabel, Segmented, StatusPill, SubpageHeader, Tag, ToastHost,
+  RADIUS, SearchField, SectionLabel, Segmented, StatusPill, SubpageHeader, Tag, tint, ToastHost,
 } from "./mobile/ui";
 import type { MobileIconName, Tone } from "./mobile/ui";
 import { MeshGlanceCard, MeshPage } from "./mobile/mesh";
@@ -201,11 +201,11 @@ function Overview() {
   return <View style={{ flex: 1 }}>
     <If when={compact()}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, gap: 8 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Image src={logo} style={{ width: 24, height: 24, objectFit: "contain" }} />
-          <Label text="Gopurr" size={16} bold />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+          <Image src={logo} style={{ width: 24, height: 24, objectFit: "contain", flexShrink: 0 }} />
+          <Text role="header" style={{ fontSize: 22, fontWeight: "600", letterSpacing: -0.4, color: colors().text, numberOfLines: 1 }}>{tr("连接", "Connect")}</Text>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
           <StatusPill testID="overview-status-pill" label={stateLabel()} tone={stateTone()} />
           <IconButton testID="overview-refresh" icon="refresh" label={tr("刷新", "Refresh")} onPress={() => { haptic("selection"); void refresh(); }} />
         </View>
@@ -219,7 +219,8 @@ function Overview() {
         </View>} />
       </If>
 
-      <Panel accentLeft accentColor={connected() || status()?.running ? colors().success : colors().border} gap={14}>
+      <Panel accentLeft={connected() || !!status()?.running} accentColor={colors().success} gap={14}
+        style={{ backgroundImage: connected() || status()?.running ? `radial-gradient(ellipse 420px 190px at 0% 0%, ${tint(colors().success, colorScheme() === "dark" ? "16" : "10")}, transparent 70%)` : undefined }}>
         <View style={{ gap: 6 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <Label text={hasProfile() ? tr("当前配置", "Active profile") : tr("连接状态", "Connection")} muted size={12} bold />
@@ -242,7 +243,7 @@ function Overview() {
             style={{
               flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10,
               minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
-              borderRadius: RADIUS.control, backgroundColor: colors().bg, borderWidth: 1, borderColor: colors().border,
+              borderRadius: RADIUS.control, backgroundColor: colors().bg,
             }}
             hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.8 }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
@@ -466,7 +467,7 @@ function AppsPage() {
           each={filtered()}
           keyExtractor={a => a.packageName}
           keyboardDismissMode="on-drag"
-          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border }}
+          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
           empty={<Empty icon="search" title={tr("没有匹配的应用", "No matching apps")} description={tr("可选择系统可见且已安装的应用。", "Choose from installed apps visible to Gopurr.")} />}>
           {a => {
             const checked = () => scope().packages.includes(a().packageName);
@@ -477,7 +478,7 @@ function AppsPage() {
               onPress={() => toggle(a().packageName)}
               style={{
                 flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 60,
-                borderBottomWidth: 1, borderColor: colors().border,
+                borderBottomWidth: 1, borderColor: cardBorder(),
                 backgroundColor: checked() ? colors().selected : colors().surface,
               }}
               hoverStyle={{ backgroundColor: colors().hover }}
@@ -569,7 +570,7 @@ function LogsPage() {
         refreshing={refreshing()}
         onRefresh={() => { haptic("impact"); reload(); }}
         keyboardDismissMode="on-drag"
-        style={{ flex: 1, backgroundColor: colors().surface, borderRadius: RADIUS.surface, borderWidth: 1, borderColor: colors().border }}
+        style={{ flex: 1, backgroundColor: colors().surface, borderRadius: RADIUS.surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
         empty={<Empty
           icon={search().trim() || levelFilter() !== "all" ? "search" : "logs"}
           title={search().trim() || levelFilter() !== "all" ? tr("没有匹配的日志", "No matching logs") : tr("暂无日志", "No logs")}
@@ -580,7 +581,7 @@ function LogsPage() {
           const isErr = () => lv().includes("err") || lv().includes("fatal");
           const isWarn = () => lv().includes("warn");
           return <View selectable style={{
-            padding: 12, gap: 4, borderBottomWidth: 1, borderColor: colors().border,
+            padding: 12, gap: 4, borderBottomWidth: 1, borderColor: cardBorder(),
             borderLeftWidth: isErr() || isWarn() ? 3 : 0,
             borderLeftColor: isErr() ? colors().danger : colors().warn,
           }}>

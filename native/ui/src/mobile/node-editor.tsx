@@ -18,7 +18,7 @@ import {
   protocolLabel, serializeSimpleYaml, SS_CIPHERS, uniqueNodeName, VMESS_CIPHERS,
 } from "./proxy-helpers";
 import {
-  Action, BottomSheet, confirmDialog, Field, Group, GroupRow, Icon, Label,
+  Action, BottomSheet, cardBorder, confirmDialog, Field, Group, GroupRow, Icon, Label,
   MobileCheckbox, Notice, RADIUS, SectionLabel, SubpageHeader, Tag, ToggleSwitch,
 } from "./ui";
 
@@ -921,7 +921,7 @@ export function NodeEditorBody(props: {
       paddingHorizontal: 16, paddingVertical: 12,
       marginBottom: props.inline ? 0 : "env(keyboard-inset-height)",
       backgroundColor: colors().surface,
-      borderTopWidth: 1, borderColor: colors().border,
+      borderTopWidth: 1, borderColor: cardBorder(),
       flexDirection: "row", gap: 10,
     }}>
       <If when={!!props.inline && !!props.onClosed}>

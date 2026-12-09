@@ -126,12 +126,20 @@ export function elevation(kind: "surface" | "popover" = "surface"): BoxShadowLay
   const dark = colorScheme() === "dark";
   if (kind === "popover") {
     return dark
-      ? [{ x: 0, y: 10, blur: 28, color: "#00000080" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0d", inset: true }]
-      : [{ x: 0, y: 10, blur: 26, color: "#131c3024" }, { x: 0, y: 1, blur: 2, color: "#131c300f" }];
+      ? [{ x: 0, y: 10, blur: 28, color: "#00000080" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff14", inset: true }]
+      : [{ x: 0, y: 10, blur: 26, color: "#131c302e" }, { x: 0, y: 1, blur: 2, color: "#131c3014" }];
   }
+  // Mobile cards sit on a small screen (and on OLED dark backgrounds) where the
+  // desktop-strength shadow disappears; use a stronger two-layer shadow here.
   return dark
-    ? [{ x: 0, y: 6, blur: 18, color: "#00000033" }, { x: 0, y: 1, blur: 0, color: "#ffffff08", inset: true }]
-    : [{ x: 0, y: 1, blur: 2, color: "#0f172a0a" }, { x: 0, y: 6, blur: 18, color: "#0f172a0b" }];
+    ? [{ x: 0, y: 6, blur: 18, color: "#00000059" }, { x: 0, y: 1, blur: 0, color: "#ffffff14", inset: true }]
+    : [{ x: 0, y: 1, blur: 2, color: "#0f172a14" }, { x: 0, y: 6, blur: 18, color: "#0f172a14" }];
+}
+
+// Mobile card edge: one step stronger than the shared border token so cards
+// stay separable from the canvas on small/OLED screens. Shared tokens stay put.
+export function cardBorder(): string {
+  return colorScheme() === "dark" ? "#303747" : "#d5dbe7";
 }
 
 export function bytes(value: number, rate = false): string {
@@ -287,7 +295,7 @@ export function ProgressBar(props: {
     testID={props.testID}
     value={clamped()}
     accessibilityLabel={props.accessibilityLabel ?? tr("流量使用进度", "Traffic quota usage")}
-    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: colors().hover, overflow: "hidden" }}
+    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: colorScheme() === "dark" ? "#262c3d" : "#e2e7f0", overflow: "hidden" }}
     indicatorStyle={{ height: 4, borderRadius: 2, backgroundColor: fillColor() }} />;
 }
 
@@ -334,8 +342,8 @@ export function Notice(props: { text: string; tone?: "info" | "warn" | "danger" 
     paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10,
     backgroundColor: tint(color(), dark() ? "18" : "10"),
     borderWidth: 1, borderColor: tint(color(), dark() ? "30" : "26"),
-    borderLeftWidth: 3, borderLeftColor: color(),
   }}>
+    <View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 8, bottom: 8, width: 3, borderRadius: 2, backgroundColor: color() }} />
     <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: props.tone === "danger" ? colors().danger : colors().text }}>{props.text}</Text>
     <If when={!!props.action}><View style={{ flexShrink: 0 }}>{props.action?.()}</View></If>
   </View>;
@@ -375,14 +383,19 @@ export function Action(props: {
       justifyContent: "center",
       backgroundColor: filled() ? fill().bg : plain() ? "transparent" : (dark() ? "#1b1f2a" : colors().surface),
       borderWidth: filled() || plain() ? 0 : 1,
-      borderColor: dark() ? "#2a3040" : colors().border,
+      borderColor: dark() ? "#2a3040" : cardBorder(),
+      boxShadow: filled()
+        ? (dark()
+          ? [{ x: 0, y: 1, blur: 0, color: "#ffffff2e", inset: true }, { x: 0, y: 2, blur: 6, color: "#00000040" }]
+          : [{ x: 0, y: 1, blur: 2, color: "#131c3026" }])
+        : undefined,
       transitionProperty: plain() ? "opacity" : "background-color, opacity",
       transitionDuration: reduceMotion() ? 0 : 140,
     }}
     hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : (dark() ? "#232836" : colors().hover) }}
     activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.88 }}
     focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
-    disabledStyle={{ opacity: 0.42 }}>
+    disabledStyle={{ opacity: filled() ? 0.55 : 0.42 }}>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
       <If when={!!props.icon}><Icon name={props.icon} size={props.size === "large" ? 16 : 15} color={fg()} /></If>
       <Text style={{ color: fg(), fontSize: props.size === "large" ? 15 : 13.5, fontWeight: filled() || props.size === "large" ? "600" : "500", numberOfLines: 1 }}>{props.label}</Text>
@@ -492,14 +505,14 @@ export function Segmented(props: { items: SegmentedItem[]; value: string; onChan
   return <NativeTabs
     style={{
       flexDirection: "row", width: "100%", gap: 2, padding: 3, borderRadius: 12,
-      backgroundColor: dark() ? "#0b0d12" : "#e6eaf2",
-      borderWidth: 1, borderColor: dark() ? "#222733" : "#d6dce8",
+      backgroundColor: dark() ? "#10131c" : "#e6eaf2",
+      borderWidth: 1, borderColor: dark() ? "#2a3042" : "#d6dce8",
       opacity: props.disabled ? 0.5 : 1,
     }}
     indicatorStyle={{
       top: 3, bottom: 3, borderRadius: 9,
-      backgroundColor: dark() ? "#202532" : "#ffffff",
-      borderWidth: 1, borderColor: dark() ? "#2e3546" : "#d8dfe9",
+      backgroundColor: dark() ? "#232a3c" : "#ffffff",
+      borderWidth: 1, borderColor: dark() ? "#39435c" : "#d8dfe9",
       boxShadow: dark() ? [{ x: 0, y: 1, blur: 2, color: "#00000040" }] : [{ x: 0, y: 1, blur: 2, color: "#131c3018" }],
     }}>
     <Each of={props.items} key={item => item.id}>{item => <Tab
@@ -522,11 +535,12 @@ export function Panel(props: { children?: JSX.Element; padding?: number; gap?: n
     borderRadius: RADIUS.surface,
     backgroundColor: colors().surface,
     borderWidth: 1,
-    borderColor: colors().border,
-    borderLeftWidth: props.accentLeft ? 3 : 1,
-    borderLeftColor: props.accentLeft ? (props.accentColor ?? colors().accent) : colors().border,
+    borderColor: cardBorder(),
     boxShadow: elevation("surface"),
-  }, props.style]}>{props.children}</View>;
+  }, props.style]}>
+    <If when={!!props.accentLeft}><View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 12, bottom: 12, width: 3, borderRadius: 2, backgroundColor: props.accentColor ?? colors().accent }} /></If>
+    {props.children}
+  </View>;
 }
 
 export function SectionLabel(props: { title: string; trailing?: string }) {
@@ -539,9 +553,9 @@ export function SectionLabel(props: { title: string; trailing?: string }) {
 export function Group(props: { children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
   return <View style={[{
     borderRadius: RADIUS.surface,
-    backgroundColor: colors().border,
+    backgroundColor: cardBorder(),
     borderWidth: 1,
-    borderColor: colors().border,
+    borderColor: cardBorder(),
     overflow: "hidden",
     gap: 1,
     boxShadow: elevation("surface"),
@@ -564,26 +578,29 @@ export function GroupRow(props: {
   testID?: string;
 }) {
   const dark = () => colorScheme() === "dark";
+  const hasSide = () => !!props.value || !!props.trailing;
   const content = () => <View android={props.onPress ? { ripple: { color: tint(colors().accent, "1a") } } : undefined} style={{
     paddingHorizontal: 16, paddingVertical: 12, minHeight: 54, gap: props.children ? 10 : 0,
     backgroundColor: colors().surface, justifyContent: "center",
   }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
       <If when={!!props.icon}>
         <View style={{
-          width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0,
-          backgroundColor: dark() ? "#1c202c" : colors().bg,
+          width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1,
+          backgroundColor: dark() ? "#232836" : colors().hover,
         }}>
           <Icon name={props.icon} size={17} color={props.iconColor ?? (props.danger ? colors().danger : colors().muted)} />
         </View>
       </If>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ fontSize: 14, fontWeight: "500", color: props.danger ? colors().danger : colors().text, numberOfLines: 2 }}>{props.title}</Text>
-        <If when={!!props.subtitle}><Text style={{ fontSize: 12, lineHeight: 17, color: colors().muted, numberOfLines: 2 }}>{props.subtitle ?? ""}</Text></If>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: "500", color: props.danger ? colors().danger : colors().text, numberOfLines: 2 }}>{props.title}</Text>
+          <If when={!!props.value}><Text style={{ fontSize: 12.5, fontWeight: "500", color: toneColor(props.valueTone ?? "muted"), numberOfLines: 1, maxWidth: 140, textOverflow: "ellipsis", flexShrink: 0 }}>{props.value ?? ""}</Text></If>
+          <If when={!!props.trailing}><View style={{ flexShrink: 0 }}>{props.trailing?.()}</View></If>
+          <If when={!!props.chevron}><Icon name="chevronRight" size={16} color={colors().faint} /></If>
+        </View>
+        <If when={!!props.subtitle}><Text style={{ fontSize: 12, lineHeight: 17, color: colors().muted, numberOfLines: hasSide() ? 1 : 2, textOverflow: hasSide() ? "ellipsis" : undefined }}>{props.subtitle ?? ""}</Text></If>
       </View>
-      <If when={!!props.value}><Text style={{ fontSize: 12.5, fontWeight: "500", color: toneColor(props.valueTone ?? "muted"), numberOfLines: 1, maxWidth: 140, textOverflow: "ellipsis", flexShrink: 0 }}>{props.value ?? ""}</Text></If>
-      <If when={!!props.trailing}><View style={{ flexShrink: 0 }}>{props.trailing?.()}</View></If>
-      <If when={!!props.chevron}><Icon name="chevronRight" size={16} color={colors().faint} /></If>
     </View>
     <If when={!!props.children}><View>{props.children}</View></If>
   </View>;
@@ -684,11 +701,11 @@ export function Field(props: {
           minHeight: 44,
           height: props.multiline ? (props.height ?? 150) : undefined,
           paddingHorizontal: 12, paddingVertical: 10,
-          borderWidth: 1, borderColor: props.error ? colors().danger : colors().border, borderRadius: RADIUS.control,
+          borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
           color: colors().text,
           fontSize: props.multiline ? 12 : 14,
           fontFamily: props.multiline ? "monospace" : undefined,
-          backgroundColor: colors().bg,
+          backgroundColor: colorScheme() === "dark" ? "#0b0d12" : "#ffffff",
           placeholderColor: colors().faint,
         }}
         focusStyle={{ borderColor: props.error ? colors().danger : colors().accent }} />
@@ -698,8 +715,8 @@ export function Field(props: {
         style={{
           flexDirection: "row", alignItems: "center", minHeight: 44,
           paddingLeft: 12, paddingRight: 2,
-          borderWidth: 1, borderColor: props.error ? colors().danger : colors().border, borderRadius: RADIUS.control,
-          backgroundColor: colors().bg,
+          borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
+          backgroundColor: colorScheme() === "dark" ? "#0b0d12" : "#ffffff",
         }}
         focusWithinStyle={{ borderColor: props.error ? colors().danger : colors().accent }}>
         <Input
@@ -742,7 +759,7 @@ export function SearchField(props: { value: string; onChange: (value: string) =>
   return <View style={{
     flexDirection: "row", alignItems: "center", minHeight: 44, gap: 8,
     paddingLeft: 12, paddingRight: props.value ? 2 : 12,
-    borderRadius: RADIUS.control, borderWidth: 1, borderColor: colors().border,
+    borderRadius: RADIUS.control, borderWidth: 1, borderColor: cardBorder(),
     backgroundColor: colors().surface,
   }} focusWithinStyle={{ borderColor: colors().accent }}>
     <Icon name="search" size={16} color={colors().faint} />

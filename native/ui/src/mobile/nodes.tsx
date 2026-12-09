@@ -21,14 +21,13 @@ import {
 import { NodeEditorBody, nodeEditorIsDirty, openNodeEditor } from "./node-editor";
 import { openGroupsManager } from "./group-editor";
 import {
-  Action, BottomSheet, confirmDialog, delayTone, Empty, Field, Group, GroupRow,
+  Action, BottomSheet, cardBorder, confirmDialog, delayTone, elevation, Empty, Field, Group, GroupRow,
   groupTypeLabel, Icon, IconButton, Label, MobileCheckbox, MoreButton, Notice,
   Panel, RADIUS, SearchField, SectionLabel, Segmented, SubpageHeader, Tag, tint,
   wideMasterDetail,
 } from "./ui";
 
 // Module-level UI state (survives appearance switches)
-const modeSheetOpen = signal(false);
 const groupPickerOpen = signal(false);
 const filterSheetOpen = signal(false);
 const addNodeSheetOpen = signal(false);
@@ -80,14 +79,6 @@ interface DisplayNode {
   isBuiltin: boolean;
   isGroup: boolean;
   editorNode?: ProxyEditorNode;
-}
-
-function modeLabel(mode?: string): string {
-  switch (mode) {
-    case "global": return tr("全局", "Global");
-    case "direct": return tr("直连", "Direct");
-    default: return tr("规则", "Rule");
-  }
 }
 
 export function openParsePreview(result: ParseResult): void {
@@ -649,27 +640,22 @@ export function Proxies() {
   const primaryTestIsFilled = () => !(wideMasterDetail() && inlineEditing());
 
   const renderListColumn = () => <View style={{ flex: 1, minHeight: 0, gap: 10 }}>
-    {/* Header: Nodes + Mode Pill + Policy Groups + Add Node */}
+    {/* Header: Nodes title + shared routing-mode Segmented + Policy Groups + Add Node */}
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-        <Text role="header" style={{ fontSize: 24, fontWeight: "600", letterSpacing: -0.5, color: colors().text, numberOfLines: 1 }}>{tr("节点", "Nodes")}</Text>
-        <Button
-          testID="nodes-mode-pill"
-          accessibilityLabel={tr("切换路由模式", "Switch routing mode")}
-          disabled={!status()?.running || mutationBusy()}
-          onPress={() => { haptic("selection"); modeSheetOpen.set(true); }}
-          style={{
-            flexDirection: "row", alignItems: "center", gap: 4,
-            minHeight: 34, paddingHorizontal: 10, borderRadius: RADIUS.pill,
-            backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border,
-          }}
-          hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-          hoverStyle={{ backgroundColor: colors().hover }}
-          activeStyle={{ opacity: 0.8 }}
-          disabledStyle={{ opacity: 0.55 }}>
-          <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors().text, numberOfLines: 1 }}>{modeLabel(status()?.mode)}</Text>
-          <Icon name="chevronDown" size={14} color={colors().muted} />
-        </Button>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+        <Text role="header" style={{ fontSize: 22, fontWeight: "600", letterSpacing: -0.4, color: colors().text, numberOfLines: 1, flexShrink: 0 }}>{tr("节点", "Nodes")}</Text>
+        <View style={{ flex: 1, minWidth: 0, maxWidth: 214 }}>
+          <Segmented
+            testIDPrefix="nodes-mode"
+            value={status()?.mode ?? "rule"}
+            disabled={!status()?.running || mutationBusy()}
+            onChange={id => void changeMode(id as "rule" | "global" | "direct")}
+            items={[
+              { id: "rule", label: tr("规则", "Rule") },
+              { id: "global", label: tr("全局", "Global") },
+              { id: "direct", label: tr("直连", "Direct") },
+            ]} />
+        </View>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
         <IconButton
@@ -731,7 +717,7 @@ export function Proxies() {
                 alignItems: "center", justifyContent: "center",
                 backgroundColor: active() ? colors().selected : colors().surface,
                 borderWidth: 1,
-                borderColor: active() ? colors().selectedBorder : colors().border,
+                borderColor: active() ? colors().selectedBorder : cardBorder(),
               }}
               hitSlop={{ top: 2, bottom: 2 }}
               hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}
@@ -749,7 +735,7 @@ export function Proxies() {
               alignItems: "center", justifyContent: "center",
               backgroundColor: isAllNodesView() ? colors().selected : colors().surface,
               borderWidth: 1,
-              borderColor: isAllNodesView() ? colors().selectedBorder : colors().border,
+              borderColor: isAllNodesView() ? colors().selectedBorder : cardBorder(),
             }}
             hitSlop={{ top: 2, bottom: 2 }}
             hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
@@ -767,7 +753,7 @@ export function Proxies() {
             style={{
               flexDirection: "row", alignItems: "center", gap: 4,
               minHeight: 40, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-              backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border,
+              backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(),
             }}
             hitSlop={{ top: 2, bottom: 2 }}
             hoverStyle={{ backgroundColor: colors().hover }}
@@ -855,13 +841,14 @@ export function Proxies() {
           text={tr(`${groupTypeLabel(selectedGroup()!.type)} · 由系统自动调度出口，单节点测速仍可用。`, `${groupTypeLabel(selectedGroup()!.type)} · Outbound is managed automatically; individual testing stays available.`)} />
       </If>
 
-      {/* Virtualized 60px Node List */}
+      {/* Virtualized 60px Node List in a card with a count footer */}
+      <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden", boxShadow: elevation("surface") }}>
       <List
         testID="node-list"
         each={filteredNodes()}
         keyExtractor={item => item.name}
         keyboardDismissMode="on-drag"
-        style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border }}
+        style={{ flex: 1, backgroundColor: colors().surface }}
         empty={<Empty
           icon={query().trim() || hasActiveFilterOrSort() ? "search" : "proxies"}
           title={!query().trim() && !hasActiveFilterOrSort() && !status()?.running && groupsIncomplete() ? tr("节点等待加载", "Nodes not loaded yet") : tr("没有匹配的节点", "No matching nodes")}
@@ -881,11 +868,11 @@ export function Proxies() {
 
           return <View style={{
             flexDirection: "row", minHeight: 60, alignItems: "center", gap: 2,
-            borderBottomWidth: 1, borderColor: colors().border,
-            borderLeftWidth: 3, borderLeftColor: isSelected() ? colors().accent : isInspected() ? colors().selectedBorder : "transparent",
+            borderBottomWidth: 1, borderColor: cardBorder(),
             backgroundColor: isSelected() ? colors().selected : isInspected() ? colors().hover : colors().surface,
             paddingRight: 4,
           }}>
+            <If when={isSelected() || isInspected()}><View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : colors().selectedBorder }} /></If>
             <Button
               testID={`node-${m().name}`}
               selected={isSelected()}
@@ -903,7 +890,7 @@ export function Proxies() {
                   void action("select", async () => { await call("proxies.select", { group: selectedGroup()?.name, member: m().name }); });
                 }
               }}
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, paddingLeft: 12, paddingRight: 6, paddingVertical: 8 }}
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, paddingLeft: 15, paddingRight: 6, paddingVertical: 8 }}
               hoverStyle={{ backgroundColor: colors().hover }}
               focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
               disabledStyle={{ opacity: status()?.running ? 0.85 : 1 }}>
@@ -911,7 +898,8 @@ export function Proxies() {
                 <MobileCheckbox checked={checked()} onChange={() => toggleBatchSelectItem(m().name)} />
               </If>
               <If when={!batchSelectMode() && !isAllNodesView()}>
-                <Icon name={isSelected() ? "circleCheck" : "circle"} selected={isSelected()} size={18} />
+                <If when={isSelected()}><Icon name="circleCheck" selected size={19} /></If>
+                <If when={!isSelected()}><View style={{ width: 19, height: 19, borderRadius: 10, borderWidth: 1.5, borderColor: colors().faint, flexShrink: 0 }} /></If>
               </If>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ fontSize: 13.5, color: colors().text, fontWeight: isSelected() ? "600" : "500", numberOfLines: 2 }}>{m().name}</Text>
@@ -953,13 +941,19 @@ export function Proxies() {
           </View>;
         }}
       </List>
+      <If when={filteredNodes().length > 0}>
+        <View style={{ height: 30, paddingHorizontal: 14, borderTopWidth: 1, borderColor: cardBorder(), justifyContent: "center", backgroundColor: colors().surface }}>
+          <Text style={{ fontSize: 11, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{tr(`显示 ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length} 项`, `Showing ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length}`)}</Text>
+        </View>
+      </If>
+      </View>
 
       {/* Batch Select Bottom Action Bar */}
       <If when={batchSelectMode()}>
         <View testID="nodes-batch-bar" style={{
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8,
           paddingHorizontal: 12, paddingVertical: 10, borderRadius: RADIUS.control,
-          backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border,
+          backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(),
         }}>
           <Label text={tr(`已选 ${batchSelectedNames().length}`, `${batchSelectedNames().length} selected`)} bold size={12.5} tabular />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -990,7 +984,7 @@ export function Proxies() {
   const renderDetailPane = () => <View testID="nodes-detail-pane" style={{
     flex: 1, minWidth: 348, minHeight: 0,
     borderRadius: RADIUS.surface, backgroundColor: colors().surface,
-    borderWidth: 1, borderColor: colors().border, overflow: "hidden",
+    borderWidth: 1, borderColor: cardBorder(), overflow: "hidden",
   }}>
     <If when={inlineEditing()}>
       <View style={{ flex: 1, minHeight: 0 }}>
@@ -1071,39 +1065,6 @@ export function Proxies() {
         </View>
       </If>
     </View>
-
-    {/* Routing Mode BottomSheet */}
-    <BottomSheet
-      testID="mode-sheet"
-      open={modeSheetOpen()}
-      onClose={() => modeSheetOpen.set(false)}
-      title={tr("路由模式", "Routing mode")}>
-      <If when={modeSheetOpen()}>
-        <Group>
-          <GroupRow
-            testID="nodes-mode-rule"
-            icon="route"
-            title={tr("规则模式", "Rule")}
-            subtitle={tr("按订阅分流规则自动路由流量", "Route traffic according to profile rules")}
-            trailing={() => <If when={(status()?.mode ?? "rule") === "rule"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-            onPress={() => { modeSheetOpen.set(false); void changeMode("rule"); }} />
-          <GroupRow
-            testID="nodes-mode-global"
-            icon="proxies"
-            title={tr("全局模式", "Global")}
-            subtitle={tr("所有流量统一走 GLOBAL 出口", "Route all traffic through GLOBAL")}
-            trailing={() => <If when={status()?.mode === "global"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-            onPress={() => { modeSheetOpen.set(false); void changeMode("global"); }} />
-          <GroupRow
-            testID="nodes-mode-direct"
-            icon="arrowUp"
-            title={tr("直连模式", "Direct")}
-            subtitle={tr("所有流量直接连接，不经过代理节点", "Connect all traffic directly")}
-            trailing={() => <If when={status()?.mode === "direct"}><Tag text={tr("当前", "Current")} tone="accent" /></If>}
-            onPress={() => { modeSheetOpen.set(false); void changeMode("direct"); }} />
-        </Group>
-      </If>
-    </BottomSheet>
 
     {/* All Groups Picker BottomSheet (includes virtual All Nodes + Batch Select + Manage Groups) */}
     <BottomSheet
