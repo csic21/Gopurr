@@ -16,7 +16,7 @@ import {
 } from "./proxy-helpers";
 import { openNodeEditor } from "./node-editor";
 import {
-  Action, BottomSheet, cardBorder, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
+  Action, BottomSheet, cardBorder, CardFrame, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
   Icon, IconButton, Label, MobileCheckbox, Notice, RADIUS, SearchField, SectionLabel,
   Segmented, SubpageHeader, Tag,
 } from "./ui";
@@ -229,6 +229,7 @@ export function GroupsManagerPage() {
       </If>
 
       <If when={managerTab() === "nodes"}>
+        <CardFrame style={{ flex: 1, minHeight: 0 }}>
         <List
           testID="manager-nodes-list"
           each={filteredNodes()}
@@ -251,6 +252,7 @@ export function GroupsManagerPage() {
               onPress={() => void openNodeEditor({ node: n(), profileId: managerProfileId(), returnTo: "groups-manager" })} />;
           }}
         </List>
+        </CardFrame>
       </If>
     </View>
   </View>;
@@ -668,6 +670,7 @@ export function GroupEditorPage() {
             }}</Each>
           </Scroll>
         </If>
+        <CardFrame radius={RADIUS.control}>
         <List
           testID="member-picker-list"
           each={filteredCandidates()}
@@ -695,6 +698,7 @@ export function GroupEditorPage() {
             </Button>;
           }}
         </List>
+        </CardFrame>
       </View>
     </BottomSheet>
   </View>;

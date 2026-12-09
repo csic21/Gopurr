@@ -14,7 +14,7 @@ import {
 import { androidCall, androidHost, haptic } from "./mobile/platform";
 import type { AppScope, AppUpdate, InstalledApp, NotificationSettings } from "./mobile/platform";
 import {
-  Action, BottomSheet, bytes, cardBorder, compact, confirmDialog, Empty, formatRateParts,
+  Action, BottomSheet, bytes, cardBorder, CardFrame, compact, confirmDialog, Empty, formatRateParts,
   formatUpdated, Group, GroupRow, Heading, Icon, IconButton, Label, Notice, Panel,
   RADIUS, SearchField, SectionLabel, Segmented, StatusPill, SubpageHeader, Tag, tint, ToastHost,
 } from "./mobile/ui";
@@ -463,6 +463,7 @@ function AppsPage() {
       <If when={scope().mode !== "all"}>
         <SearchField testID="scope-search" value={search()} onChange={value => search.set(value)} placeholder={tr("搜索应用名称或包名", "Search app name or package")} />
         <Label text={tr(`已选 ${scope().packages.length} 个应用（已选项自动置顶）`, `${scope().packages.length} apps selected (selected shown first)`)} size={12} muted />
+        <CardFrame style={{ flex: 1, minHeight: 0 }}>
         <List
           each={filtered()}
           keyExtractor={a => a.packageName}
@@ -491,6 +492,7 @@ function AppsPage() {
             </Button>;
           }}
         </List>
+        </CardFrame>
       </If>
 
       <If when={scope().mode === "all"}><View style={{ flex: 1 }} /></If>
@@ -563,6 +565,7 @@ function LogsPage() {
           { id: "error", label: tr("错误", "Error") },
         ]} />
       <If when={!!logError()}><Notice text={logError()} tone="danger" /></If>
+      <CardFrame style={{ flex: 1, minHeight: 0 }}>
       <List
         testID="logs-list"
         each={filtered()}
@@ -593,6 +596,7 @@ function LogsPage() {
           </View>;
         }}
       </List>
+      </CardFrame>
     </View>
   </View>;
 }

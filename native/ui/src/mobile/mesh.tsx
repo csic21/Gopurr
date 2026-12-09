@@ -18,6 +18,7 @@ import {
   Action,
   BottomSheet,
   cardBorder,
+  CardFrame,
   confirmDialog,
   Empty,
   Field,
@@ -1072,6 +1073,7 @@ export function MeshPage(props: { onBack: () => void }) {
             const blockedDevice = () => isBlocked(d().id);
             const meta = () => [ip() || "—", d().os, formatPathShort(d().path)].filter(Boolean).join(" · ");
             return <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+              <CardFrame radius={12}>
               <View style={{
                 flexDirection: "row", alignItems: "center", minHeight: 64,
                 borderRadius: 12, borderWidth: 1, borderColor: cardBorder(),
@@ -1101,6 +1103,7 @@ export function MeshPage(props: { onBack: () => void }) {
                   <Icon name="chevronRight" size={16} color={colors().faint} />
                 </View>
               </View>
+              </CardFrame>
   </View>;
           }}
         </List>

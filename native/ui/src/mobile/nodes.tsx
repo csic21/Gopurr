@@ -21,7 +21,7 @@ import {
 import { NodeEditorBody, nodeEditorIsDirty, openNodeEditor } from "./node-editor";
 import { openGroupsManager } from "./group-editor";
 import {
-  Action, BottomSheet, cardBorder, confirmDialog, delayTone, elevation, Empty, Field, Group, GroupRow,
+  Action, BottomSheet, cardBorder, CardFrame, confirmDialog, delayTone, elevation, Empty, Field, Group, GroupRow,
   groupTypeLabel, Icon, IconButton, Label, MobileCheckbox, MoreButton, Notice,
   Panel, RADIUS, SearchField, SectionLabel, Segmented, SubpageHeader, Tag, tint,
   wideMasterDetail,
@@ -842,6 +842,7 @@ export function Proxies() {
       </If>
 
       {/* Virtualized 60px Node List in a card with a count footer */}
+      <CardFrame style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden", boxShadow: elevation("surface") }}>
       <List
         testID="node-list"
@@ -947,6 +948,7 @@ export function Proxies() {
         </View>
       </If>
       </View>
+      </CardFrame>
 
       {/* Batch Select Bottom Action Bar */}
       <If when={batchSelectMode()}>
@@ -981,8 +983,9 @@ export function Proxies() {
   </View>;
 
   // Right pane for wide >=904px Master-Detail (1060x720)
-  const renderDetailPane = () => <View testID="nodes-detail-pane" style={{
-    flex: 1, minWidth: 348, minHeight: 0,
+  const renderDetailPane = () => <CardFrame style={{ flex: 1, minWidth: 348, minHeight: 0 }}>
+  <View testID="nodes-detail-pane" style={{
+    flex: 1, minHeight: 0,
     borderRadius: RADIUS.surface, backgroundColor: colors().surface,
     borderWidth: 1, borderColor: cardBorder(), overflow: "hidden",
   }}>
@@ -1053,7 +1056,8 @@ export function Proxies() {
         </If>
       </Scroll>
     </If>
-  </View>;
+  </View>
+  </CardFrame>;
 
   return <View style={{ flex: 1, minHeight: 0 }}>
     <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12 }}>

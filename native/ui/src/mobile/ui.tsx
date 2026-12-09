@@ -550,16 +550,40 @@ export function SectionLabel(props: { title: string; trailing?: string }) {
   </View>;
 }
 
+/**
+ * Repaints a clipped card's border with an overlay outside the clip.
+ * Cards whose rows fill them edge to edge (Group, list cards) need
+ * overflow:"hidden" to clip row corners to the card radius, but then their
+ * own border is drawn underneath the rows and clipped with them; on Android
+ * (which strokes each border side separately) that breaks the border at the
+ * rounded corners. A Panel needs neither clip nor covering child, so its
+ * border renders complete. This overlay gives clipped cards the same
+ * unclipped, uncovered 1px frame. Layout props (flex, height, margins) go
+ * on the wrapper; the clipped card inside keeps its own border as before.
+ */
+export function CardFrame(props: { children?: JSX.Element; style?: StyleProp<ViewStyle>; radius?: number }) {
+  return <View style={props.style}>
+    {props.children}
+    <View style={{
+      pointerEvents: "none",
+      position: "absolute", left: 0, top: 0, width: "100%", height: "100%",
+      borderRadius: props.radius ?? RADIUS.surface, borderWidth: 1, borderColor: cardBorder(),
+    }} />
+  </View>;
+}
+
 export function Group(props: { children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
-  return <View style={[{
-    borderRadius: RADIUS.surface,
-    backgroundColor: cardBorder(),
-    borderWidth: 1,
-    borderColor: cardBorder(),
-    overflow: "hidden",
-    gap: 1,
-    boxShadow: elevation("surface"),
-  }, props.style]}>{props.children}</View>;
+  return <CardFrame style={props.style}>
+    <View style={{
+      borderRadius: RADIUS.surface,
+      backgroundColor: cardBorder(),
+      borderWidth: 1,
+      borderColor: cardBorder(),
+      overflow: "hidden",
+      gap: 1,
+      boxShadow: elevation("surface"),
+    }}>{props.children}</View>
+  </CardFrame>;
 }
 
 export function GroupRow(props: {
