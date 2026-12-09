@@ -65,8 +65,17 @@ function tok(name: Parameters<typeof token>[0]): string {
   return typeof value === "string" && value.length === 9 && value.endsWith("ff") ? value.slice(0, 7) : value;
 }
 
-export function colors() {
-  return {
+// Memoized per appearance: bindings read colors() on every flush update
+// (e.g. a 1,000-node delay batch), and token() lookups are not free.
+// The app changes appearance only through colorScheme(), which the
+// cache key reads, so bindings still re-run on a switch.
+let cachedScheme = "";
+let cachedColors: Record<string, string> | null = null;
+export function colors(): Record<string, string> {
+  const scheme = colorScheme();
+  if (cachedColors && cachedScheme === scheme) return cachedColors;
+  cachedScheme = scheme;
+  cachedColors = {
     bg: tok("bg"),
     side: tok("side"),
     surface: tok("surface"),
@@ -94,4 +103,5 @@ export function colors() {
     primaryDarkPressed: tok("primary-dark-pressed"),
     primaryDarkForeground: tok("primary-dark-foreground"),
   };
+  return cachedColors;
 }
