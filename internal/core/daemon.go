@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,7 +64,26 @@ const ControllerVersion = 3
 
 // RunDaemon is the privileged side of the app. It is the same kernel code as
 // before, just owned by a process that can legally create TUN devices.
+// applyDaemonMemoryLimit bounds the kernel heap so a days-long core returns
+// churned pages instead of holding its high-water footprint. The limit is
+// soft and can be tuned or disabled with GOPURR_CORE_MEM_LIMIT_MB=0.
+func applyDaemonMemoryLimit() {
+	mb := 192
+	if v := strings.TrimSpace(os.Getenv("GOPURR_CORE_MEM_LIMIT_MB")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			mb = n
+		}
+	}
+	if mb > 0 {
+		debug.SetMemoryLimit(int64(mb) << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+}
+
 func RunDaemon(opts DaemonOptions) error {
+	applyDaemonMemoryLimit()
 	// mihomo resolves a relative socket path against the home directory, which
 	// is never what the caller meant.
 	if abs, err := filepath.Abs(opts.Socket); err == nil {

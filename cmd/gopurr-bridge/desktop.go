@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -31,11 +32,130 @@ import (
 type desktopProcess struct {
 	dir, socket, token string
 	cmd                *exec.Cmd
+	attached           bool  // adopted a backend started by an earlier frontend
 	exitErr            error // published by closing done
 	done               chan struct{}
 	ctx                context.Context
 	cancel             context.CancelFunc
 	stopOnce           sync.Once
+}
+
+// bundleShortVersion reads CFBundleShortVersionString from the Info.plist
+// beside the frontend executable. It returns "" when the plist is missing or
+// unreadable (unbundled/dev runs), in which case version checks are skipped.
+func bundleShortVersion(frontendPath string) string {
+	path := filepath.Clean(filepath.Join(filepath.Dir(frontendPath), "..", "Info.plist"))
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	dec := xml.NewDecoder(file)
+	wantValue := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch start.Name.Local {
+		case "key":
+			var key string
+			if err := dec.DecodeElement(&key, &start); err == nil && key == "CFBundleShortVersionString" {
+				wantValue = true
+			}
+		case "string":
+			if wantValue {
+				var value string
+				if err := dec.DecodeElement(&value, &start); err == nil {
+					return strings.TrimSpace(value)
+				}
+				return ""
+			}
+		}
+	}
+}
+
+// retireStaleBackend asks a previous version's backend to shut down gracefully
+// and waits until it stops answering, so Open can spawn the current version
+// instead of attaching across versions.
+func retireStaleBackend(sess nativehost.Session) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, _ = nativehost.Call(ctx, sess.Socket, sess.Token, "host.shutdown", nil)
+	cancel()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), time.Second)
+		body, err := nativehost.Call(pingCtx, sess.Socket, sess.Token, "host.ping", nil)
+		pingCancel()
+		if err != nil {
+			return
+		}
+		var reply struct {
+			Result struct {
+				Ready bool `json:"ready"`
+			} `json:"result"`
+		}
+		var probe struct {
+			Error *nativehost.Error `json:"error"`
+		}
+		_ = json.Unmarshal(body, &probe)
+		_ = json.Unmarshal(body, &reply)
+		if probe.Error != nil || !reply.Result.Ready {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// tryAttach reuses a backend recorded in the home session file, left running
+// when the previous frontend exited in lightweight mode. The backend accepts
+// the adoption (host.attached) only when no other live frontend owns it, and
+// then takes back parent supervision of the new frontend PID.
+func tryAttach(o struct {
+	Home           string `json:"home"`
+	Executable     string `json:"executable"`
+	Frontend       string `json:"frontend"`
+	ProductionHome bool   `json:"productionHome"`
+	FrontendTray   bool   `json:"frontendTray"`
+}, sess nativehost.Session) *desktopProcess {
+	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	b, err := nativehost.Call(pingCtx, sess.Socket, sess.Token, "host.ping", nil)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	var reply struct {
+		Result struct {
+			Ready bool `json:"ready"`
+		} `json:"result"`
+		Error *nativehost.Error `json:"error"`
+	}
+	if json.Unmarshal(b, &reply) != nil || reply.Error != nil || !reply.Result.Ready {
+		return nil
+	}
+	if sess.Version != "" && sess.Version != "dev" {
+		if bundleVersion := bundleShortVersion(o.Frontend); bundleVersion != "" && bundleVersion != "dev" && bundleVersion != sess.Version {
+			retireStaleBackend(sess)
+			return nil
+		}
+	}
+	attachParams, _ := json.Marshal(map[string]any{"pid": os.Getpid()})
+	attachCtx, attachCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	b, err = nativehost.Call(attachCtx, sess.Socket, sess.Token, "host.attached", attachParams)
+	attachCancel()
+	if err != nil {
+		return nil
+	}
+	var attachReply nativehost.Response
+	if json.Unmarshal(b, &attachReply) != nil || attachReply.Error != nil {
+		return nil
+	}
+	ctx, processCancel := context.WithCancel(context.Background())
+	return &desktopProcess{socket: sess.Socket, token: sess.Token, attached: true, done: make(chan struct{}), ctx: ctx, cancel: processCancel}
 }
 
 var desktops = struct {
@@ -56,6 +176,30 @@ func GopurrDesktopOpen(options *C.char) *C.char {
 		}
 		if options == nil || json.Unmarshal([]byte(C.GoString(options)), &o) != nil || !filepath.IsAbs(o.Home) || !filepath.IsAbs(o.Executable) || !filepath.IsAbs(o.Frontend) {
 			return failure("invalid_params", "Absolute desktop paths are required")
+		}
+		register := func(p *desktopProcess) []byte {
+			desktops.Lock()
+			defer desktops.Unlock()
+			desktops.next++
+			id := desktops.next
+			desktops.items[id] = p
+			backendPID := 0
+			if p.cmd != nil && p.cmd.Process != nil {
+				backendPID = p.cmd.Process.Pid
+			}
+			tokenFile := ""
+			if p.dir != "" {
+				tokenFile = filepath.Join(p.dir, "auth")
+			}
+			b, _ := json.Marshal(map[string]any{"handle": id, "socket": p.socket, "tokenFile": tokenFile, "backendPID": backendPID, "frontendPID": os.Getpid(), "attached": p.attached})
+			return b
+		}
+		// A backend left running by lightweight mode keeps its session record;
+		// adopt it instead of spawning a second backend for the same home.
+		if sess, err := nativehost.ReadSession(o.Home); err == nil {
+			if p := tryAttach(o, sess); p != nil {
+				return register(p)
+			}
 		}
 		if err := desktopHomeReady(o.Home); err != nil {
 			if errors.Is(err, nativehost.ErrHomeInUse) {
@@ -159,14 +303,8 @@ func GopurrDesktopOpen(options *C.char) *C.char {
 			p.stop()
 			return failure("open_failed", "Desktop backend did not become ready")
 		}
-		desktops.Lock()
-		desktops.next++
-		id := desktops.next
-		desktops.items[id] = p
-		desktops.Unlock()
 		cleanup = false
-		b, _ := json.Marshal(map[string]any{"handle": id, "socket": socket, "tokenFile": tokenFile, "backendPID": cmd.Process.Pid, "frontendPID": os.Getpid()})
-		return b
+		return register(p)
 	})
 }
 
@@ -316,6 +454,16 @@ func desktopHomeReady(home string) error {
 // or killing its core. The backend's parent monitor also retries after the
 // frontend itself exits.
 func (p *desktopProcess) stop() {
+	if p.attached {
+		// An adopted backend outlives this frontend (lightweight mode); closing
+		// the handle only drops this process's client. The backend removes its
+		// session record when it really shuts down.
+		p.stopOnce.Do(func() {
+			p.cancel()
+			close(p.done)
+		})
+		return
+	}
 	p.stopOnce.Do(func() {
 		p.cancel()
 		go func() {

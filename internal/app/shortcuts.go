@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"runtime"
 	"strings"
 
@@ -38,12 +39,13 @@ func shortcutLabel(action shortcuts.Action) string {
 // registrations outlive windows, including light-mode window destruction.
 func (a *App) ConfigureShortcuts(backend shortcuts.Backend, openWindow func()) {
 	a.shortcutManager = shortcuts.New(backend, func(action shortcuts.Action) {
-		a.RunShortcut(action, openWindow)
+		runOnMain(func() { a.RunShortcut(action, openWindow) })
 	})
 	x, err := a.shortcutManager.Prepare(a.Prefs().Shortcuts)
 	if err != nil {
 		a.shortcutError = fmt.Errorf(tr("快捷键无法启用，请检查组合是否被占用：%w"), err).Error()
 		a.notice = a.shortcutError
+		log.Printf("global shortcuts unavailable: %v", err)
 		return
 	}
 	x.Commit()

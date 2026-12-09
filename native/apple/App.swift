@@ -67,6 +67,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 self?.pollDesktopEvents()
             }
         }
+        if ProcessInfo.processInfo.environment["GOPURR_TEST_CLOSE_WINDOW"] == "1" {
+            // Test hook for automated lightweight-mode verification without
+            // synthesizing GUI input: close the window once the snapshot has
+            // had time to apply preferences.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                self?.requestWindowClose()
+            }
+        }
         return true
     }
 
@@ -202,9 +210,41 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         releaseTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, !self.windowVisible, !self.hasUnsavedDrafts else { return }
-                self.mainScene?.windows.first?.rootViewController = nil
-                self.onDesktopEvent = nil
                 self.releaseTimer = nil
+                // True lightweight mode: ask the backend to take over the tray
+                // and stay resident, then exit this frontend process entirely
+                // instead of only dropping the view. A relaunched frontend
+                // reattaches to the same backend via its session record. If
+                // the backend cannot confirm the handover, fall back to
+                // releasing just the view.
+                guard let desktop = self.desktop else {
+                    self.mainScene?.windows.first?.rootViewController = nil
+                    self.onDesktopEvent = nil
+                    return
+                }
+                desktop.dispatch("host.detach", [:]) { [weak self] result in
+                    DispatchQueue.main.async {
+                        guard let self else { exit(0) }
+                        switch result {
+                        case .success(let value):
+                            if ((value as? [String: Any])?["error"] as? [String: Any]) == nil {
+                                if self.windowVisible || self.hasUnsavedDrafts {
+                                    // The user reopened the window while the
+                                    // handover was in flight; stay attached
+                                    // instead of exiting under them.
+                                    desktop.dispatch("host.attached", ["pid": ProcessInfo.processInfo.processIdentifier]) { _ in }
+                                    return
+                                }
+                                exit(0)
+                            }
+                            self.mainScene?.windows.first?.rootViewController = nil
+                            self.onDesktopEvent = nil
+                        case .failure:
+                            self.mainScene?.windows.first?.rootViewController = nil
+                            self.onDesktopEvent = nil
+                        }
+                    }
+                }
             }
         }
     }

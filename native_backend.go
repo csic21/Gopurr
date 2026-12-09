@@ -13,8 +13,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,14 +25,35 @@ import (
 	"gopurr/internal/autostart"
 	"gopurr/internal/buildinfo"
 	"gopurr/internal/clipboard"
+	"gopurr/internal/hotkeys"
 	"gopurr/internal/instance"
 	"gopurr/internal/nativehost"
 	"gopurr/internal/patch"
 	"gopurr/internal/securefs"
 	"gopurr/internal/shell"
 	"gopurr/internal/shortcuts"
+	"gopurr/internal/trayhost"
 	"gopurr/internal/update"
 )
+
+// applyBackendMemoryLimit bounds the Go heap so long-running backends return
+// churned pages instead of holding a high-water footprint indefinitely. The
+// limit is soft (live heap may exceed it briefly) and can be tuned or disabled
+// with GOPURR_BACKEND_MEM_LIMIT_MB=0 for measurement.
+func applyBackendMemoryLimit() {
+	mb := 96
+	if v := strings.TrimSpace(os.Getenv("GOPURR_BACKEND_MEM_LIMIT_MB")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			mb = n
+		}
+	}
+	if mb > 0 {
+		debug.SetMemoryLimit(int64(mb) << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+}
 
 // runNativeBackend keeps the proven desktop business layer, privileged helpers
 // and core process, while the only window is the NSH frontend. No legacy window
@@ -38,6 +62,10 @@ func runNativeBackend(args []string) error {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return errors.New("NSH desktop backend requires macOS or Windows")
 	}
+	// The macOS tray/hotkey run loop occupies the main OS thread at the end of
+	// startup; pin this goroutine to it now.
+	trayhost.LockMainThread()
+	applyBackendMemoryLimit()
 	fs := flag.NewFlagSet("native-backend", flag.ContinueOnError)
 	home := fs.String("home", "", "private application directory")
 	socket := fs.String("socket", "", "private native socket")
@@ -97,7 +125,28 @@ func runNativeBackend(args []string) error {
 	app.ConfigureLanguages(a.Prefs())
 	update.ConfigureHTTPClient(a.UpdateProxyURL)
 	events := &nativehost.Events{}
-	show := func() { a.SetWindowVisible(true); events.Add("show", map[string]any{"page": a.NativePage()}) }
+	// Lightweight supervision: while detached, no frontend process exists and
+	// the backend owns the tray; the PID below is whichever frontend currently
+	// owns this backend (the spawner first, then each reattaching frontend).
+	var supervisionPID atomic.Int32
+	supervisionPID.Store(int32(*parent))
+	var attachedOwner atomic.Int32
+	attachedOwner.Store(int32(*parent))
+	var detached atomic.Bool
+	var frontendSpawned atomic.Bool
+	show := func() {
+		if detached.Load() {
+			// No frontend process is polling events; relaunch it and let the
+			// new process attach to this backend and show its own window.
+			if frontendSpawned.CompareAndSwap(false, true) {
+				log.Printf("lightweight: relaunching frontend")
+				go nativeRelaunch(*frontend, *home)
+			}
+			return
+		}
+		a.SetWindowVisible(true)
+		events.Add("show", map[string]any{"page": a.NativePage()})
+	}
 	importURL := func(raw string) error {
 		payload, err := a.NativeImportURL(raw)
 		if err != nil {
@@ -179,6 +228,9 @@ func runNativeBackend(args []string) error {
 			}()
 		})
 	}
+	// stopBackendTray is replaced below once the tray-menu model exists; the
+	// shutdown path calls it through this variable.
+	var stopBackendTray = func() {}
 	var shutdownWaiters []chan error
 	shutdownPending := false
 	beginShutdown := func(done chan error) {
@@ -194,6 +246,8 @@ func runNativeBackend(args []string) error {
 		a.ShutdownAsync(func(err error) {
 			shutdownPending = false
 			if err == nil {
+				a.CloseShortcuts()
+				stopBackendTray()
 				_ = homeLock.Close()
 				scheduleQuit()
 			} else {
@@ -229,6 +283,81 @@ func runNativeBackend(args []string) error {
 	}
 	_ = *frontendTray
 	trayMenu := app.NewNativeTrayMenu(func() *app.Menu { return a.TrayMenu(show) })
+	// Backend-owned tray for lightweight mode. The frontend hosts the tray
+	// while it lives; after detach this process takes over the same menu so
+	// the proxy entry point (and the Quit command inside it) survives the
+	// frontend exiting. Unsupported platforms simply log and continue.
+	var backendTrayMu sync.Mutex
+	var backendTray *trayhost.Host
+	stopBackendTray = func() {
+		backendTrayMu.Lock()
+		h := backendTray
+		backendTray = nil
+		backendTrayMu.Unlock()
+		if h != nil {
+			h.Stop()
+		}
+	}
+	handleBackendTrayAction := func(action string) {
+		switch action {
+		case "show":
+			app.RunOnMain(show)
+		case "menu":
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				items, err := trayMenu.Snapshot(ctx)
+				if err != nil {
+					log.Printf("lightweight tray menu: %v", err)
+					return
+				}
+				data, err := json.Marshal(items)
+				if err != nil {
+					return
+				}
+				backendTrayMu.Lock()
+				h := backendTray
+				backendTrayMu.Unlock()
+				if h != nil {
+					h.ShowMenu(string(data))
+				}
+			}()
+		default:
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if _, err := trayMenu.Activate(ctx, action); err != nil {
+					log.Printf("lightweight tray command %s: %v", action, err)
+				}
+			}()
+		}
+	}
+	installBackendTray := func() {
+		backendTrayMu.Lock()
+		defer backendTrayMu.Unlock()
+		if backendTray != nil {
+			return
+		}
+		// The frontend executable lives in Contents/MacOS; the tray template
+		// ships in Contents/Resources next to it.
+		icon := filepath.Join(filepath.Dir(*frontend), "..", "Resources", "TrayTemplate.png")
+		h, err := trayhost.Start(icon, handleBackendTrayAction)
+		if err != nil {
+			log.Printf("lightweight tray unavailable: %v", err)
+			return
+		}
+		backendTray = h
+		log.Printf("lightweight: backend tray installed")
+	}
+	// Global hotkeys are registered by the backend itself on macOS (Carbon on
+	// the main loop), so bindings work in lightweight mode too. Registration
+	// waits for the loop that WaitMainLoop is about to run.
+	if runtime.GOOS == "darwin" {
+		go func() {
+			<-trayhost.LoopReady()
+			a.ConfigureShortcuts(hotkeys.New(), show)
+		}()
+	}
 	var server *nativehost.Server
 	defer func() {
 		if server != nil {
@@ -295,6 +424,33 @@ func runNativeBackend(args []string) error {
 			}
 			scheduleQuit()
 			return map[string]bool{"ok": true}, nil
+		case "host.detach":
+			// The frontend is about to exit (lightweight mode). Keep this
+			// backend, its proxy state and resident services running: stop
+			// parent supervision, take over the tray, and return heap pages
+			// before the frontend disappears.
+			detached.Store(true)
+			installBackendTray()
+			debug.FreeOSMemory()
+			log.Printf("lightweight: frontend detached, backend resident")
+			return map[string]bool{"detached": true}, nil
+		case "host.attached":
+			var p struct {
+				PID int `json:"pid"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil || p.PID <= 1 {
+				return nil, errors.New("a frontend pid is required")
+			}
+			if owner := attachedOwner.Load(); owner != 0 && owner != int32(p.PID) && nativePIDAlive(int(owner)) {
+				return nil, errors.New("another frontend process owns this backend")
+			}
+			attachedOwner.Store(int32(p.PID))
+			supervisionPID.Store(int32(p.PID))
+			detached.Store(false)
+			frontendSpawned.Store(false)
+			stopBackendTray()
+			log.Printf("lightweight: frontend attached pid=%d", p.PID)
+			return map[string]bool{"ok": true}, nil
 		case "host.visible":
 			var p struct {
 				Visible bool `json:"visible"`
@@ -350,11 +506,23 @@ func runNativeBackend(args []string) error {
 	if listenErr != nil {
 		return listenErr
 	}
+	// Record this session so a frontend relaunched after lightweight exit can
+	// reattach here instead of spawning a second backend for the same home.
+	if err := nativehost.WriteSession(*home, nativehost.Session{
+		Socket: *socket, Token: token, BackendPID: os.Getpid(), FrontendPID: *parent, Version: buildinfo.Version,
+	}); err != nil {
+		log.Printf("lightweight session record: %v", err)
+	} else {
+		defer nativehost.RemoveSession(*home, os.Getpid())
+	}
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			if !nativeParentAlive(*parent) {
+			if detached.Load() {
+				continue
+			}
+			if pid := supervisionPID.Load(); pid <= 1 || !nativePIDAlive(int(pid)) {
 				requestStop()
 				return
 			}
@@ -363,12 +531,13 @@ func runNativeBackend(args []string) error {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
-	select {
-	case <-sig:
+	go func() {
+		<-sig
 		requestStop()
-		<-stopped
-	case <-stopped:
-	}
+	}()
+	// On macOS this occupies the main OS thread with the AppKit run loop that
+	// the backend tray and Carbon hotkeys need; elsewhere it waits for stop.
+	trayhost.WaitMainLoop(stopped)
 	return nil
 }
 

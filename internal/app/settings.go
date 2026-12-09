@@ -150,7 +150,7 @@ func (a *App) settingsPage(c *ui.Context) {
 				})
 				ui.Text(c, tr("内核自动运行，关窗后仍可继续代理。")).Label(tr("内核自动运行")).FontSize(11).TextColor(pal.Faint).PaddingX(4)
 				settingsGroup(c, tr("运行与更新"), func() {
-					settingsRow(c, tr("轻量模式"), tr("关窗后释放界面资源，代理继续运行"), func() {
+					settingsRow(c, tr("轻量模式"), tr("关窗后退出界面进程，代理继续运行"), func() {
 						softSwitch(c, &a.lightOn).Label(tr("轻量模式开关"))
 					})
 					hairline(c)
