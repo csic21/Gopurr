@@ -603,6 +603,7 @@ public final class SessionController {
         MAIN.post(() -> {
             JSONObject state = snapshot();
             for (Listener listener : listeners) listener.changed(state);
+            VpnTileService.requestRefresh(context);
         });
     }
 

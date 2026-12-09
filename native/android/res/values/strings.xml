@@ -3,4 +3,5 @@
     <string name="clip_process_text_label">Send to Mesh</string>
     <string name="clip_share_label">Gopurr Clipboard</string>
     <string name="clip_tile_label">Send clipboard</string>
+    <string name="vpn_tile_label">Gopurr</string>
 </resources>

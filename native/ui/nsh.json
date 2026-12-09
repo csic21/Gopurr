@@ -1,7 +1,7 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.122",
+  "version": "0.6.123",
   "build": 1,
   "icon": "assets/icon-master.png",
   "statusBar": {

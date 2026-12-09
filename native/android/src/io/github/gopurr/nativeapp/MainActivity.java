@@ -24,12 +24,14 @@ public final class MainActivity extends Activity {
     private int nextPermissionCode = 1024;
     private SessionController.Listener listener;
     private boolean resumed;
+    private boolean pendingTileConnect;
     private String pendingPage;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         controller = SessionController.get(this);
+        pendingTileConnect = getIntent() != null && getIntent().getBooleanExtra("tileConnect", false);
         if (state != null) {
             int[] codes = state.getIntArray("permissionCodes");
             long[] tickets = state.getLongArray("permissionTickets");
@@ -155,6 +157,15 @@ public final class MainActivity extends Activity {
         } catch (Exception error) { showFailure(SessionController.message(error)); }
     }
 
+    // QS tile connect request: run once resumed so the session listener can
+    // present the system VPN permission dialog from the foreground.
+    private void maybeConnectFromTile() {
+        if (!pendingTileConnect || controller == null) return;
+        pendingTileConnect = false;
+        String phase = controller.snapshot().optString("phase");
+        if (phase.equals("idle") || phase.equals("failed")) controller.connect();
+    }
+
     private void presentPermission(JSONObject state) {
         long ticket = state.optLong("generation");
         boolean waiting = state.optString("phase").equals("awaitingPermission");
@@ -251,6 +262,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        maybeConnectFromTile();
         if (actions != null) { actions.applyAppearance(); actions.refreshNotifications(); }
         if (updates != null) updates.refreshPermission();
         // The SDK publishes its active lifecycle after Activity.onResume.
@@ -275,6 +287,8 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        pendingTileConnect = intent.getBooleanExtra("tileConnect", false);
+        if (resumed) getWindow().getDecorView().post(this::maybeConnectFromTile);
         String page = intent.getStringExtra("page");
         if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) {
             pendingPage = page;
