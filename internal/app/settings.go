@@ -26,6 +26,9 @@ type settingsState struct {
 	autoLaunchOn    bool
 	silentStartOn   bool
 	closeOnSwitchOn bool
+	autoFallbackOn  bool
+	autoFallbackIdx int
+	mcpOn           bool
 
 	mixedPortDraft string
 	unifiedOn      bool
@@ -67,6 +70,9 @@ func (a *App) syncGeneralSettings(p Prefs) {
 	a.autoIdx = autoUpdateIndex(p.AutoUpdateHours)
 	a.proxyStartupIdx = proxyStartupIndex(p.SystemProxyStartup)
 	a.autoLaunchOn, a.silentStartOn, a.closeOnSwitchOn = p.AutoLaunch, p.SilentStart, p.CloseOnSwitch
+	a.autoFallbackOn = p.AutoFallback
+	a.autoFallbackIdx = fallbackCheckIndex(p.AutoFallbackCheckSeconds)
+	a.mcpOn = p.MCPEnabled
 }
 
 func (a *App) resetNetworkDraft() {
@@ -139,6 +145,18 @@ func (a *App) settingsPage(c *ui.Context) {
 					settingsRow(c, tr("切换节点时断开原连接"), tr("立即保存；只断开经过该策略组的连接"), func() {
 						softSwitch(c, &a.closeOnSwitchOn).Label(tr("切换节点时断开原连接开关"))
 					})
+					hairline(c)
+					settingsRow(c, tr("节点不可达时自动回退"), tr("定期检测当前手动节点；连接不上时回退到上一个可用节点"), func() {
+						softSwitch(c, &a.autoFallbackOn).Label(tr("节点不可达时自动回退开关"))
+					})
+					hairline(c)
+					settingsRow(c, tr("自动回退检测间隔"), tr("检测当前节点是否还可用"), func() {
+						softSegmented(c, &a.autoFallbackIdx, tr("15 秒"), tr("30 秒"), tr("60 秒"), tr("120 秒")).
+							Label(tr("自动回退检测间隔")).Disabled(!a.autoFallbackOn)
+					})
+					if ev := a.fbLastEventSummary(); ev != "" {
+						ui.Text(c, tr("最近回退：")+ev).FillWidth().Padding(0, 16, 12).FontSize(11).TextColor(pal.Faint)
+					}
 				})
 				settingsGroup(c, tr("快捷操作"), func() {
 					settingsRow(c, tr("全局快捷键"), tr("在其他应用中显示窗口、切换代理与路由模式"), func() {
@@ -177,6 +195,13 @@ func (a *App) settingsPage(c *ui.Context) {
 							a.remoteTokenVisible = false
 						})
 					})
+					hairline(c)
+					settingsRow(c, tr("AI 工具接口（MCP）"), tr("允许本机 AI 助手通过 MCP 查看状态、切换节点与开关网络；使用 `Gopurr --mcp` 启动"), func() {
+						softSwitch(c, &a.mcpOn).Label(tr("AI 工具接口开关"))
+					})
+					if errText := a.mcpBridgeError(); errText != "" {
+						ui.Text(c, tr("MCP 桥接启动失败：")+errText).FillWidth().Padding(0, 16, 12).FontSize(11).TextColor(pal.Danger)
+					}
 					hairline(c)
 					settingsRow(c, tr("混合代理端口"), tr("HTTP 与 SOCKS 共用，范围 1–65535"), func() {
 						ui.TextInput(c, &a.mixedPortDraft).Width(112).Placeholder("7890").Label(tr("编辑混合代理端口")).
@@ -310,7 +335,10 @@ func (a *App) reconcileSettings() {
 	startupChanged := a.autoLaunchOn != last.AutoLaunch
 	silentChanged := a.silentStartOn != last.SilentStart
 	cleanupChanged := a.closeOnSwitchOn != last.CloseOnSwitch
-	if languageChanged || startupChanged || silentChanged || cleanupChanged || appearanceChanged || dockChanged || lightChanged || delayChanged || autoChanged || restoreChanged {
+	fallbackChanged := a.autoFallbackOn != last.AutoFallback
+	fallbackIntervalChanged := a.autoFallbackIdx != fallbackCheckIndex(last.AutoFallbackCheckSeconds)
+	mcpChanged := a.mcpOn != last.MCPEnabled
+	if languageChanged || startupChanged || silentChanged || cleanupChanged || fallbackChanged || fallbackIntervalChanged || mcpChanged || appearanceChanged || dockChanged || lightChanged || delayChanged || autoChanged || restoreChanged {
 		err := a.changePrefs(func(p *Prefs) {
 			if startupChanged {
 				p.AutoLaunch = a.autoLaunchOn
@@ -320,6 +348,15 @@ func (a *App) reconcileSettings() {
 			}
 			if cleanupChanged {
 				p.CloseOnSwitch = a.closeOnSwitchOn
+			}
+			if fallbackChanged {
+				p.AutoFallback = a.autoFallbackOn
+			}
+			if fallbackIntervalChanged && a.autoFallbackIdx >= 0 && a.autoFallbackIdx < len(fallbackCheckOptions) {
+				p.AutoFallbackCheckSeconds = fallbackCheckOptions[a.autoFallbackIdx]
+			}
+			if mcpChanged {
+				p.MCPEnabled = a.mcpOn
 			}
 			if languageChanged && a.languageIdx >= 0 && a.languageIdx < len(languages) {
 				p.Language = languages[a.languageIdx]

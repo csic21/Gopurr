@@ -2102,5 +2102,20 @@
   "已接收来自 %s 的文本（%s）": "Applied from %s: text (%s)",
   "收到来自 %s 的图片（%s，待复制）": "From %s: image (%s) ready to copy",
   "收到来自 %s 的文本（%s，待复制）": "From %s: text (%s) ready to copy",
-  "无法读取该文件，请在系统设置的隐私与安全性中允许 Gopurr 访问此文件夹": "Can't read this file. Allow Gopurr to access the folder in System Settings > Privacy & Security"
+  "无法读取该文件，请在系统设置的隐私与安全性中允许 Gopurr 访问此文件夹": "Can't read this file. Allow Gopurr to access the folder in System Settings > Privacy & Security",
+  "自动回退检测间隔须在 10–300 秒之间": "Fallback check interval must be between 10 and 300 seconds",
+  "节点不可达时自动回退": "Fall back when a node is unreachable",
+  "定期检测当前手动节点；连接不上时回退到上一个可用节点": "Periodically check the selected node; revert to the previous working node when it stops responding",
+  "节点不可达时自动回退开关": "Auto-fallback switch",
+  "自动回退检测间隔": "Fallback check interval",
+  "检测当前节点是否还可用": "How often the current node is checked",
+  "15 秒": "15 sec",
+  "60 秒": "60 sec",
+  "120 秒": "120 sec",
+  "最近回退：": "Last fallback: ",
+  "节点不可达，已自动回退到 %s": "Node unreachable; automatically fell back to %s",
+  "AI 工具接口（MCP）": "AI tools (MCP)",
+  "允许本机 AI 助手通过 MCP 查看状态、切换节点与开关网络；使用 `Gopurr --mcp` 启动": "Let local AI assistants check status, switch proxies and toggle networking via MCP; launch with `Gopurr --mcp`",
+  "AI 工具接口开关": "AI tools (MCP) switch",
+  "MCP 桥接启动失败：": "MCP bridge failed to start: "
 }

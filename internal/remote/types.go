@@ -24,6 +24,10 @@ type Status struct {
 	Proxies              int     `json:"proxies"`
 	Notice               string  `json:"notice,omitempty"`
 	Error                string  `json:"error,omitempty"`
+	// AutoFallback mirrors the desktop node's auto-fallback switch, and
+	// AutoFallbackEvent summarizes the most recent automatic revert.
+	AutoFallback      bool   `json:"autoFallback"`
+	AutoFallbackEvent string `json:"autoFallbackEvent,omitempty"`
 }
 
 type Traffic struct {

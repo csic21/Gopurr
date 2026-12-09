@@ -55,6 +55,8 @@ func (h webHost) Status(ctx context.Context) (remote.Status, error) {
 		s.Mode = a.modeToken
 		s.SystemProxy = a.sysApplied
 		s.Tun = a.tunOn
+		s.AutoFallback = a.Prefs().AutoFallback
+		s.AutoFallbackEvent = a.fbLastEventSummary()
 		s.Notice = a.notice
 		s.Busy = busyNetwork(a)
 		if text := a.sysErrText(); text != "" {
@@ -337,6 +339,25 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+	// Mirror the measurements into the desktop delay cache so the proxies
+	// page (and auto-fallback bookkeeping) sees remote/MCP tests too.
+	a.bmu.Lock()
+	if a.delays == nil {
+		a.delays = map[string]uint16{}
+	}
+	if a.delayErrors == nil {
+		a.delayErrors = map[string]string{}
+	}
+	for name, res := range results {
+		if res.Error != "" {
+			a.delays[name] = 0
+			a.delayErrors[name] = res.Error
+		} else {
+			a.delays[name] = uint16(res.Delay)
+			delete(a.delayErrors, name)
+		}
+	}
+	a.bmu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return results, err
 	}
@@ -389,6 +410,13 @@ func uniqueNodeNames(names []string, groups map[string]bool) []string {
 // webSelect mirrors the desktop action without blocking the UI thread on the
 // controller request or on closing each previous connection.
 func (a *App) webSelect(group, member string) error {
+	return a.webSelectInternal(group, member, false)
+}
+
+// webSelectInternal records the previous selection for auto-fallback and,
+// for user-initiated switches, verifies the new node afterwards. Fallback
+// switches skip verification (their candidate already passed its probe).
+func (a *App) webSelectInternal(group, member string, fromFallback bool) error {
 	a.proxySelectionActive.Add(1)
 	defer a.proxySelectionActive.Add(-1)
 	a.proxySelectionMu.Lock()
@@ -400,14 +428,25 @@ func (a *App) webSelect(group, member string) error {
 		return errors.New(tr("网络操作进行中，请稍后重试"))
 	}
 	changed := true
+	previous := ""
 	for _, item := range a.k.Groups() {
 		if item.Name == group {
+			previous = item.Now
 			changed = item.Now != member
 			break
 		}
 	}
 	if err := a.k.Select(group, member); err != nil {
 		return err
+	}
+	if changed {
+		if fromFallback {
+			// The previous member just failed its probe; remembering it as
+			// a fallback target would only re-test a dead node next time.
+			a.fbRecordSelection(group, "", member)
+		} else {
+			a.fbRecordSelection(group, previous, member)
+		}
 	}
 	var snapshotErr, closeErr error
 	failed := 0
@@ -443,6 +482,9 @@ func (a *App) webSelect(group, member string) error {
 		a.connFetched = time.Time{}
 		a.invalidate()
 	})
+	if changed && !fromFallback {
+		go a.verifySelection(group, member)
+	}
 	return nil
 }
 

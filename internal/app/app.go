@@ -200,6 +200,9 @@ type App struct {
 	groupsRevCache   groupsRevisionCache
 	networkState
 	remoteSettingsState
+
+	fb        autoFallbackState
+	mcpBridge mcpBridgeState
 }
 
 // New builds the app with a built-in demo profile so the first launch does
@@ -479,6 +482,7 @@ func (a *App) stopBackgroundLoops() {
 	if stop != nil {
 		stop()
 	}
+	a.stopMCPBridge()
 	a.ticking = false
 }
 
@@ -492,6 +496,7 @@ func (a *App) StartBackground() {
 		a.ticking = true
 		go a.sampleLoop(bgCtx)
 		go a.kernelHealthLoop(bgCtx)
+		go a.autoFallbackLoop(bgCtx)
 	}
 	if !a.booted {
 		a.booted = true
@@ -541,6 +546,9 @@ func (a *App) StartBackground() {
 			}
 		}
 		go a.startRemoteAtBoot()
+		if a.Prefs().MCPEnabled {
+			go a.reconcileMCPBridge(a.Prefs())
+		}
 		// Smoke-test hook: measure a group without a human clicking.
 		if os.Getenv("GOPURR_TEST_DELAY") == "1" {
 			go func() {

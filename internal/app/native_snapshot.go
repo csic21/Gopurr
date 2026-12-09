@@ -401,7 +401,7 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 	revisions := map[string]string{}
 	var unchanged []string
 	v, err := nativeMain(ctx, func() (any, error) {
-		status := remote.Status{Version: buildinfo.Version, Mode: a.modeToken, SystemProxy: a.sysApplied, Tun: a.tunOn, Notice: a.notice, Busy: busyNetwork(a), SystemProxyAvailable: systemProxyAvailable()}
+		status := remote.Status{Version: buildinfo.Version, Mode: a.modeToken, SystemProxy: a.sysApplied, Tun: a.tunOn, AutoFallback: a.Prefs().AutoFallback, AutoFallbackEvent: a.fbLastEventSummary(), Notice: a.notice, Busy: busyNetwork(a), SystemProxyAvailable: systemProxyAvailable()}
 		status.Error = a.sysErrText()
 		if status.Error == "" {
 			status.Error = a.tunErrText()
@@ -568,9 +568,11 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 				out["clipboard"] = a.clipboard.Status()
 			}
 		}
+		out["autoFallback"] = a.fbSnapshot()
 		if page == "settings" || page == "" {
 			steps, running := a.diagnosticSnapshot()
 			out["diagnostics"] = map[string]any{"steps": nativeJSON(steps), "running": running, "url": a.diagURL, "error": a.diagError}
+			out["mcp"] = map[string]any{"enabled": a.Prefs().MCPEnabled, "error": a.mcpBridgeError()}
 			cfg := a.remoteConfigSnapshot()
 			hasToken := cfg.Token != ""
 			cfg.Token = ""

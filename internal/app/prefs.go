@@ -51,20 +51,33 @@ type Prefs struct {
 	TestURL         string `json:"testURL"`
 	TestTimeoutMS   int    `json:"testTimeoutMS"`
 	TestConcurrency int    `json:"testConcurrency"`
+	// AutoFallback reverts a manual (Selector) group to its previous working
+	// member when the current node stops answering latency probes. It is
+	// opt-in: a pinned node normally stays pinned.
+	AutoFallback bool `json:"autoFallback"`
+	// AutoFallbackCheckSeconds is the watchdog probe interval for the
+	// current selection of each manual group.
+	AutoFallbackCheckSeconds int `json:"autoFallbackCheckSeconds"`
+	// MCPEnabled starts the private local bridge that lets the `--mcp`
+	// stdio server drive this app's model (system proxy, TUN, settings).
+	// Without it the MCP server can still use the kernel controller
+	// directly for node/mode/delay operations.
+	MCPEnabled bool `json:"mcpEnabled"`
 }
 
 func defaultPrefs() Prefs {
 	return Prefs{
-		CheckAppUpdates:    true,
-		CloseOnSwitch:      true,
-		SystemProxyStartup: proxyStartupLast,
-		Appearance:         AppearanceSystem,
-		Language:           LanguageSystem,
-		DockVisibility:     DockShown,
-		LightDelay:         60,
-		TestURL:            "https://www.gstatic.com/generate_204",
-		TestTimeoutMS:      6000,
-		TestConcurrency:    8,
+		CheckAppUpdates:          true,
+		CloseOnSwitch:            true,
+		SystemProxyStartup:       proxyStartupLast,
+		Appearance:               AppearanceSystem,
+		Language:                 LanguageSystem,
+		DockVisibility:           DockShown,
+		LightDelay:               60,
+		TestURL:                  "https://www.gstatic.com/generate_204",
+		TestTimeoutMS:            6000,
+		TestConcurrency:          8,
+		AutoFallbackCheckSeconds: 30,
 	}
 }
 
@@ -109,6 +122,10 @@ func (a *App) loadPrefs() {
 	if p.TestConcurrency < 1 || p.TestConcurrency > 32 {
 		p.TestConcurrency = defaultPrefs().TestConcurrency
 	}
+	if p.AutoFallbackCheckSeconds <= 0 {
+		p.AutoFallbackCheckSeconds = defaultPrefs().AutoFallbackCheckSeconds
+	}
+	p.AutoFallbackCheckSeconds = clampInt(p.AutoFallbackCheckSeconds, 10, 300)
 	// Invalid bindings from an edited or older preference file must not stop
 	// the application from opening its settings.
 	if _, err := p.Shortcuts.Normalized(); err != nil {
@@ -175,6 +192,9 @@ func (a *App) changePrefs(edit func(*Prefs)) error {
 	hook := a.prefsHook
 	a.pmu.Unlock()
 
+	// The MCP bridge follows the saved preference; starting/stopping it is
+	// idempotent and must not fail a preferences save that already landed.
+	a.reconcileMCPBridge(p)
 	if hook != nil {
 		hook(p)
 	}
@@ -208,7 +228,21 @@ func normalizePrefs(p Prefs) Prefs {
 	if p.TestConcurrency == 0 {
 		p.TestConcurrency = d.TestConcurrency
 	}
+	if p.AutoFallbackCheckSeconds == 0 {
+		p.AutoFallbackCheckSeconds = d.AutoFallbackCheckSeconds
+	}
+	p.AutoFallbackCheckSeconds = clampInt(p.AutoFallbackCheckSeconds, 10, 300)
 	return p
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func validatePrefs(p Prefs) error {
@@ -226,6 +260,9 @@ func validatePrefs(p Prefs) error {
 	}
 	if p.AutoUpdateHours < 0 {
 		return fmt.Errorf("%s", tr("订阅更新间隔不能为负数"))
+	}
+	if p.AutoFallbackCheckSeconds < 10 || p.AutoFallbackCheckSeconds > 300 {
+		return fmt.Errorf("%s", tr("自动回退检测间隔须在 10–300 秒之间"))
 	}
 	return validateTestSettings(p.TestURL, p.TestTimeoutMS, p.TestConcurrency)
 }

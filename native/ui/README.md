@@ -112,6 +112,7 @@ Run the real native AppKit renderer (one instance at a time):
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopEmptyPreview.tsx --target macos < native/ui/desktop-empty.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-tabs.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-more.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-fallback.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-rules-tabs.steps.js
 ```
 

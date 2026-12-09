@@ -76,6 +76,15 @@ func main() {
 		}
 		return
 	}
+	// MCP stdio server for AI agents: no window, no kernel spawn; it talks
+	// to the running desktop bridge or, failing that, the kernel socket.
+	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+		if err := runMCP(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "gopurr mcp: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--native-backend" {
 		if err := runNativeBackend(os.Args[2:]); err != nil {
 			if errors.Is(err, nativehost.ErrHomeInUse) {
