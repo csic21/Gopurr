@@ -300,7 +300,6 @@
   "内核就绪后，将系统网络请求交给 Gopurr": "Route system traffic through Gopurr when the core is ready",
   "轻量模式": "Lightweight Mode",
   "关窗后释放界面资源，代理继续运行": "Release UI resources after closing; keep proxying",
-  "关窗后退出界面进程，代理继续运行": "Exit the interface process after closing; the proxy keeps running",
   "轻量模式开关": "Lightweight Mode",
   "界面释放等待": "Release UI After",
   "仅轻量模式开启时生效": "Only applies in Lightweight Mode",

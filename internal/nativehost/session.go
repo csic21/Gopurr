@@ -11,10 +11,12 @@ import (
 )
 
 // SessionFileName records the running desktop backend inside the private data
-// directory so a later frontend process can reattach to it after the original
-// frontend exited in lightweight mode. The token is a session credential: the
-// file must stay private (0600 inside the 0700 data directory) and a reader
-// still has to prove it against the backend before it is trusted.
+// directory. Lightweight mode no longer exits the frontend or reattaches (see
+// 0.6.112), so current backends never write this record; it is read only to
+// retire a backend left resident by releases up to 0.6.111 on upgrade. The
+// token is a session credential: the file must stay private (0600 inside the
+// 0700 data directory) and a reader still has to prove it against the backend
+// before it is trusted.
 const SessionFileName = "native-session.json"
 
 type Session struct {
@@ -41,7 +43,7 @@ func WriteSession(home string, s Session) error {
 
 // ReadSession loads and validates the session record for home. A missing or
 // malformed record is reported as not-exist so callers fall back to spawning a
-// fresh backend.
+// fresh backend. Callers must still ping the socket before trusting it.
 func ReadSession(home string) (Session, error) {
 	path := SessionPath(home)
 	info, err := os.Lstat(path)

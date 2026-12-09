@@ -1,6 +1,6 @@
 //go:build !darwin || !cgo || ios
 
-package trayhost
+package mainloop
 
 var loopReadyCh = func() chan struct{} {
 	ch := make(chan struct{})
@@ -11,9 +11,3 @@ var loopReadyCh = func() chan struct{} {
 func lockMainThread() {}
 
 func waitMainLoop(stopped <-chan struct{}) { <-stopped }
-
-func (h *Host) install() error { return ErrUnsupported }
-
-func (h *Host) showMenu(string) {}
-
-func (h *Host) remove() {}

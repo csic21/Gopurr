@@ -32,7 +32,6 @@ import (
 type desktopProcess struct {
 	dir, socket, token string
 	cmd                *exec.Cmd
-	attached           bool  // adopted a backend started by an earlier frontend
 	exitErr            error // published by closing done
 	done               chan struct{}
 	ctx                context.Context
@@ -111,22 +110,28 @@ func retireStaleBackend(sess nativehost.Session) {
 	}
 }
 
-// tryAttach reuses a backend recorded in the home session file, left running
-// when the previous frontend exited in lightweight mode. The backend accepts
-// the adoption (host.attached) only when no other live frontend owns it, and
-// then takes back parent supervision of the new frontend PID.
-func tryAttach(o struct {
-	Home           string `json:"home"`
-	Executable     string `json:"executable"`
-	Frontend       string `json:"frontend"`
-	ProductionHome bool   `json:"productionHome"`
-	FrontendTray   bool   `json:"frontendTray"`
-}, sess nativehost.Session) *desktopProcess {
+// retireRecordedBackend retires a backend left resident by releases up to
+// 0.6.111, whose frontend exited in lightweight mode instead of staying
+// alive as the tray owner. Current backends never write a session record
+// and never detach, so any record found here belongs to that older design:
+// when it names a previous app version and still answers ping, ask it to
+// shut down and wait for the home lock to free, then let Open spawn the
+// current backend. A record for the current version (or a dead socket) is
+// left alone; Open's home-lock preflight then reports already_running or
+// proceeds exactly as it did before lightweight handover existed.
+func retireRecordedBackend(home, frontend string, sess nativehost.Session) {
+	if sess.Version == "" || sess.Version == "dev" {
+		return
+	}
+	bundleVersion := bundleShortVersion(frontend)
+	if bundleVersion == "" || bundleVersion == "dev" || bundleVersion == sess.Version {
+		return
+	}
 	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	b, err := nativehost.Call(pingCtx, sess.Socket, sess.Token, "host.ping", nil)
 	cancel()
 	if err != nil {
-		return nil
+		return
 	}
 	var reply struct {
 		Result struct {
@@ -135,27 +140,10 @@ func tryAttach(o struct {
 		Error *nativehost.Error `json:"error"`
 	}
 	if json.Unmarshal(b, &reply) != nil || reply.Error != nil || !reply.Result.Ready {
-		return nil
+		return
 	}
-	if sess.Version != "" && sess.Version != "dev" {
-		if bundleVersion := bundleShortVersion(o.Frontend); bundleVersion != "" && bundleVersion != "dev" && bundleVersion != sess.Version {
-			retireStaleBackend(sess)
-			return nil
-		}
-	}
-	attachParams, _ := json.Marshal(map[string]any{"pid": os.Getpid()})
-	attachCtx, attachCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	b, err = nativehost.Call(attachCtx, sess.Socket, sess.Token, "host.attached", attachParams)
-	attachCancel()
-	if err != nil {
-		return nil
-	}
-	var attachReply nativehost.Response
-	if json.Unmarshal(b, &attachReply) != nil || attachReply.Error != nil {
-		return nil
-	}
-	ctx, processCancel := context.WithCancel(context.Background())
-	return &desktopProcess{socket: sess.Socket, token: sess.Token, attached: true, done: make(chan struct{}), ctx: ctx, cancel: processCancel}
+	retireStaleBackend(sess)
+	nativehost.RemoveSession(home, sess.BackendPID)
 }
 
 var desktops = struct {
@@ -191,15 +179,14 @@ func GopurrDesktopOpen(options *C.char) *C.char {
 			if p.dir != "" {
 				tokenFile = filepath.Join(p.dir, "auth")
 			}
-			b, _ := json.Marshal(map[string]any{"handle": id, "socket": p.socket, "tokenFile": tokenFile, "backendPID": backendPID, "frontendPID": os.Getpid(), "attached": p.attached})
+			b, _ := json.Marshal(map[string]any{"handle": id, "socket": p.socket, "tokenFile": tokenFile, "backendPID": backendPID, "frontendPID": os.Getpid()})
 			return b
 		}
-		// A backend left running by lightweight mode keeps its session record;
-		// adopt it instead of spawning a second backend for the same home.
+		// A backend left running by the pre-0.6.112 lightweight handover
+		// keeps its session record; retire that previous version first so
+		// the spawn below can take the home lock.
 		if sess, err := nativehost.ReadSession(o.Home); err == nil {
-			if p := tryAttach(o, sess); p != nil {
-				return register(p)
-			}
+			retireRecordedBackend(o.Home, o.Frontend, sess)
 		}
 		if err := desktopHomeReady(o.Home); err != nil {
 			if errors.Is(err, nativehost.ErrHomeInUse) {
@@ -449,24 +436,17 @@ func desktopHomeReady(home string) error {
 }
 
 // stop cancels client reads, then requests the same graceful cleanup as Quit.
-// Startup timeout must not SIGKILL a helper that may already own an OS proxy.
-// If restoration is temporarily unavailable, retry without deleting its token
-// or killing its core. The backend's parent monitor also retries after the
-// frontend itself exits.
+// The graceful loop is bounded: a helper that ignores shutdown (hung startup,
+// or parked waiting for a frontend that has already been replaced) is killed
+// after the grace period so it cannot overlap its replacement indefinitely.
+// A replacement backend re-adopts proxy state on startup, so terminating the
+// superseded child we spawned is safer than leaving two backends resident.
 func (p *desktopProcess) stop() {
-	if p.attached {
-		// An adopted backend outlives this frontend (lightweight mode); closing
-		// the handle only drops this process's client. The backend removes its
-		// session record when it really shuts down.
-		p.stopOnce.Do(func() {
-			p.cancel()
-			close(p.done)
-		})
-		return
-	}
 	p.stopOnce.Do(func() {
 		p.cancel()
 		go func() {
+			deadline := time.Now().Add(20 * time.Second)
+			killed := false
 			for {
 				select {
 				case <-p.done:
@@ -486,6 +466,11 @@ func (p *desktopProcess) stop() {
 					// Handles startup before the socket is listening. The
 					// backend subscribes to SIGINT before entering its loop.
 					_ = p.cmd.Process.Signal(os.Interrupt)
+				}
+				if !killed && time.Now().After(deadline) && p.cmd != nil && p.cmd.Process != nil {
+					killed = true
+					fmt.Fprintf(os.Stderr, "desktop bridge: helper pid %d ignored shutdown for 20s; terminating\n", p.cmd.Process.Pid)
+					_ = p.cmd.Process.Kill()
 				}
 				select {
 				case <-p.done:

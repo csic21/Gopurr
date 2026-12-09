@@ -201,10 +201,13 @@ export function Section(p: { title: string; subtitle?: string }) {
   </Row>;
 }
 
+// autoComplete="off" on every desktop input below: node passwords/UUIDs and
+// the remote token are not web credentials, and macOS otherwise launches its
+// Safari autofill helper for any editable field.
 export function Field(p: { accessibilityLabel?: string; label?: string; value: string; onChange: (value: string) => void; placeholder?: string; multiline?: boolean; height?: number; readonly?: boolean; secret?: boolean; testID?: string }) {
   return <View style={{ gap: 6 }}>
     <If when={!!p.label}><Text style={{ fontSize: TYPE.secondary, fontWeight: "600", color: colors().muted }}>{p.label ?? ""}</Text></If>
-    <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} multiline={p.multiline} readonly={p.readonly} masked={p.secret} autoCorrect={false} autoCapitalize="none"
+    <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} multiline={p.multiline} readonly={p.readonly} masked={p.secret} autoComplete="off" autoCorrect={false} autoCapitalize="none"
       style={{ height: p.height ?? (p.multiline ? 150 : 32), minHeight: 32, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, color: colors().text, placeholderColor: colors().faint, fontSize: p.multiline ? TYPE.mono : TYPE.body, fontFamily: p.multiline ? "monospace" : "system-ui", ...MOTION }}
       focusStyle={{ borderColor: colors().accent, backgroundColor: colors().surface, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1f") }] }} />
   </View>;
@@ -214,7 +217,7 @@ export function SearchField(p: { value: string; onChange: (value: string) => voi
   return <View style={{ height: 32, minHeight: 32, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 10, paddingRight: 4, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, ...MOTION, ...p.style }}
     focusWithinStyle={{ borderColor: colors().accent, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1c") }] }}>
     <Icon name="search" size={14} color={colors().faint} />
-    <Input testID={p.testID} accessibilityLabel={p.label ?? p.placeholder} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} autoCorrect={false} autoCapitalize="none" style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 12.5 }} />
+    <Input testID={p.testID} accessibilityLabel={p.label ?? p.placeholder} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} autoComplete="off" autoCorrect={false} autoCapitalize="none" style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 12.5 }} />
     <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ cursor: "pointer", width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
   </View>;
 }
@@ -350,7 +353,7 @@ export function SecretField(p: { label?: string; value: string; onChange: (value
     <If when={!!p.label}><Text style={{ fontSize: TYPE.secondary, fontWeight: "600", color: colors().muted }}>{p.label ?? ""}</Text></If>
     <View style={{ height: 32, minHeight: 32, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 10, paddingRight: 3, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, ...MOTION }}
       focusWithinStyle={{ borderColor: colors().accent, backgroundColor: colors().surface, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1f") }] }}>
-      <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} masked={!revealed()} autoCorrect={false} autoCapitalize="none"
+      <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} masked={!revealed()} autoComplete="off" autoCorrect={false} autoCapitalize="none"
         style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: TYPE.body, fontFamily: "system-ui" }} />
       <Button testID={p.testID ? `${p.testID}-toggle` : undefined} accessibilityLabel={revealed() ? tr("隐藏内容", "Hide value") : tr("显示内容", "Show value")} onPress={() => revealed.set(!revealed())}
         style={{ cursor: "pointer", width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }}

@@ -24,21 +24,6 @@ func nativeParentAlive(pid int) bool {
 	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
 }
 
-// nativePIDAlive reports whether any process with pid exists, without the
-// parent relationship check. See the unix implementation.
-func nativePIDAlive(pid int) bool {
-	if pid <= 1 {
-		return false
-	}
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(h)
-	state, err := windows.WaitForSingleObject(h, 0)
-	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
-}
-
 // Windows replaces files in the installation directory while they are mapped.
 // Start the new frontend and let it wait until this helper exits.
 func nativeRelaunch(frontend, home string) {

@@ -1,8 +1,8 @@
 // Package hotkeys implements shortcuts.Backend with operating-system global
 // hotkeys. The macOS implementation registers Carbon hotkeys on the backend
-// process's main event loop (see internal/trayhost), so bindings keep working
-// while no frontend window process exists. Other platforms return errors and
-// the caller leaves bindings unregistered.
+// process's main event loop (see internal/mainloop), so bindings keep working
+// while the window is closed or released in lightweight mode. Other platforms
+// return errors and the caller leaves bindings unregistered.
 package hotkeys
 
 import (
