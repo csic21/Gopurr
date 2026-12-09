@@ -6,10 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -29,6 +31,7 @@ import (
 	"gopurr/internal/instance"
 	"gopurr/internal/nativehost"
 	"gopurr/internal/patch"
+	"gopurr/internal/rotatelog"
 	"gopurr/internal/securefs"
 	"gopurr/internal/shell"
 	"gopurr/internal/shortcuts"
@@ -116,6 +119,15 @@ func runNativeBackend(args []string) error {
 		return err
 	}
 	showWindowOnLaunch := nativehost.ConsumeRelaunchShow(*home)
+	// A Finder-launched frontend gives this process /dev/null stderr, which
+	// made detached-mode behaviour undebuggable after the frontend exited.
+	// Mirror the log into a rotating file inside the data directory.
+	if backendLog, err := rotatelog.Open(filepath.Join(*home, "backend.log")); err == nil {
+		log.SetOutput(io.MultiWriter(os.Stderr, backendLog))
+		defer backendLog.Close()
+	} else {
+		log.Printf("backend log file: %v", err)
+	}
 	if err = os.Setenv("GOPURR_HOME", *home); err != nil {
 		return err
 	}
@@ -134,13 +146,31 @@ func runNativeBackend(args []string) error {
 	attachedOwner.Store(int32(*parent))
 	var detached atomic.Bool
 	var frontendSpawned atomic.Bool
+	// spawnFrontendForShow relaunches the frontend so its window actually
+	// comes to the front. A raw exec creates the window but never activates
+	// the app (it opens behind other windows, and the tray handover looks
+	// like the icon simply vanished), so on macOS the bundle is opened via
+	// LaunchServices instead, with the exec relaunch as fallback.
+	spawnFrontendForShow := func() {
+		if runtime.GOOS == "darwin" {
+			bundle := filepath.Clean(filepath.Join(filepath.Dir(*frontend), "..", ".."))
+			cmd := exec.Command("/usr/bin/open", "-n", bundle, "--args", "--gopurr-home", *home)
+			if err := cmd.Start(); err == nil {
+				_ = cmd.Process.Release()
+				return
+			} else {
+				log.Printf("lightweight: open frontend failed, falling back to exec: %v", err)
+			}
+		}
+		nativeRelaunch(*frontend, *home)
+	}
 	show := func() {
 		if detached.Load() {
 			// No frontend process is polling events; relaunch it and let the
 			// new process attach to this backend and show its own window.
 			if frontendSpawned.CompareAndSwap(false, true) {
 				log.Printf("lightweight: relaunching frontend")
-				go nativeRelaunch(*frontend, *home)
+				go spawnFrontendForShow()
 			}
 			return
 		}
