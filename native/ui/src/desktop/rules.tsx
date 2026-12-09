@@ -64,7 +64,7 @@ export function RulesPage(p:PageProps){
   return <View style={{flex:1}}>
     <View style={{paddingHorizontal:PAD(),paddingTop:compact()?10:20,paddingBottom:12,gap:compact()?10:14}}>
       <Heading title={tr('规则','Rules')} description={rules().length+' '+tr('条生效 · 按顺序匹配，命中即停','active rules · first matching rule wins')}/>
-      <Tabs value={tab()} onChange={v=>{tab.set(v);err.set('');notice.set('');}} items={[{id:'effective',label:tr('生效规则','Effective rules')},{id:'apps',label:tr('应用分流','Applications')},{id:'extra',label:tr('额外规则','Extra rules')},{id:'yaml',label:tr('YAML 覆写','YAML overrides')},{id:'dns',label:'DNS'}]}/>
+      <Tabs fit value={tab()} onChange={v=>{tab.set(v);err.set('');notice.set('');}} items={[{id:'effective',label:tr('生效规则','Effective rules')},{id:'apps',label:tr('应用分流','Applications')},{id:'extra',label:tr('额外规则','Extra rules')},{id:'yaml',label:tr('YAML 覆写','YAML overrides')},{id:'dns',label:'DNS'}]}/>
       <If when={['extra','yaml','dns'].includes(tab())}><Row justify="space-between" gap={12}><Row gap={8}><Micro text={tr('作用范围','Scope')}/><Select label={tr('作用范围','Scope')} disabled={saving()||loading()} value={scope()} onChange={v=>scope.set(v)} items={[{value:'',title:tr('全局','Global')},...profiles().map((v:any)=>({value:v.id,title:v.name}))]}/></Row><Label text={tr('订阅设置优先于全局；草稿按范围保留','Profile overrides take priority; drafts are retained by scope')} muted size={11}/></Row></If>
       <If when={!!err()&&!picker()&&!appEdit()&&!libraryOpen()}><Feedback text={err()} danger/></If>
       <If when={!!notice()}><Feedback text={notice()}/></If>

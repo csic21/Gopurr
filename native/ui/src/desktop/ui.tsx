@@ -240,12 +240,15 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
  * Segmented control: a recessed track with one raised selected pill. The
  * indicator moves natively; text and press targets stay fixed.
  */
-export function Tabs(p: { items: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean; testIDPrefix?: string }) {
+export function Tabs(p: { items: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean; testIDPrefix?: string; fit?: boolean }) {
   const dark = () => colorScheme() === "dark";
-  return <NativeTabs style={{ flexDirection: "row", alignSelf: "flex-start", gap: 2, padding: 3, borderRadius: 10, backgroundColor: dark() ? "#0b0d12" : "#e6eaf2", borderWidth: 1, borderColor: dark() ? "#222733" : "#d6dce8" }}
+  // fit: full-width equal segments (page-level tab bars). The hugging layout
+  // distributes auto-width tabs unevenly and the Catalyst host stretches the
+  // track, stranding the selected pill at the far end instead of on its tab.
+  return <NativeTabs style={{ flexDirection: "row", ...(p.fit ? { width: "100%" } : { alignSelf: "flex-start" }), gap: 2, padding: 3, borderRadius: 10, backgroundColor: dark() ? "#0b0d12" : "#e6eaf2", borderWidth: 1, borderColor: dark() ? "#222733" : "#d6dce8" }}
     indicatorStyle={{ top: 3, bottom: 3, borderRadius: 7, backgroundColor: dark() ? "#202532" : "#ffffff", borderWidth: 1, borderColor: dark() ? "#2e3546" : "#d8dfe9", boxShadow: dark() ? [{ x: 0, y: 1, blur: 2, color: "#00000040" }] : [{ x: 0, y: 1, blur: 2, color: "#131c3018" }] }}>
     <Each of={p.items} key={(item) => item.id}>{(item) => <Tab testID={`${p.testIDPrefix ?? "desktop-tab"}-${item().id}`} selected={p.value === item().id} disabled={p.disabled} onPress={() => p.onChange(item().id)}
-      style={{ cursor: p.disabled ? "default" : "pointer", paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
+      style={{ cursor: p.disabled ? "default" : "pointer", ...(p.fit ? { flex: 1, alignItems: "center", justifyContent: "center" } : {}), paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
       hoverStyle={{ backgroundColor: p.value === item().id ? "transparent" : colors().hover }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
       <Text style={{ fontSize: 12, fontWeight: p.value === item().id ? "600" : "500", letterSpacing: p.value === item().id ? -0.1 : 0, color: p.value === item().id ? colors().text : colors().muted }}>{item().label}</Text>

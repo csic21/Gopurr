@@ -122,7 +122,7 @@ export function MeshPage(p:PageProps){
         </View>
       </View>
 
-      <Tabs value={tab()} onChange={v=>tab.set(v)} items={[{id:'devices',label:tr('设备','Devices')},{id:'clipboard',label:tr('剪贴板','Clipboard')},{id:'visits',label:tr('本机访问','Local access')},{id:'security',label:tr('安全设置','Security')}]}/>
+      <Tabs fit value={tab()} onChange={v=>tab.set(v)} items={[{id:'devices',label:tr('设备','Devices')},{id:'clipboard',label:tr('剪贴板','Clipboard')},{id:'visits',label:tr('本机访问','Local access')},{id:'security',label:tr('安全设置','Security')}]}/>
     </View>
 
     <If when={tab()==='devices'}>

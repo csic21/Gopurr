@@ -132,7 +132,7 @@ export function SettingsPage(p:PageProps) {
   return <View testID="desktop-settings" style={{flex:1,minWidth:0}}>
     <View style={{paddingHorizontal:pad(),paddingTop:compact()?10:20,paddingBottom:compact()?8:10,gap:10}}>
       <Heading title={tr('设置','Settings')} description={tr('偏好自动保存；网络与测试设置确认后应用','Preferences save automatically; review network and test changes before applying')}/>
-      <Tabs value={tab()} onChange={v=>{tab.set(v);err.set('');notice.set('');}} items={[{id:'general',label:tr('常规','General')},{id:'network',label:tr('网络','Network')},{id:'latency',label:tr('延迟测试','Latency')},{id:'maintenance',label:tr('维护','Maintenance')},{id:'dns',label:'DNS'},{id:'sniffer',label:tr('域名嗅探','Sniffer')},{id:'diagnostics',label:tr('诊断','Diagnostics')}]}/>
+      <Tabs fit value={tab()} onChange={v=>{tab.set(v);err.set('');notice.set('');}} items={[{id:'general',label:tr('常规','General')},{id:'network',label:tr('网络','Network')},{id:'latency',label:tr('延迟测试','Latency')},{id:'maintenance',label:tr('维护','Maintenance')},{id:'dns',label:'DNS'},{id:'sniffer',label:tr('域名嗅探','Sniffer')},{id:'diagnostics',label:tr('诊断','Diagnostics')}]}/>
     </View>
     <If when={tab()!=='dns'&&tab()!=='sniffer'}>
       <Scroll testID="settings-scroll" style={{flex:1,minHeight:0}} contentStyle={{paddingHorizontal:pad(),paddingTop:compact()?2:4,paddingBottom:compact()?8:16,gap:8}}>
