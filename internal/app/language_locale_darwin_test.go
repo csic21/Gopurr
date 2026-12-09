@@ -4,6 +4,7 @@ package app
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -22,4 +23,24 @@ func TestDarwinPreferredLanguagesReadable(t *testing.T) {
 		t.Fatalf("preferred languages %q resolved to %q", langs, got)
 	}
 	t.Logf("preferred languages %q -> %s", langs, got)
+}
+
+// The mesh status refresh localizes peer labels from a worker goroutine via
+// localize.Text. systemPreferredLanguages pushes an autorelease pool on that
+// goroutine's OS thread, so it must pin the thread for the whole CF
+// sequence; a migrating goroutine segfaulted in objc_autoreleasePoolPop.
+func TestSystemPreferredLanguagesFromWorkerGoroutines(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				if langs := systemPreferredLanguages(); len(langs) > 32 {
+					t.Errorf("preferred languages = %d, want at most 32", len(langs))
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

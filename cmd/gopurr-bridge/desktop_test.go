@@ -131,6 +131,44 @@ func TestDesktopCallErrorDistinguishesDeadBackendFromSlowCall(t *testing.T) {
 	}
 }
 
+func TestDesktopBackendStderrFileCapturesHelperOutputAndExitNote(t *testing.T) {
+	home := t.TempDir()
+	file, path := desktopBackendStderrFile(home)
+	if file == nil || path == "" {
+		t.Fatal("backend stderr file was not opened")
+	}
+	if _, err := file.WriteString("panic: boom\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	appendDesktopBackendNote(path, "desktop backend exited: exit status 2\n")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "panic: boom") || !strings.Contains(string(body), "desktop backend exited: exit status 2") {
+		t.Fatalf("stderr log missing captured output or exit note: %q", body)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("stderr log permissions = %v, %v", info.Mode().Perm(), err)
+	}
+
+	// An oversized log is truncated before the next helper starts.
+	if err := os.Truncate(path, desktopBackendStderrCap+1); err != nil {
+		t.Fatal(err)
+	}
+	reopened, _ := desktopBackendStderrFile(home)
+	if reopened == nil {
+		t.Fatal("backend stderr file did not reopen")
+	}
+	_ = reopened.Close()
+	if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+		t.Fatalf("oversized stderr log was not truncated: size=%v err=%v", info.Size(), err)
+	}
+}
+
 func TestDesktopCallTimeoutForHostEventsLongPoll(t *testing.T) {
 	if got := desktopCallTimeout("desktop.snapshot", nil); got != 155*time.Second {
 		t.Fatalf("non-event timeout = %v, want 155s", got)

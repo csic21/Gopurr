@@ -1,13 +1,13 @@
-Gopurr 0.6.115 将界面运行时升级至 NSH 0.9.0，并把 CI 官方 action 升级至 Node 24 运行时。
+Gopurr 0.6.116 修复 macOS 桌面后端因系统语言查询跨线程操作自动释放池而段错误、界面反复提示桌面服务退出的问题。
 
-- 运行时升级：组件宿主挂载/清空改为线性时间，5 万行级大列表懒滚动不再随总行数变慢，节点、规则、连接等大数据量页面切换与清空更跟手；新增 shared element transitions 与 Tailwind container queries。macOS/iOS/Android 在应用隐藏或内存压力时主动释放未使用的解码图片缓存。
-- CI 升级：checkout、setup-go、cache、upload/download-artifact 升至各自的 Node 24 大版本，消除 Node 20 弃用警告。
+- 稳定性修复：系统语言查询固定在同一 OS 线程执行 CoreFoundation 调用，组网状态刷新等后台任务经本地化的调用不再触发崩溃。
+- 诊断改进：后端进程的 stderr 与退出原因写入数据目录的 `backend-stderr.log`，崩溃堆栈可追溯。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.115-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.115-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.115-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.116-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.116-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.116-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 

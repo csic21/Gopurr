@@ -31,6 +31,7 @@ import (
 
 type desktopProcess struct {
 	dir, socket, token string
+	stderrPath         string
 	cmd                *exec.Cmd
 	exitErr            error // published by closing done
 	done               chan struct{}
@@ -236,21 +237,37 @@ func GopurrDesktopOpen(options *C.char) *C.char {
 		// A writer makes os/exec insert a pipe owned by this frontend; once it
 		// exits, the helper's next stderr write receives SIGPIPE before it can
 		// mark the staged update for relaunch. Inherit the descriptor instead.
+		// A regular file in the data home serves the same purpose and, unlike
+		// the frontend's inherited stderr (often /dev/null for Finder
+		// launches), preserves helper panics for diagnosis.
 		cmd.Stderr = os.Stderr
+		stderrPath := ""
 		if runtime.GOOS == "windows" {
 			cmd.Stderr = startupLog
+		} else if file, path := desktopBackendStderrFile(o.Home); file != nil {
+			cmd.Stderr = file
+			stderrPath = path
+			defer file.Close()
 		}
 		configureDesktopCommand(cmd)
 		if err = cmd.Start(); err != nil {
 			return failure("open_failed", err.Error())
 		}
 		processContext, processCancel := context.WithCancel(context.Background())
-		p := &desktopProcess{dir: dir, socket: socket, token: token, cmd: cmd, done: make(chan struct{}), ctx: processContext, cancel: processCancel}
+		p := &desktopProcess{dir: dir, socket: socket, token: token, stderrPath: stderrPath, cmd: cmd, done: make(chan struct{}), ctx: processContext, cancel: processCancel}
 		// The waiter owns session cleanup from this point, including startup
 		// failures and an unexpected backend exit. Never remove authentication
 		// while a backend may still need to restore the OS proxy.
 		cleanup = false
-		go func() { p.exitErr = cmd.Wait(); p.cancel(); _ = os.RemoveAll(p.dir); close(p.done) }()
+		go func() {
+			p.exitErr = cmd.Wait()
+			if p.exitErr != nil {
+				appendDesktopBackendNote(p.stderrPath, fmt.Sprintf("desktop backend exited: %v\n", p.exitErr))
+			}
+			p.cancel()
+			_ = os.RemoveAll(p.dir)
+			close(p.done)
+		}()
 		ready := false
 		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
@@ -328,6 +345,34 @@ func (l *desktopStartupLog) String() string {
 	l.Lock()
 	defer l.Unlock()
 	return strings.TrimSpace(string(l.text))
+}
+
+// desktopBackendStderrCap bounds the helper stderr log; a crash dump is a
+// few hundred KiB, so anything past the cap is stale noise worth dropping.
+const desktopBackendStderrCap = 4 << 20
+
+func desktopBackendStderrFile(home string) (*os.File, string) {
+	path := filepath.Join(home, "backend-stderr.log")
+	if info, err := os.Stat(path); err == nil && info.Size() > desktopBackendStderrCap {
+		_ = os.Truncate(path, 0)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, ""
+	}
+	return file, path
+}
+
+func appendDesktopBackendNote(path, message string) {
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = file.WriteString(message)
+	_ = file.Close()
 }
 
 func desktopAlreadyRunning(home string) []byte {
@@ -469,7 +514,9 @@ func (p *desktopProcess) stop() {
 				}
 				if !killed && time.Now().After(deadline) && p.cmd != nil && p.cmd.Process != nil {
 					killed = true
-					fmt.Fprintf(os.Stderr, "desktop bridge: helper pid %d ignored shutdown for 20s; terminating\n", p.cmd.Process.Pid)
+					note := fmt.Sprintf("desktop bridge: helper pid %d ignored shutdown for 20s; terminating\n", p.cmd.Process.Pid)
+					fmt.Fprint(os.Stderr, note)
+					appendDesktopBackendNote(p.stderrPath, note)
 					_ = p.cmd.Process.Kill()
 				}
 				select {

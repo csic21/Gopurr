@@ -77,6 +77,14 @@ var loadLocaleAPI = sync.OnceValues(func() (api *localeAPI, err error) {
 })
 
 func systemPreferredLanguages() []string {
+	// The autorelease pool below is thread-local, but callers run on
+	// arbitrary worker goroutines (for example the mesh status refresh
+	// localizing peer labels through localize.Text). Without pinning,
+	// the goroutine can migrate between the pool push and its deferred
+	// pop, which corrupts the pool and segfaults inside libobjc. Keep
+	// the whole CF sequence on one OS thread, as sysproxy's observer does.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	api, err := loadLocaleAPI()
 	if err != nil || api == nil {
 		return nil
