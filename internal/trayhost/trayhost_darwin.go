@@ -19,6 +19,7 @@ import "C"
 
 import (
 	"errors"
+	"log"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -49,7 +50,10 @@ var (
 )
 
 //export gopurrTrayActionC
-func gopurrTrayActionC(action *C.char) {
+func gopurrTrayActionC(action *C.char, eventType C.uint32_t, modifiers C.uint32_t) {
+	// Clicks are rare; recording the raw event classification keeps a
+	// misdetected right-click diagnosable from backend.log.
+	log.Printf("trayhost: action=%s type=%d modifiers=%d", C.GoString(action), uint32(eventType), uint32(modifiers))
 	actionMu.Lock()
 	fn := actionFn
 	actionMu.Unlock()

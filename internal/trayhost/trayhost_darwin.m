@@ -11,7 +11,7 @@
 // behavior: left click shows the window, right click (or Ctrl+click) opens
 // the model-built menu, menu items carry their command in representedObject.
 
-extern void gopurrTrayActionC(const char *action);
+extern void gopurrTrayActionC(const char *action, uint32_t eventType, uint32_t modifiers);
 
 @interface GopurrTrayTarget : NSObject
 @property(nonatomic, strong) id item;
@@ -33,13 +33,16 @@ static void traySet(id object, NSString *selector, id value) {
     id event = traySend(app, @"currentEvent");
     NSUInteger type = ((NSUInteger (*)(id, SEL))objc_msgSend)(event, NSSelectorFromString(@"type"));
     NSUInteger modifiers = ((NSUInteger (*)(id, SEL))objc_msgSend)(event, NSSelectorFromString(@"modifierFlags"));
-    const char *action = (type == 4 || (modifiers & (1UL << 18)) != 0) ? "menu" : "show";
-    gopurrTrayActionC(action);
+    // Right-button down (3) or up (4), or Ctrl+click, opens the menu; the
+    // event actually delivered depends on the AppKit tracking path, so accept
+    // both. Left clicks show the window.
+    const char *action = (type == 3 || type == 4 || (modifiers & (1UL << 18)) != 0) ? "menu" : "show";
+    gopurrTrayActionC(action, (uint32_t)type, (uint32_t)modifiers);
 }
 - (void)activate:(id)sender {
     id command = traySend(sender, @"representedObject");
     if ([command isKindOfClass:[NSString class]]) {
-        gopurrTrayActionC([command UTF8String]);
+        gopurrTrayActionC([command UTF8String], 0, 0);
     }
 }
 @end
