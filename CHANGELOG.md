@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.115
+
+- 界面运行时升级至 NSH 0.9.0：组件宿主挂载/清空改为线性时间，5 万行级大列表懒滚动不再随总行数变慢（节点、规则、连接等大数据量页面切换与清空更跟手）；新增 shared element transitions 与 Tailwind container queries。macOS/iOS/Android 在应用隐藏或内存压力时主动释放未使用的解码图片缓存，界面内存占用更低。
+- CI 官方 action 升级至 Node 24 运行时大版本（checkout v7、setup-go v7、cache v6、upload-artifact v7、download-artifact v8），消除 Node 20 弃用警告。
+
 ## 0.6.114
 
 - 修复移动端卡片转角断边：Android 宿主按边分别描边时，不等宽左边框（3 与 1）的转角半径不一致，强调色边会冲出圆角并与上下边框断开。状态条改为内嵌竖条、边框统一等宽；节点、日志、应用范围、成员选择等列表容器按圆角裁切行背景。

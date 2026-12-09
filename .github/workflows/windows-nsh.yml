@@ -41,7 +41,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -50,7 +50,7 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
@@ -61,30 +61,30 @@ jobs:
         run: |
           $ts = ($env:LOCALAPPDATA -replace '\\', '/') + '/nsh'
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ts_cache=$ts"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .cache/cargo
             .cache/cargo-target
           key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
           restore-keys: windows-cargo-v3-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .cache/nsh-windows/nsh
-            .cache/nsh-windows/verified-0.8.0
+            .cache/nsh-windows/verified-0.9.0
             ${{ steps.nsh-paths.outputs.ts_cache }}
-          key: nsh-v1-0.8.0-windows
+          key: nsh-v1-0.9.0-windows
       - name: Configure short session paths and Rust
         shell: pwsh
         run: |
@@ -118,7 +118,7 @@ jobs:
           if (Test-Path "bin/native/windows-amd64/GopurrBridge.dll") { throw 'The frontend payload still contains the Go bridge DLL' }
           if (-not (Test-Path "bin/native/windows-amd64/gopurr-desktop.exe")) { throw 'The desktop backend is missing' }
           if (-not (Test-Path "bin/native/windows-amd64/Gopurr.exe")) { throw 'The NSH frontend is missing' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-nsh-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -127,7 +127,7 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 1
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ inputs.release && success() }}
         with:
           name: release-windows-amd64
@@ -135,7 +135,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ always() && !inputs.release }}
         with:
           name: windows-nsh-acceptance
@@ -149,7 +149,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -158,29 +158,29 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .cache/cargo
             .cache/cargo-target
           key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
           restore-keys: windows-cargo-v3-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/go/bin
           key: govulncheck-v1.9.0-${{ runner.os }}-${{ steps.go.outputs.go-version }}
@@ -232,7 +232,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -247,13 +247,13 @@ jobs:
         run: |
           $ts = ($env:LOCALAPPDATA -replace '\\', '/') + '/nsh'
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ts_cache=$ts"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .cache/nsh-windows/nsh
-            .cache/nsh-windows/verified-0.8.0
+            .cache/nsh-windows/verified-0.9.0
             ${{ steps.nsh-paths.outputs.ts_cache }}
-          key: nsh-v1-0.8.0-windows
+          key: nsh-v1-0.9.0-windows
       - name: Check, test and render Windows UI (shard ${{ matrix.shard }})
         shell: pwsh
         run: |
@@ -274,7 +274,7 @@ jobs:
             Get-Content "native/ui/$steps.steps.js" -Raw | & $nsh test native/ui/WindowsDesktopPreview.tsx --target windows --verbose
             if ($LASTEXITCODE) { throw "Windows UI render failed: $steps" }
           }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-nsh-screenshots-${{ matrix.shard }}
@@ -287,7 +287,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -296,22 +296,22 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-nsh-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: .
@@ -361,7 +361,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -370,29 +370,29 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .cache/cargo
             .cache/cargo-target
           key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
           restore-keys: windows-cargo-v3-${{ runner.os }}-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-nsh-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: .
@@ -414,7 +414,7 @@ jobs:
           CGO_ENABLED: '0'
           GOPURR_NATIVE_WINDOWS_TEST_APP: ${{ github.workspace }}/bin/native/windows-amd64
         run: go test -v ./scripts/package-native-windows -run '^TestWindowsNativeMigrationRoundtrip$' -count=1 -timeout=20m
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-nsh-host-screenshots

@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -47,31 +47,31 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gomod
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gobuild
         with:
           path: .cache/build
           key: gobuild-v1-android-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-android-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: nsh
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
             ~/.cache/nsh
-          key: nsh-v2-0.8.0-linux-android
+          key: nsh-v2-0.9.0-linux-android
       - name: Select JDK 17
         run: |
           java_home="${JAVA_HOME_17_X64:-}"
@@ -94,20 +94,20 @@ jobs:
           python3 native/ui/sync-assets.py
           .cache/nsh/nsh/bin/nsh check native/ui
           .cache/nsh/nsh/bin/nsh test native/ui
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.nsh.outputs.cache-hit != 'true' }}
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
             ~/.cache/nsh
-          key: nsh-v2-0.8.0-linux-android
+          key: nsh-v2-0.9.0-linux-android
 
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           filter: blob:none
@@ -132,7 +132,7 @@ jobs:
               exit 1
             fi
           done
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
@@ -149,7 +149,7 @@ jobs:
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: sdk-cache
         if: ${{ steps.sdk.outputs.ready != 'true' }}
         with:
@@ -164,7 +164,7 @@ jobs:
           sdk_root="${{ steps.sdk.outputs.sdk_root }}"
           (set +o pipefail; yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" --install \
             'platforms;android-36' 'build-tools;36.1.0' 'ndk;29.0.14206865')
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ steps.sdk.outputs.ready != 'true' && steps.sdk-cache.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/') }}
         with:
           path: |
@@ -186,26 +186,26 @@ jobs:
           fi
           echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
           echo "$java_home/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gomod
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gobuild
         with:
           path: .cache/build
           key: gobuild-v1-android-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-android-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: nsh
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
             ~/.cache/nsh
-          key: nsh-v2-0.8.0-linux-android
+          key: nsh-v2-0.9.0-linux-android
       - name: Bootstrap NSH SDK
         run: bash scripts/bootstrap-nsh.sh >/dev/null
       - name: Build development APK
@@ -236,17 +236,17 @@ jobs:
       - name: Remove signing material
         if: ${{ always() && inputs.release }}
         run: rm -f "$RUNNER_TEMP/gopurr-android.jks"
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gomod.outputs.cache-hit != 'true' }}
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gobuild.outputs.cache-hit != 'true' }}
         with:
           path: .cache/build
           key: gobuild-v1-android-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.release && 'release' || 'ci' }}-android-arm64-v8a
           path: ${{ inputs.release && 'dist/android-arm64-v8a/*.apk' || 'bin/native/gopurr-native-arm64-v8a-debug.apk' }}

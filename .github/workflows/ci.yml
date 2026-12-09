@@ -31,7 +31,7 @@ jobs:
       CGO_ENABLED: '0'
       GOFLAGS: -tags=with_gvisor
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -39,24 +39,24 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gomod
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: gomod-v1-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: gobuild
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: govulncheck
         with:
           path: .cache/go/bin
@@ -120,14 +120,14 @@ jobs:
             CGO_LDFLAGS="-target arm64-apple-ios15.0-macabi -isysroot $sdk_path" \
             go build -buildmode=c-archive -o "$PWD/.cache/warm-libgopurr.a" ./cmd/gopurr-bridge
           rm -f "$cc_wrapper" "$PWD/.cache/warm-gopurr-desktop" "$PWD/.cache/warm-libgopurr.a" "$PWD/.cache/warm-libgopurr.h"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: nsh-ios-lookup
         if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
-          key: nsh-v1-0.8.0-macos-ios
+          key: nsh-v1-0.9.0-macos-ios
           lookup-only: true
       - name: Warm macOS NSH iOS SDK cache for releases
         if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
@@ -136,29 +136,29 @@ jobs:
           NSH_BOOTSTRAP_EMBEDS: ios
           NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
         run: bash scripts/bootstrap-nsh.sh >/dev/null
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
-          key: nsh-v1-0.8.0-macos-ios
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+          key: nsh-v1-0.9.0-macos-ios
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gomod.outputs.cache-hit != 'true' }}
         with:
           path: .cache/mod
           key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gobuild.outputs.cache-hit != 'true' }}
         with:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.govulncheck.outputs.cache-hit != 'true' }}
         with:
           path: .cache/go/bin
           key: govulncheck-v1.9.0-${{ runner.os }}-${{ steps.go.outputs.go-version }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: screenshots-${{ runner.os }}
@@ -181,7 +181,7 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -195,7 +195,7 @@ jobs:
         run: |
           $ts = ($env:LOCALAPPDATA -replace '\\', '/') + '/nsh'
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ts_cache=$ts"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: cargo-lookup
         with:
           path: |
@@ -203,16 +203,16 @@ jobs:
             .cache/cargo-target
           key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
           lookup-only: true
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: nsh-lookup
         with:
           path: |
             .cache/nsh-windows/nsh
-            .cache/nsh-windows/verified-0.8.0
+            .cache/nsh-windows/verified-0.9.0
             ${{ steps.paths.outputs.ts_cache }}
-          key: nsh-v1-0.8.0-windows
+          key: nsh-v1-0.9.0-windows
           lookup-only: true
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
@@ -240,7 +240,7 @@ jobs:
           Remove-Item '.cache/cargo-target/release/*.pdb' -Force -ErrorAction SilentlyContinue
           Remove-Item '.cache/cargo-target/release/deps/*.pdb' -Force -ErrorAction SilentlyContinue
           Remove-Item '.cache/cargo-target/release/Gopurr.exe','.cache/cargo-target/release/Gopurr.d' -Force -ErrorAction SilentlyContinue
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ success() && steps.cargo-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
@@ -256,11 +256,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Sync NSH assets failed' }
           & $nsh check native/ui
           if ($LASTEXITCODE) { throw 'NSH Windows check failed' }
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ success() && steps.nsh-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
             .cache/nsh-windows/nsh
-            .cache/nsh-windows/verified-0.8.0
+            .cache/nsh-windows/verified-0.9.0
             ${{ steps.paths.outputs.ts_cache }}
-          key: nsh-v1-0.8.0-windows
+          key: nsh-v1-0.9.0-windows

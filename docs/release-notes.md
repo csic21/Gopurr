@@ -1,14 +1,13 @@
-Gopurr 0.6.114 修复移动端卡片转角断边，并统一页面设计与卡片质感。
+Gopurr 0.6.115 将界面运行时升级至 NSH 0.9.0，并把 CI 官方 action 升级至 Node 24 运行时。
 
-- 转角断边修复：Android 宿主按边描边时，不等宽左边框的转角会冲出圆角并与上下边框断开；状态条改为卡内内缩竖条、边框等宽，列表行背景按圆角裁切。
-- 页面统一：四页页头同规格，路由模式在概览与节点页统一为分段选择器；组网卡等长文案改为单行省略，不再从词中间断行。
-- 质感提升：移动端卡片边框加深、阴影加重，深色分段轨道与输入框底色调整，填充按钮增加立体感；节点列表新增计数页脚。
+- 运行时升级：组件宿主挂载/清空改为线性时间，5 万行级大列表懒滚动不再随总行数变慢，节点、规则、连接等大数据量页面切换与清空更跟手；新增 shared element transitions 与 Tailwind container queries。macOS/iOS/Android 在应用隐藏或内存压力时主动释放未使用的解码图片缓存。
+- CI 升级：checkout、setup-go、cache、upload/download-artifact 升至各自的 Node 24 大版本，消除 Node 20 弃用警告。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.114-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.114-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.114-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.115-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.115-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.115-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 
