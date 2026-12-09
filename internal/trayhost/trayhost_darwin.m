@@ -1,3 +1,5 @@
+//go:build darwin && cgo && !ios
+
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>

@@ -10,6 +10,7 @@ import (
 	"gopurr/internal/securefs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,7 +32,11 @@ func fakeBackend(t *testing.T, rejectAttach bool, version string) (home, socket,
 		t.Fatal(err)
 	}
 	// Keep the socket path short enough for sun_path (macOS limit ~104).
-	sockDir, err := os.MkdirTemp("/tmp", "gp-attach-")
+	temporaryRoot := ""
+	if runtime.GOOS == "darwin" {
+		temporaryRoot = "/tmp"
+	}
+	sockDir, err := os.MkdirTemp(temporaryRoot, "gp-attach-")
 	if err != nil {
 		t.Fatal(err)
 	}

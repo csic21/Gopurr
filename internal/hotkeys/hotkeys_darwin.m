@@ -1,3 +1,5 @@
+//go:build darwin && cgo && !ios
+
 #import <Carbon/Carbon.h>
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
