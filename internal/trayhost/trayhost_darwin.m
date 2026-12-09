@@ -157,10 +157,19 @@ int gopurrUIInit(void) {
     }
 }
 
-void gopurrUIRun(void) { CFRunLoopRun(); }
+// Runs the full NSApplication lifecycle. A bare CFRunLoopRun is not enough:
+// without [NSApp run] the application never finishes launching or registers
+// with WindowServer, so status items are created but never displayed (the
+// tray icon vanishes when the frontend exits in lightweight mode).
+void gopurrUIRun(void) {
+    @try {
+        [[NSApplication sharedApplication] run];
+    } @catch (id exception) {
+    }
+}
 
 void gopurrUIStop(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        CFRunLoopStop(CFRunLoopGetMain());
+        [[NSApplication sharedApplication] terminate:nil];
     });
 }
