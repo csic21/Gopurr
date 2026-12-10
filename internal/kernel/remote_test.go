@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -280,6 +281,75 @@ func TestRemoteStreams(t *testing.T) {
 	if len(r.Logs()) != 0 {
 		t.Fatal("logs not cleared")
 	}
+}
+
+// TestRemoteStreamsParkWhileUIHidden verifies the energy contract of
+// SetUIActive: hiding the UI tears down both stream connections (the
+// kernel stops pushing samples and log lines) and parks the goroutines
+// without reconnecting, while showing it again reconnects promptly.
+func TestRemoteStreamsParkWhileUIHidden(t *testing.T) {
+	var trafficActive, logsActive, trafficStarted atomic.Int32
+	stream := func(active, started *atomic.Int32, line string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			active.Add(1)
+			if started != nil {
+				started.Add(1)
+			}
+			defer active.Add(-1)
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(line + "\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/traffic", stream(&trafficActive, &trafficStarted, `{"up":1,"down":2,"upTotal":3,"downTotal":4}`))
+	mux.HandleFunc("/logs", stream(&logsActive, nil, `{"type":"info","payload":"still here"}`))
+	// A short temp dir: this test's name makes t.TempDir() paths exceed the
+	// ~104-byte sun_path limit for unix sockets on macOS.
+	dir, err := os.MkdirTemp("", "gp-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "c.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	waitFor := func(cond func() bool, what string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", what)
+	}
+
+	r := NewRemote(path, "s")
+	r.Watch()
+	waitFor(func() bool { return trafficActive.Load() == 1 && logsActive.Load() == 1 }, "streams to connect")
+	started := trafficStarted.Load()
+
+	r.SetUIActive(false)
+	waitFor(func() bool { return trafficActive.Load() == 0 && logsActive.Load() == 0 }, "streams to disconnect")
+	// Parked goroutines must not reconnect (or keep pushing) while hidden.
+	time.Sleep(300 * time.Millisecond)
+	if n := trafficStarted.Load(); n != started {
+		t.Fatalf("traffic reconnected %d time(s) while UI hidden", n-started)
+	}
+	r.SetUIActive(true)
+	waitFor(func() bool { return trafficActive.Load() == 1 && trafficStarted.Load() > started }, "traffic stream to reconnect")
+	waitFor(func() bool { return logsActive.Load() == 1 }, "log stream to reconnect")
 }
 
 func TestRemoteReloadPayload(t *testing.T) {

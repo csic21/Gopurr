@@ -337,18 +337,41 @@ public final class GopurrVpnService extends VpnService {
         RemoteViews view = new RemoteViews(getPackageName(), R.layout.notification_compact);
         String down = description;
         String up = meshOnly ? (chinese ? "仅路由组网设备虚拟 IP" : "Mesh virtual IPs only") : (chinese ? "点击打开连接页" : "Tap to open Connect");
+        String totals = "";
+        String downDescription = down;
+        String upDescription = up;
         if (connected && trafficEnabled() && traffic != null) {
-            down = (chinese ? "下载 " : "Down ") + TrafficText.bytes(traffic.optLong("down")) + "/s";
-            up = (chinese ? "上传 " : "Up ") + TrafficText.bytes(traffic.optLong("up")) + "/s";
-            down += " · " + TrafficText.bytes(traffic.optLong("downTotal"));
-            up += " · " + TrafficText.bytes(traffic.optLong("upTotal"));
+            long downRate = traffic.optLong("down");
+            long upRate = traffic.optLong("up");
+            long downTotal = traffic.optLong("downTotal");
+            long upTotal = traffic.optLong("upTotal");
+            down = TrafficText.downRate(chinese, downRate);
+            up = TrafficText.upRate(chinese, upRate);
+            totals = TrafficText.totalLine(chinese, downTotal, upTotal);
+            downDescription = (chinese ? "下载 " : "Download ") + TrafficText.bytes(downRate) + "/s"
+                    + (chinese ? "，累计下载 " : ", total downloaded ") + TrafficText.bytes(downTotal);
+            upDescription = (chinese ? "上传 " : "Upload ") + TrafficText.bytes(upRate) + "/s"
+                    + (chinese ? "，累计上传 " : ", total uploaded ") + TrafficText.bytes(upTotal);
         } else if (connected && trafficEnabled() && !getSystemService(PowerManager.class).isInteractive()) {
             up = chinese ? "熄屏暂停速率更新" : "Rate updates paused";
+            upDescription = up;
+        } else if (connected && trafficEnabled()) {
+            // Fresh sample is still in flight (connect/wake): say so instead
+            // of repeating the header status as if it were a rate.
+            down = chinese ? "正在读取速率…" : "Reading rates…";
+            downDescription = down;
         }
         view.setTextViewText(R.id.notification_down, down);
         view.setTextViewText(R.id.notification_up, up);
-        view.setContentDescription(R.id.notification_down, down);
-        view.setContentDescription(R.id.notification_up, up);
+        view.setTextViewText(R.id.notification_totals, totals);
+        view.setViewVisibility(R.id.notification_totals,
+                totals.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        view.setContentDescription(R.id.notification_down, downDescription);
+        view.setContentDescription(R.id.notification_up, upDescription);
+        if (!totals.isEmpty()) {
+            view.setContentDescription(R.id.notification_totals,
+                    TrafficText.totals(chinese, traffic.optLong("downTotal"), traffic.optLong("upTotal")));
+        }
         if (clipActive) {
             PendingIntent sendClip = PendingIntent.getActivity(this, 2,
                     new Intent(this, ClipboardBridgeActivity.class)

@@ -218,7 +218,12 @@ public final class NativeSmoke extends Instrumentation {
         require(notice.actions == null || notice.actions.length == 0, "Notification adds a separate action row");
         android.view.View compact = notice.bigContentView.apply(context, null);
         android.view.View button = compact.findViewById(io.github.gopurr.nativeapp.R.id.notification_disconnect);
-        require(button instanceof android.widget.Button && button.hasOnClickListeners(), "Inline disconnect is not a native actionable button");
+        require(button instanceof android.widget.Button && button.hasOnClickListeners(), "Notification disconnect is not a native actionable button");
+        android.widget.TextView totals = compact.findViewById(io.github.gopurr.nativeapp.R.id.notification_totals);
+        require(totals != null && totals.getVisibility() == android.view.View.VISIBLE && totals.getText().length() > 0,
+                "Notification totals line is missing beside the live rates");
+        require(compact.findViewById(io.github.gopurr.nativeapp.R.id.notification_send_clip) != null,
+                "Notification send-clip button is missing from the custom content");
         require(notice.getSmallIcon().getResId() == io.github.gopurr.nativeapp.R.drawable.notification_icon, "Notification reused the opaque launcher icon");
         context.getSharedPreferences("android-session", Context.MODE_PRIVATE).edit().putBoolean("notificationTraffic", false).commit();
         context.sendBroadcast(new Intent("io.github.gopurr.nativeapp.NOTIFICATION_CHANGED").setPackage(context.getPackageName()));
@@ -236,7 +241,9 @@ public final class NativeSmoke extends Instrumentation {
         automation.waitForIdle(300, 5000);
         // NSH exposes virtual nodes: use the same explicit tree walk as other
         // UI checks instead of framework findByText, which misses those nodes.
-        waitForText("Your profile and network connection.");
+        // The Connect page header no longer carries a subtitle; the status
+        // pill is the page-specific marker that the body tap landed there.
+        waitForText("Device VPN connected");
         if ("true".equals(arguments.getString("capture"))) {
             shell("cmd statusbar expand-notifications");
             // Software-rendered emulators may need longer than Android's
@@ -361,7 +368,7 @@ public final class NativeSmoke extends Instrumentation {
         press("open-app-scope", false);
         press("Selected only", true);
         press("scope-app-com.google.android.calendar", false);
-        waitForText("1 apps selected");
+        waitForText("1 apps selected (selected shown first)");
         capture("native-smoke-app-scope.png");
     }
 

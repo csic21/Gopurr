@@ -1,6 +1,9 @@
 package mesh
 
-import "gopurr/internal/localize"
+import (
+	"gopurr/internal/clock"
+	"gopurr/internal/localize"
+)
 
 import (
 	"bytes"
@@ -145,24 +148,27 @@ func (c *Controller) Start() {
 		c.Refresh()
 	}
 	go func() {
-		ticker := time.NewTicker(tickEvery)
-		defer ticker.Stop()
+		// Sleep to each tickEvery wall-clock boundary instead of a ticker
+		// started at Start time, so this loop wakes together with the
+		// app's other per-second maintenance instead of on its own phase.
 		for {
+			timer := time.NewTimer(clock.Delay(tickEvery))
 			select {
 			case <-c.stop:
+				timer.Stop()
 				return
-			case <-ticker.C:
+			case <-timer.C:
+			}
+			c.mu.Lock()
+			s := c.s.Status
+			sinceRefresh := time.Since(c.lastRefresh)
+			c.mu.Unlock()
+			waitingForLogin := s.State == "Starting" || s.State == "NeedsLogin"
+			if waitingForLogin || (!c.inactive.Load() && sinceRefresh >= refreshEvery) {
+				c.Refresh()
 				c.mu.Lock()
-				s := c.s.Status
-				sinceRefresh := time.Since(c.lastRefresh)
+				c.lastRefresh = time.Now()
 				c.mu.Unlock()
-				waitingForLogin := s.State == "Starting" || s.State == "NeedsLogin"
-				if waitingForLogin || (!c.inactive.Load() && sinceRefresh >= refreshEvery) {
-					c.Refresh()
-					c.mu.Lock()
-					c.lastRefresh = time.Now()
-					c.mu.Unlock()
-				}
 			}
 		}
 	}()

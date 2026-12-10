@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"gopurr/internal/clock"
 	"gopurr/internal/geodata"
 	"gopurr/internal/securefs"
 
@@ -91,15 +92,18 @@ func (u *geoUpdater) run(ctx context.Context) {
 	// Unlike mihomo's CLI main, an embedded hub.Parse does not register its
 	// updater. Keep one worker alive across failed initial attempts and reloads.
 	u.check(ctx, time.Now(), u.plan())
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
 	for {
+		// Until the next minute boundary, aligned with the app process's
+		// own minute-boundary maintenance so both wake together.
+		timer := time.NewTimer(clock.Delay(time.Minute))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case now := <-ticker.C:
-			u.check(ctx, now, u.plan())
+		case <-timer.C:
+			u.check(ctx, time.Now(), u.plan())
 		case <-u.wake:
+			timer.Stop()
 			u.check(ctx, time.Now(), u.plan())
 		}
 	}

@@ -78,8 +78,10 @@ endpoint is needed. The scope capture changes only an unsaved UI draft.
 The VPN run also checks the lightweight `engine.traffic` counters, live versus
 connection-only notification preferences, the separate transparent status icon,
 and opening Connect from a notification after an existing Settings window goes
-to the background. It verifies the inline native disconnect button, the absence
-of a separate action row, and that the inline action really stops VPN.
+to the background. It verifies the native disconnect button in the custom
+content's own action row below the full-width rate lines (and the totals line
+beside them), the absence of a system action row, and that the button really
+stops VPN.
 Native light/dark captures are saved as `android-notification-live.png` and
 `android-notification-dark-live.png`.
 NSH virtual accessibility nodes are inspected by walking the tree, since the

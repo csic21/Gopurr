@@ -25,6 +25,7 @@ import (
 	"gopurr/internal/autostart"
 	"gopurr/internal/buildinfo"
 	"gopurr/internal/clipboard"
+	"gopurr/internal/clock"
 	"gopurr/internal/hotkeys"
 	"gopurr/internal/instance"
 	"gopurr/internal/mainloop"
@@ -420,9 +421,10 @@ func runNativeBackend(args []string) error {
 	// mistake it for a live backend.
 	_ = os.Remove(nativehost.SessionPath(*home))
 	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
+		// Check on each second boundary, aligned with the backend's
+		// other per-second maintenance wakeups.
+		for {
+			time.Sleep(clock.Delay(time.Second))
 			if !nativeParentAlive(*parent) {
 				requestStop()
 				return

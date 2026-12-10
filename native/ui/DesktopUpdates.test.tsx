@@ -32,10 +32,19 @@ test('tray-initiated updates appear over any page and downloads have progress',a
 });
 
 
-test('visible inactive desktop windows receive update completion while background windows stop polling',async()=>{
+test('visible inactive desktop windows back off polling while background windows stop and refocus syncs at once',async()=>{
  const f=fixture('checking',true),app=await open('./Desktop.tsx',{host:f.host,width:840,height:560,locale:'en-US',reducedMotion:true,clock:{time:0}});
- await app.waitFor('text:Checking for updates');await app.setLifecycle('inactive');f.update.phase='current';
+ const snapshots=()=>f.calls.filter(c=>c==='desktop.snapshot').length;
+ await app.waitFor('text:Checking for updates');f.update.phase='current';await app.setLifecycle('inactive');
+ // Losing focus syncs once immediately, so the completion still arrives.
  await app.wait(1200);await app.waitFor('text:Up to date');
- await app.setLifecycle('background');const count=f.calls.filter(c=>c==='desktop.snapshot').length;
- await app.wait(2200);expect(f.calls.filter(c=>c==='desktop.snapshot').length).toBe(count);
+ // Steady inactive polling is backed off to 10s: nothing for the next 7s,
+ // then exactly the backoff tick lands.
+ const settled=snapshots();
+ await app.wait(7000);expect(snapshots()).toBe(settled);
+ await app.wait(4000);expect(snapshots()).toBeGreaterThan(settled);
+ await app.setLifecycle('background');const count=snapshots();
+ await app.wait(2200);expect(snapshots()).toBe(count);
+ // Returning to the foreground syncs immediately instead of waiting for a tick.
+ await app.setLifecycle('active');await app.wait(100);expect(snapshots()).toBeGreaterThan(count);
 });

@@ -570,21 +570,26 @@ func (a *App) StartupNeedsAttention() bool {
 }
 
 func (a *App) sampleLoop(ctx context.Context) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
 	tick := 0
 	for {
-		select {
-		case <-ctx.Done():
+		// While the window is hidden the only periodic work left is mesh
+		// route reconciliation every 3s; sleeping straight to that boundary
+		// (aligned with the other maintenance loops) keeps a parked-in-tray
+		// backend from waking once a second to do nothing.
+		period := time.Second
+		if a.windowHidden.Load() {
+			period = 3 * time.Second
+		}
+		if !waitAlignedTick(ctx, period) {
 			return
-		case <-t.C:
+		}
+		if a.windowHidden.Load() {
+			runOnMain(func() { a.reconcileMeshRoutes(); a.reconcileMeshPreparation() })
+			continue
 		}
 		tick++
 		if tick%3 == 0 {
 			runOnMain(func() { a.reconcileMeshRoutes(); a.reconcileMeshPreparation() })
-		}
-		if a.windowHidden.Load() {
-			continue
 		}
 		s := a.k.Sample()
 		if os.Getenv("GOPURR_DEBUG") == "1" && tick%5 == 0 {
@@ -1818,17 +1823,10 @@ rules:
 
 // ---------- 订阅自动更新 ----------
 
-// autoUpdateLoop wakes once a minute and refreshes subscriptions when their
-// interval has passed, exiting cleanly when the app shuts down.
+// autoUpdateLoop wakes on each minute boundary and refreshes subscriptions
+// when their interval has passed, exiting cleanly when the app shuts down.
 func (a *App) autoUpdateLoop(ctx context.Context) {
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
+	for waitAlignedTick(ctx, time.Minute) {
 		a.maybeAutoUpdate()
 	}
 }

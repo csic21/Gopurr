@@ -71,6 +71,43 @@ func TestKernelHealthWatchResetsOnSuccessAndBusy(t *testing.T) {
 	}
 }
 
+func TestKernelHealthCadenceSlowsOnlyAfterStableSuccess(t *testing.T) {
+	var c kernelHealthCadence
+	if c.interval() != kernelHealthInterval {
+		t.Fatalf("initial interval = %v, want fast %v", c.interval(), kernelHealthInterval)
+	}
+	// Fewer than kernelHealthSlowAfter successes stay fast.
+	for i := 0; i < kernelHealthSlowAfter-1; i++ {
+		c.observe(true, false)
+		if c.interval() != kernelHealthInterval {
+			t.Fatalf("after %d successes interval = %v, want fast", i+1, c.interval())
+		}
+	}
+	c.observe(true, false)
+	if c.interval() != kernelHealthSlowInterval {
+		t.Fatalf("after %d successes interval = %v, want slow %v", kernelHealthSlowAfter, c.interval(), kernelHealthSlowInterval)
+	}
+	// Further successes keep the slow cadence.
+	c.observe(true, false)
+	if c.interval() != kernelHealthSlowInterval {
+		t.Fatalf("sustained success interval = %v, want slow", c.interval())
+	}
+	// One failure (or busy stretch, reported as unhealthy) is enough to
+	// return to the fast cadence for the next probe.
+	c.observe(false, false)
+	if c.interval() != kernelHealthInterval {
+		t.Fatalf("after failure interval = %v, want fast", c.interval())
+	}
+	// While a health-suspended proxy waits to resume, even healthy probes
+	// must not slow the loop down: recovery is checked at the fast cadence.
+	for i := 0; i < kernelHealthSlowAfter+2; i++ {
+		c.observe(true, true)
+	}
+	if c.interval() != kernelHealthInterval {
+		t.Fatalf("while resume pending interval = %v, want fast", c.interval())
+	}
+}
+
 func TestKernelHealthWatchActsImmediatelyOnRealExit(t *testing.T) {
 	var w kernelHealthWatch
 	if got := w.observe(kernel.HealthExited, false, time.Unix(1000, 0)); got != kernelHealthSuspend {

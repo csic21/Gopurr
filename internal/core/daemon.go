@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gopurr/internal/buildinfo"
+	"gopurr/internal/clock"
 	"gopurr/internal/configyaml"
 	"gopurr/internal/controllerconfig"
 	"gopurr/internal/geodata"
@@ -272,37 +273,39 @@ func RunDaemon(opts DaemonOptions) error {
 var controllerWatchInterval = 5 * time.Second
 
 func watchControllerSockets(done <-chan struct{}, stop chan<- os.Signal, controller *controllerServer, backend string) {
-	ticker := time.NewTicker(controllerWatchInterval)
-	defer ticker.Stop()
 	// A config reload recreates mihomo's unix controller and unlinks its path
 	// for a moment, so only a failure that survives two checks proves loss.
 	misses := 0
 	for {
+		// Sleep to the next interval boundary (aligned across processes)
+		// rather than ticking from this goroutine's start phase.
+		timer := time.NewTimer(clock.Delay(controllerWatchInterval))
 		select {
 		case <-done:
+			timer.Stop()
 			return
-		case <-ticker.C:
-			reason := ""
-			if _, err := os.Stat(backend); err != nil {
-				reason = "private controller socket disappeared"
-			} else if !controller.Intact() {
-				reason = "published controller socket no longer resolves"
-			}
-			if reason == "" {
-				misses = 0
-				continue
-			}
-			misses++
-			if misses < 2 {
-				continue
-			}
-			log.Printf("gopurr: %s; restarting kernel", reason)
-			select {
-			case stop <- os.Interrupt:
-			default:
-			}
-			return
+		case <-timer.C:
 		}
+		reason := ""
+		if _, err := os.Stat(backend); err != nil {
+			reason = "private controller socket disappeared"
+		} else if !controller.Intact() {
+			reason = "published controller socket no longer resolves"
+		}
+		if reason == "" {
+			misses = 0
+			continue
+		}
+		misses++
+		if misses < 2 {
+			continue
+		}
+		log.Printf("gopurr: %s; restarting kernel", reason)
+		select {
+		case stop <- os.Interrupt:
+		default:
+		}
+		return
 	}
 }
 

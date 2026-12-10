@@ -293,16 +293,12 @@ func (a *App) fbProbeOK(ctx context.Context, leaf string) bool {
 }
 
 // autoFallbackLoop is the watchdog: one tick per configured interval while
-// the app lives (independent of window visibility, like kernel health).
+// the app lives (independent of window visibility, like kernel health). The
+// wait is aligned to the interval's wall-clock boundaries so it coalesces
+// with the other maintenance loops; fbTick itself stays a no-op while the
+// feature is disabled.
 func (a *App) autoFallbackLoop(ctx context.Context) {
-	for {
-		timer := time.NewTimer(fallbackInterval(a.Prefs()))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+	for waitAlignedTick(ctx, fallbackInterval(a.Prefs())) {
 		a.fbTick(ctx)
 	}
 }

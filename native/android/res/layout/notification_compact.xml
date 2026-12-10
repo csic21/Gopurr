@@ -1,57 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Rates own the full width (never squeezed by buttons or totals);
+     totals are a secondary line; actions sit in their own row below. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/notification_body"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:minHeight="44dp"
-    android:gravity="center_vertical"
-    android:orientation="horizontal">
-    <LinearLayout
-        android:layout_width="0dp"
+    android:orientation="vertical">
+    <TextView
+        android:id="@+id/notification_down"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:paddingEnd="8dp"
-        android:orientation="vertical">
-        <TextView
-            android:id="@+id/notification_down"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textAppearance="@android:style/TextAppearance.Material.Notification"
+        android:layout_marginBottom="1dp"
+        android:fontFamily="sans-serif-medium"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification"
+        android:textSize="15sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+    <TextView
+        android:id="@+id/notification_up"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification"
+        android:textSize="15sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+    <TextView
+        android:id="@+id/notification_totals"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+        <Button
+            android:id="@+id/notification_send_clip"
+            style="@android:style/Widget.Material.Button.Borderless"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="64dp"
+            android:minHeight="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
             android:textSize="13sp"
-            android:singleLine="true"
-            android:ellipsize="end" />
-        <TextView
-            android:id="@+id/notification_up"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textAppearance="@android:style/TextAppearance.Material.Notification"
+            android:textAllCaps="false"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/notification_disconnect"
+            style="@android:style/Widget.Material.Button.Borderless"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="76dp"
+            android:minHeight="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
             android:textSize="13sp"
-            android:singleLine="true"
-            android:ellipsize="end" />
+            android:textAllCaps="false" />
     </LinearLayout>
-    <Button
-        android:id="@+id/notification_send_clip"
-        style="@android:style/Widget.Material.Button.Borderless"
-        android:layout_width="wrap_content"
-        android:layout_height="44dp"
-        android:minWidth="64dp"
-        android:minHeight="0dp"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
-        android:textSize="13sp"
-        android:textAllCaps="false"
-        android:visibility="gone" />
-    <Button
-        android:id="@+id/notification_disconnect"
-        style="@android:style/Widget.Material.Button.Borderless"
-        android:layout_width="wrap_content"
-        android:layout_height="44dp"
-        android:minWidth="76dp"
-        android:minHeight="0dp"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
-        android:textSize="13sp"
-        android:textAllCaps="false" />
 </LinearLayout>

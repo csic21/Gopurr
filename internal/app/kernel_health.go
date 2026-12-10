@@ -31,12 +31,46 @@ import (
 //     leaving a merely unresponsive process alone;
 //   - lets the user cancel that pending resume from any proxy control.
 const (
+	// kernelHealthInterval is the fast probe cadence: used until the core
+	// has answered healthily kernelHealthSlowAfter times in a row, and again
+	// immediately after any failure.
 	kernelHealthInterval = 2 * time.Second
-	kernelProbeTimeout   = 2500 * time.Millisecond
+	// kernelHealthSlowInterval is the cadence once the core is stably
+	// healthy. A core that dies in this state is noticed at the next slow
+	// tick (at most this long later) and the loop drops straight back to the
+	// fast cadence; the sustained-failure debounce below still needs its
+	// 10s window of fast probes before suspending the proxy.
+	kernelHealthSlowInterval = 10 * time.Second
+	kernelHealthSlowAfter    = 5
+	kernelProbeTimeout       = 2500 * time.Millisecond
 	// Both must hold before an unresponsive (not exited) core loses the proxy.
 	kernelFailureWindow = 10 * time.Second
 	kernelFailureMin    = 4
 )
+
+// kernelHealthCadence decides how long the watchdog sleeps between probes.
+// It is fed one observation per probe: healthy only counts toward slowing
+// down while no health-suspended proxy is waiting to resume, so recovery is
+// re-checked at the fast cadence instead of up to a slow interval late. Any
+// unhealthy (or busy) observation resets the streak.
+type kernelHealthCadence struct {
+	healthyStreak int
+}
+
+func (c *kernelHealthCadence) interval() time.Duration {
+	if c.healthyStreak >= kernelHealthSlowAfter {
+		return kernelHealthSlowInterval
+	}
+	return kernelHealthInterval
+}
+
+func (c *kernelHealthCadence) observe(healthy, resumePending bool) {
+	if !healthy || resumePending {
+		c.healthyStreak = 0
+		return
+	}
+	c.healthyStreak++
+}
 
 type kernelHealthAction int
 
@@ -114,15 +148,16 @@ func healthDuringWork(h kernel.Health, profile bool) kernel.Health {
 }
 
 func (a *App) kernelHealthLoop(ctx context.Context) {
-	t := time.NewTicker(kernelHealthInterval)
-	defer t.Stop()
 	var w kernelHealthWatch
 	var tunWatch kernelHealthWatch
+	var cadence kernelHealthCadence
 	for {
-		select {
-		case <-ctx.Done():
+		// Probe fast while the core's state is uncertain; once it is
+		// stably healthy, align to the slow cadence's boundaries so these
+		// probes coalesce with the other maintenance wakeups instead of
+		// waking the process on their own phase every 2s forever.
+		if !waitAlignedTick(ctx, cadence.interval()) {
 			return
-		case <-t.C:
 		}
 		if a.shutdownPending.Load() {
 			continue
@@ -153,6 +188,11 @@ func (a *App) kernelHealthLoop(ctx context.Context) {
 			h = healthDuringWork(h, profile)
 			proxy, proxyErr = a.currentSystemProxy()
 		}
+		// The cadence only needs the probe outcome, not the debounced
+		// action runOnMain decides below: a fully healthy answer counts
+		// toward slowing down, anything else (failure, busy, hard work in
+		// flight) returns to the fast cadence immediately.
+		healthy := !hard && h == kernel.HealthOK && statusErr == nil && status.ProxyReady && status.MixedPort == port
 		runOnMain(func() {
 			if generation != a.networkGeneration.Load() || hard {
 				w.reset()
@@ -185,6 +225,7 @@ func (a *App) kernelHealthLoop(ctx context.Context) {
 				a.recoverFailedKernel(false, true)
 			}
 		})
+		cadence.observe(healthy, a.proxySuspendedByHealth.Load())
 	}
 }
 

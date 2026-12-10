@@ -57,7 +57,23 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  const reload=(clearError=false)=>void refresh().then(()=>{if(clearError){error.set("");transientError.set("");}if(!initial()){collapsed.set(!!state().prefs.sidebarCollapsed);settled.set(collapsed());navProgress.set(collapsed()?1:0);initial.set(true);}}).catch(e=>showDesktopFailure(e instanceof Error?e.message:String(e)));
  reload();
  listenDesktopEvents();
- const timer=setInterval(()=>{if(lifecycle()!=="background"&&!busy())reload();},1000);cleanup(()=>clearInterval(timer));
+  // Poll cadence follows how present the window is, mirroring mobile: a
+  // focused window refreshes every second, a visible-but-unfocused window
+  // backs off to 10s, and a hidden window drops the timer entirely instead
+  // of waking JS every second just to skip work. Transitioning between
+  // states reschedules with a 0ms pass so refocusing, reappearing or losing
+  // focus syncs at once; that pass runs from a timer callback, outside the
+  // effect's signal tracking, and the effect itself reads only lifecycle().
+  let pollTimer:ReturnType<typeof setTimeout>|undefined,pollDisposed=false,pollEntered=false;
+  const pollDelay=(value:string)=>value==="active"?1000:10000;
+  const schedulePoll=(value:string,delay:number)=>{
+    if(pollTimer!==undefined)clearTimeout(pollTimer);
+    pollTimer=undefined;
+    if(pollDisposed||value==="background")return;
+    pollTimer=setTimeout(()=>{pollTimer=undefined;if(!busy())reload();schedulePoll(lifecycle(),pollDelay(lifecycle()));},delay);
+  };
+  effect(()=>{const value=lifecycle();schedulePoll(value,pollEntered?0:pollDelay(value));pollEntered=true;});
+  cleanup(()=>{pollDisposed=true;if(pollTimer!==undefined)clearTimeout(pollTimer);pollTimer=undefined;});
  nav.forEach((n,i)=>keymap.bind(`mod+${i+1}`,()=>goto(n.id)));
  keymap.bind("mod+shift+l",toggle);keymap.bind("mod+\\",toggle);keymap.bind("mod+r",()=>reload(true));
  const titlebarInset=chromeInset;

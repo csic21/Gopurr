@@ -36,16 +36,24 @@ type Remote struct {
 	stream *http.Client // no timeout: traffic and logs are long-lived
 	call   *http.Client // short timeout for request/response
 
-	mu                         sync.Mutex
-	logs                       []core.LogLine
-	traffic                    core.Sample
-	trafficAt                  time.Time
-	connsAt                    time.Time
-	conns                      int
-	lastErr                    string
-	quiet                      atomic.Bool
-	lastSeen                   atomic.Int64 // successful authenticated responses or fresh traffic
-	pollWake                   chan struct{}
+	mu        sync.Mutex
+	logs      []core.LogLine
+	traffic   core.Sample
+	trafficAt time.Time
+	connsAt   time.Time
+	conns     int
+	lastErr   string
+	quiet     atomic.Bool
+	lastSeen  atomic.Int64 // successful authenticated responses or fresh traffic
+	pollWake  chan struct{}
+	// streamMu guards the shared stream-session context. Both stream
+	// goroutines ride one cancellable context so SetUIActive(false) can
+	// tear down both connections at once; streamWake is closed (and
+	// recreated) to broadcast a wakeup to every parked goroutine.
+	streamMu                   sync.Mutex
+	streamCtx                  context.Context
+	streamCancel               context.CancelFunc
+	streamWake                 chan struct{}
 	countUnsupported           atomic.Bool
 	countsUnsupported          atomic.Bool
 	closeGroupUnsupported      atomic.Bool
@@ -181,15 +189,105 @@ func (r *Remote) resetTransport() {
 
 // ---------- streams ----------
 
-// Watch starts the traffic and log streams. Safe to call once.
+// Watch starts the traffic and log streams. Safe to call once. The streams
+// exist to feed a visible UI: while SetUIActive(false) has parked the UI
+// (window hidden), both goroutines cancel their connections and wait on a
+// channel — no reconnect sleeps, no per-second traffic pushes, no log-line
+// wakeups — and reconnect when the UI returns. Sample already reports the
+// resulting traffic gap as stale, and the sample loop drops its history
+// across it, so nothing downstream needs to special-case the break.
 func (r *Remote) Watch() {
 	go r.watchTraffic()
 	go r.watchLogs()
 	go r.pollConnections()
 }
 
-func (r *Remote) streamGet(path string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+// streamContext returns the shared cancellable context for stream sessions,
+// creating it on first use. It returns nil when the UI is parked; the caller
+// then waits for reactivation instead of connecting. The re-check after
+// creation closes the race with a concurrent SetUIActive(false), whose
+// cancelStreams either cancels this context or runs before it exists (in
+// which case this re-check observes quiet and tears it down here).
+func (r *Remote) streamContext() context.Context {
+	r.streamMu.Lock()
+	if r.streamCtx == nil {
+		r.streamCtx, r.streamCancel = context.WithCancel(context.Background())
+	}
+	ctx := r.streamCtx
+	r.streamMu.Unlock()
+	if r.quiet.Load() {
+		r.cancelStreams()
+		return nil
+	}
+	return ctx
+}
+
+func (r *Remote) cancelStreams() {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.streamCancel != nil {
+		r.streamCancel()
+	}
+	r.streamCtx, r.streamCancel = nil, nil
+}
+
+// streamWakeChan returns the current wakeup channel, creating it if needed.
+// broadcastStreamWake closes it; the next call after a broadcast hands out a
+// fresh channel, so one wakeup releases every parked goroutine.
+func (r *Remote) streamWakeChan() chan struct{} {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.streamWake == nil {
+		r.streamWake = make(chan struct{})
+	}
+	return r.streamWake
+}
+
+// parkWhileQuiet blocks until the UI is active again. It re-checks quiet
+// after grabbing the wake channel: an activation broadcast that lands
+// between the first check and the grab closes a channel nobody is listening
+// on yet, and without the re-check this goroutine would sleep through it
+// until the next visibility toggle.
+func (r *Remote) parkWhileQuiet() {
+	for r.quiet.Load() {
+		ch := r.streamWakeChan()
+		if !r.quiet.Load() {
+			return
+		}
+		<-ch
+	}
+}
+
+func (r *Remote) broadcastStreamWake() {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.streamWake != nil {
+		close(r.streamWake)
+		r.streamWake = nil
+	}
+}
+
+// waitStreamRetry sleeps between stream attempts, ending early on
+// reactivation or when the session context is cancelled by parking.
+func (r *Remote) waitStreamRetry(ctx context.Context, d time.Duration) {
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	var done <-chan struct{}
+	if ctx != nil {
+		done = ctx.Done()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-r.streamWakeChan():
+	case <-done:
+	}
+}
+
+func (r *Remote) streamGet(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -201,14 +299,19 @@ func (r *Remote) streamGet(path string) (*http.Response, error) {
 
 func (r *Remote) watchTraffic() {
 	for {
-		resp, err := r.streamGet("/traffic")
+		r.parkWhileQuiet()
+		ctx := r.streamContext()
+		if ctx == nil {
+			continue
+		}
+		resp, err := r.streamGet(ctx, "/traffic")
 		if err != nil {
-			time.Sleep(2 * time.Second)
+			r.waitStreamRetry(ctx, 2*time.Second)
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			time.Sleep(2 * time.Second)
+			r.waitStreamRetry(ctx, 2*time.Second)
 			continue
 		}
 		scanner := bufio.NewScanner(resp.Body)
@@ -233,20 +336,27 @@ func (r *Remote) watchTraffic() {
 			r.mu.Unlock()
 		}
 		resp.Body.Close()
-		time.Sleep(time.Second)
+		if !r.quiet.Load() {
+			r.waitStreamRetry(ctx, time.Second)
+		}
 	}
 }
 
 func (r *Remote) watchLogs() {
 	for {
-		resp, err := r.streamGet("/logs?level=info")
+		r.parkWhileQuiet()
+		ctx := r.streamContext()
+		if ctx == nil {
+			continue
+		}
+		resp, err := r.streamGet(ctx, "/logs?level=info")
 		if err != nil {
-			time.Sleep(2 * time.Second)
+			r.waitStreamRetry(ctx, 2*time.Second)
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			time.Sleep(2 * time.Second)
+			r.waitStreamRetry(ctx, 2*time.Second)
 			continue
 		}
 		scanner := bufio.NewScanner(resp.Body)
@@ -267,7 +377,9 @@ func (r *Remote) watchLogs() {
 			r.mu.Unlock()
 		}
 		resp.Body.Close()
-		time.Sleep(time.Second)
+		if !r.quiet.Load() {
+			r.waitStreamRetry(ctx, time.Second)
+		}
 	}
 }
 
@@ -328,6 +440,15 @@ func (r *Remote) connectionPollInterval() time.Duration {
 
 func (r *Remote) SetUIActive(active bool) {
 	r.quiet.Store(!active)
+	if active {
+		// Release parked stream goroutines; they reconnect immediately.
+		r.broadcastStreamWake()
+	} else {
+		// Tear down both stream connections so the kernel stops pushing
+		// traffic samples and log lines nobody will render. The
+		// goroutines park on the stream wake channel until reactivation.
+		r.cancelStreams()
+	}
 	select {
 	case r.pollWake <- struct{}{}:
 	default:
