@@ -435,7 +435,9 @@ export function TrafficPlot(p: {
   const fade = (color: string) => tint(color, colorScheme() === "dark" ? "24" : "1e");
   const latestRows = () => { const row = p.data[p.data.length - 1]; return row ? [row] : []; };
   const latestValue = (key: "down" | "up") => (row: TrafficRow) => row[key] > 0 ? row[key] : -p.yMax;
-  const motion = p.animate ? { update: { duration: 400, easing: "easeInOut" as const } } : undefined;
+  // p.animate must be read inside the JSX bindings below: this body runs
+  // once, when animate is still false, and would freeze motion at undefined
+  // (the chart then jumps every sample instead of sliding).
   return (
     <View style={{ flex: 1 }}>
     <Plot
@@ -444,7 +446,7 @@ export function TrafficPlot(p: {
       x="seq"
       xScale={{ type: "linear", domain: p.xDomain }}
       yScale={{ type: "linear", domain: [0, p.yMax] }}
-      motion={motion}
+      motion={p.animate ? { update: { duration: 400, easing: "easeInOut" } } : undefined}
       accessibilityLabel={tr("上下行流量趋势", "Upload and download traffic trend")}
       accessibilityValue={p.accessibilityText ? { text: p.accessibilityText } : null}
       onHoverChange={({ index }) => p.onHoverChange(index)}
@@ -472,7 +474,7 @@ export function TrafficPlot(p: {
       x="seq"
       xScale={{ type: "linear", domain: p.xDomain }}
       yScale={{ type: "linear", domain: [0, p.yMax] }}
-      motion={motion}
+      motion={p.animate ? { update: { duration: 400, easing: "easeInOut" } } : undefined}
       interactive={false}
       accessibilityElementsHidden
       style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "none" }}
