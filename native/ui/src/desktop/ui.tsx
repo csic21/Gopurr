@@ -1,6 +1,8 @@
 import { colorScheme, computed, host, Image, platform, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { JSX, ImageAsset } from "nsh";
 import { Button, Checkbox, Dialog, Input, Popover, Progress, Switch, Tabs as NativeTabs, Tab } from "nsh/base";
+import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
+import type { TrafficRow } from "./traffic";
 import { colors } from "./theme";
 import { tr } from "./i18n";
 import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, switchTrackShadow, tint } from "../ui/foundation";
@@ -408,3 +410,76 @@ export function Meter(p: ProgressProps) { return <Progress {...p} />; }
 
 /** Checkbox with a caller-drawn indicator, for rows CheckRow does not fit. */
 export function CheckboxControl(p: CheckboxProps) { return <Checkbox {...p} />; }
+
+/**
+ * Live two-channel traffic surface on the official Plot marks. The caller
+ * owns the rows, the sliding x domain and the stable y scale; this wrapper
+ * owns the paint: quiet grid lines over a baseline, per-channel gradient
+ * areas and strokes, the newest sample's dot, and the hover cross line with
+ * per-series dots. The caller supplies the read-out tooltip and hears which
+ * row the pointer (or the keys) is on. Segments are linear: the smooth
+ * natural spline undershoots below zero beside isolated spikes, which would
+ * invent traffic the samples never recorded.
+ */
+export function TrafficPlot(p: {
+  data: TrafficRow[];
+  xDomain: [number, number];
+  yMax: number;
+  animate: boolean;
+  accessibilityText: string | null;
+  onHoverChange: (index: number | null) => void;
+  tooltip: JSX.Element | null;
+  testID?: string;
+}) {
+  const hoverDot = (color: string) => ({ width: 7, height: 7, borderRadius: 4, backgroundColor: color, borderWidth: 1.5, borderColor: colors().surface });
+  const fade = (color: string) => tint(color, colorScheme() === "dark" ? "24" : "1e");
+  const latestRows = () => { const row = p.data[p.data.length - 1]; return row ? [row] : []; };
+  const latestValue = (key: "down" | "up") => (row: TrafficRow) => row[key] > 0 ? row[key] : -p.yMax;
+  const motion = p.animate ? { update: { duration: 400, easing: "easeInOut" as const } } : undefined;
+  return (
+    <View style={{ flex: 1 }}>
+    <Plot
+      testID={p.testID}
+      data={p.data}
+      x="seq"
+      xScale={{ type: "linear", domain: p.xDomain }}
+      yScale={{ type: "linear", domain: [0, p.yMax] }}
+      motion={motion}
+      accessibilityLabel={tr("上下行流量趋势", "Upload and download traffic trend")}
+      accessibilityValue={p.accessibilityText ? { text: p.accessibilityText } : null}
+      onHoverChange={({ index }) => p.onHoverChange(index)}
+      crossLineStyle={{ width: 1, backgroundColor: tint(colors().faint, "73") }}
+      tooltipContent={p.tooltip ?? undefined}
+      tooltipPlacement="top"
+      tooltipOffset={4}
+      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}
+      style={{ flex: 1, cursor: "crosshair" }}
+    >
+      <Grid y={[p.yMax / 4, p.yMax / 2, (p.yMax * 3) / 4]} style={{ stroke: tint(colors().grid, "b3") }} />
+      <Grid y={[0]} style={{ stroke: colors().border }} />
+      <Area y1="down" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().down)} 0%, ${tint(colors().down, "00")} 100%)` }} hoverDotClass="hidden" />
+      <Area y1="up" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().up)} 0%, ${tint(colors().up, "00")} 100%)` }} hoverDotClass="hidden" />
+      <Line y="down" curve="linear" style={{ stroke: colors().down, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().down)} />
+      <Line y="up" curve="linear" style={{ stroke: colors().up, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().up)} />
+    </Plot>
+    {/* The newest sample's dots ride a second, non-interactive plot on the
+        same sliding domain: Dot marks in the main plot would hijack its
+        hover (only rows near a dot would report), while this overlay takes
+        no pointer and shares the main plot's domain motion. A channel at
+        zero puts its dot a plot height below the baseline, off-canvas. */}
+    <Plot
+      data={latestRows()}
+      x="seq"
+      xScale={{ type: "linear", domain: p.xDomain }}
+      yScale={{ type: "linear", domain: [0, p.yMax] }}
+      motion={motion}
+      interactive={false}
+      accessibilityElementsHidden
+      style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "none" }}
+    >
+      <Dot value={latestValue("down")} r={2.6} style={{ fill: colors().down, stroke: colors().surface, strokeWidth: 1.5 }} />
+      <Dot value={latestValue("up")} r={2.6} style={{ fill: colors().up, stroke: colors().surface, strokeWidth: 1.5 }} />
+    </Plot>
+    </View>
+  );
+}

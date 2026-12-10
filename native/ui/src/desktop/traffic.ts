@@ -1,7 +1,8 @@
 export type TrafficSample = { up:number; down:number };
-export type TrafficPoint = TrafficSample & { index:number; x:number };
-export type TrafficFrame = { points:TrafficPoint[]; scale:number };
-export type TrafficTransition = { from:TrafficFrame; to:TrafficFrame; history:TrafficSample[] };
+// One retained sample with a stable position. The chart's x domain slides
+// over these sequence numbers, so retained samples glide left and new ones
+// enter from the right instead of morphing unrelated array positions.
+export type TrafficRow = TrafficSample & { seq:number };
 
 const peak = (history:TrafficSample[]) => Math.max(0,...history.map(v=>Math.max(v.up,v.down)));
 
@@ -11,55 +12,31 @@ export function trafficScale(history:TrafficSample[], current=1024):number {
   return desired>current||desired*2<current?desired:current;
 }
 
-export function trafficRest(history:TrafficSample[], scale=trafficScale(history)):TrafficFrame {
-  return {scale,points:history.map((v,index)=>({...v,index,x:history.length===1?1:index/(history.length-1)}))};
+const clean = (v:TrafficSample):TrafficSample => ({
+  up: Math.max(0, Number.isFinite(v.up) ? v.up : 0),
+  down: Math.max(0, Number.isFinite(v.down) ? v.down : 0),
+});
+
+// Match retained samples by value overlap, exactly like a sliding window:
+// samples the next history still contains keep their sequence numbers, only
+// the genuinely new tail gets fresh ones. No overlap means the history was
+// reset or a gap was skipped, and the caller snaps instead of animating.
+export function trafficSeries(previous:TrafficRow[], next:TrafficSample[]):{rows:TrafficRow[]; continuous:boolean} {
+  const samples = next.map(clean);
+  if(!samples.length) return {rows:[], continuous:false};
+  if(!previous.length) return {rows:samples.map((v,index)=>({...v,seq:index})), continuous:false};
+  let overlap = Math.min(previous.length, samples.length);
+  for(; overlap>0; overlap--){
+    if(samples.slice(0,overlap).every((v,i)=>{ const kept=previous[previous.length-overlap+i]; return v.up===kept.up&&v.down===kept.down; })) break;
+  }
+  const keptSeqs = previous.slice(previous.length-overlap).map(v=>v.seq);
+  let seq = previous[previous.length-1].seq+1;
+  const rows = samples.map((v,index)=> index<overlap ? {...v,seq:keptSeqs[index]} : {...v,seq:seq++});
+  return {rows, continuous:overlap>0};
 }
 
-// Match retained samples, rather than interpolating unrelated array positions.
-// This supports a growing history, a full sliding window, and skipped snapshots.
-export function trafficTransition(previous:TrafficSample[], next:TrafficSample[], visible:TrafficFrame):TrafficTransition|null {
-  let overlap=Math.min(previous.length,next.length);
-  for(;overlap>0;overlap--){
-    if(next.slice(0,overlap).every((v,i)=>v.up===previous[previous.length-overlap+i].up&&v.down===previous[previous.length-overlap+i].down))break;
-  }
-  if(!overlap||next.length===overlap)return null;
-  const drop=previous.length-overlap,span=Math.max(1,next.length-1);
-  const from:TrafficPoint[]=[],to:TrafficPoint[]=[];
-  for(const point of visible.points){
-    const index=point.index-drop;
-    if(index>=next.length)continue;
-    from.push({...point,index});to.push({...point,...(next[index]??{}),index,x:index/span});
-  }
-  const tail=visible.points[visible.points.length-1];
-  if(!tail)return null;
-  for(let index=overlap;index<next.length;index++){
-    // The new sample keeps its real rate from the first frame. Only its
-    // entry from the right edge, and the slide of the samples already on
-    // screen, are interpolation.
-    from.push({...tail,...next[index],index,x:1});to.push({...next[index],index,x:index/span});
-  }
-  return {history:next,from:{points:from,scale:visible.scale},to:{points:to,scale:trafficScale(next,visible.scale)}};
-}
-
-export function trafficAt(transition:TrafficTransition, progress:number):TrafficFrame {
-  if(progress>=1)return trafficRest(transition.history,transition.to.scale);
-  const t=Math.max(0,progress),e=t*t*(3-2*t);
-  return {scale:transition.from.scale+(transition.to.scale-transition.from.scale)*e,
-    points:transition.to.points.map((v,i)=>{const a=transition.from.points[i];return {index:v.index,x:a.x+(v.x-a.x)*e,up:a.up+(v.up-a.up)*e,down:a.down+(v.down-a.down)*e};})};
-}
-
-type Point = {x:number;y:number};
-export type CurveSegment = { c1:Point; c2:Point; end:Point };
-
-// Monotone cubic interpolation softens corners without inventing traffic peaks.
-export function trafficCurve(input:Point[]):{start:Point;segments:CurveSegment[]}|null {
-  const points=input.filter((p,i)=>i===0||p.x>input[i-1].x+1e-6);
-  if(!points.length)return null;
-  const slopes=points.slice(1).map((p,i)=>(p.y-points[i].y)/(p.x-points[i].x));
-  const tangents=points.map((_,i)=>{
-    if(i===0)return slopes[0]??0;
-    if(i===points.length-1)return slopes[i-1]??0;
-    const a=slopes[i-1],b=slopes[i];return a*b>0?2*a*b/(a+b):0;
-  });
-  return {start:points[0],segments:points.slice(1).map((p,i)=>{const a=points[i],dx=(p.x-a.x)/3;return {c1:{x:a.x+dx,y:a.y+dx*tangents[i]},c2:{x:p.x-dx,y:p.y-dx*tangents[i+1]},end:p};})};
+// A half-step at both ends keeps the first and newest points (and the newest
+// sample's dot) off the plot edges.
+export function trafficDomain(rows:TrafficRow[]):[number,number] {
+  return rows.length ? [rows[0].seq-0.5, rows[rows.length-1].seq+0.5] : [0,1];
 }

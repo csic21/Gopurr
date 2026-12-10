@@ -1,104 +1,54 @@
-import { Canvas, cleanup, colorScheme, createAnimatedValue, effect, lifecycle, reduceMotion, signal, Text, View } from 'nsh';
-import type { MouseEvent } from 'nsh';
+import { cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, Text, View } from 'nsh';
 import { colors } from './theme';
 import { tr } from './i18n';
-import { elevation, fmtRate, material } from './ui';
-import { trafficAt, trafficCurve, trafficRest, trafficTransition } from './traffic';
-import type { TrafficFrame, TrafficSample } from './traffic';
+import { elevation, fmtRate, material, TrafficPlot } from './ui';
+import { trafficDomain, trafficScale, trafficSeries } from './traffic';
+import type { TrafficRow, TrafficSample } from './traffic';
 
 /**
- * The live traffic surface. It draws its own grid, two data-driven gradient
- * fills and the newest sample; hovering turns the axis into an inspector
- * without moving the layout.
+ * The live traffic surface. Samples keep stable sequence numbers and the
+ * plot's x domain slides over them, so the official Plot update motion
+ * (400 ms, native animator) glides retained samples left and brings the new
+ * one in from the right. Hovering turns the axis row into an inspector
+ * without moving the layout; reduced motion and reset histories snap.
  */
 export function TrafficChart(p: { history: () => TrafficSample[]; compact?: boolean }) {
-  let previous: TrafficSample[] = [], visible: TrafficFrame = trafficRest([]), signature = '', frame = 0, timer = 0, latestSample: TrafficSample | undefined;
-  const display = signal(visible), hover = signal(-1), chartWidth = signal(0);
-  const show = (value: TrafficFrame) => { visible = value; display.set(value); };
-  const stop = () => { cancelAnimationFrame(frame); clearTimeout(timer); frame = 0; timer = 0; };
+  let previous: TrafficRow[] = [], signature = '', scale = 1024;
+  const rows = signal<TrafficRow[]>([]), yMax = signal(scale), animate = signal(false), hover = signal<number | null>(null);
   effect(() => {
-    const next = p.history().map(v => ({ up: Math.max(0, Number.isFinite(v.up) ? v.up : 0), down: Math.max(0, Number.isFinite(v.down) ? v.down : 0) }));
-    const key = JSON.stringify(next), paused = reduceMotion() || lifecycle() !== 'active';
-    latestSample = next[next.length - 1];
-    if (paused) { stop(); previous = next; signature = key; show(trafficRest(next)); return; }
+    const next = p.history();
+    const key = JSON.stringify(next);
     if (key === signature) return;
-    signature = key; stop();
-    const transition = trafficTransition(previous, next, visible); previous = next;
-    if (!transition) { show(trafficRest(next)); return; }
-    const rest = trafficRest(next, transition.to.scale), start = Date.now();
-    const tick = () => {
-      // Whichever clock arrives first cancels the other, so the two stay one step.
-      cancelAnimationFrame(frame); clearTimeout(timer); frame = 0; timer = 0;
-      const t = Math.min(1, (Date.now() - start) / 400);
-      // Land on the real samples. The eased frame is only the slide between them.
-      show(t >= 1 ? rest : trafficAt(transition, t));
-      if (t >= 1) return;
-      frame = requestAnimationFrame(tick);
-      timer = setTimeout(tick, 32);
-    };
-    // Progress 0 already has the new rate, so this commit cannot keep the
-    // previous second on screen until the page is mounted again. Later
-    // frames only move retained samples; a timer covers a display link
-    // that never runs the animation callback.
-    show(trafficAt(transition, 0));
-    frame = requestAnimationFrame(tick);
-    timer = setTimeout(tick, 32);
+    signature = key;
+    const series = trafficSeries(previous, next);
+    previous = series.rows;
+    scale = trafficScale(series.rows, scale);
+    const paused = reduceMotion() || lifecycle() !== 'active';
+    animate.set(series.continuous && !paused);
+    yMax.set(scale);
+    rows.set(series.rows);
   });
-  cleanup(stop);
-  const track = (e: MouseEvent) => {
-    const width = chartWidth() - 8;
-    if (!(width > 0)) return;
-    const fx = (e.position.x - 4) / width;
-    let best = -1, bestDistance = Infinity;
-    for (const point of display().points) { const distance = Math.abs(point.x - fx); if (distance < bestDistance) { bestDistance = distance; best = point.index; } }
-    if (best !== hover()) hover.set(best);
-  };
+  const hoveredIndex = () => { const value = hover(); return value !== null && value >= 0 && value < rows().length ? value : -1; };
+  const hovered = () => (hoveredIndex() >= 0 ? rows()[hoveredIndex()] : undefined);
+  const secondsAgo = () => Math.max(0, rows().length - 1 - Math.max(0, hoveredIndex()));
+  const accessibilityText = () => { const row = hovered(); return row ? tr(`${secondsAgo()} 秒前，下行 ${fmtRate(row.down)}，上行 ${fmtRate(row.up)}`, `${secondsAgo()} s ago, download ${fmtRate(row.down)}, upload ${fmtRate(row.up)}`) : null; };
   const history = () => p.history();
-  const hoveredIndex = () => { const value = hover(); return value >= 0 && value < history().length ? value : -1; };
-  const hovered = () => (hoveredIndex() >= 0 ? history()[hoveredIndex()] : undefined);
-  const secondsAgo = () => Math.max(0, history().length - 1 - hover());
-  const tipLeft = () => {
-    const width = Math.max(1, chartWidth() - 8), count = Math.max(1, history().length - 1);
-    const x = 4 + (hoveredIndex() / count) * width;
-    return Math.max(0, Math.min(Math.max(0, chartWidth() - 208), x - 96));
-  };
   return <View style={{ flex: 1, minHeight: 0, gap: 5 }}>
-    <View style={{ flex: 1, minHeight: 0 }} onMouseMove={track} onMouseLeave={() => hover.set(-1)} onLayout={({ bounds }) => { if (Math.abs(bounds.size.width - chartWidth()) > 0.5) chartWidth.set(bounds.size.width); }}>
-      <Canvas testID="traffic-chart" style={{ flex: 1, cursor: "crosshair" }} draw={(cx, size) => {
-        const current = display(), palette = colors(), bottom = size.height - 4, height = Math.max(1, size.height - 13), width = Math.max(1, size.width - 8), dark = colorScheme() === 'dark';
-        // Three quiet rules give the eye a scale without becoming a frame.
-        cx.lineWidth = 1; cx.strokeStyle = palette.grid + "b3";
-        for (let line = 1; line < 4; line++) { const y = bottom - height * line / 4; cx.beginPath(); cx.moveTo(0, y); cx.lineTo(size.width, y); cx.stroke(); }
-        cx.strokeStyle = palette.border; cx.beginPath(); cx.moveTo(0, bottom + 0.5); cx.lineTo(size.width, bottom + 0.5); cx.stroke();
-        const channels = (['down', 'up'] as const).map(key => ({ key, color: palette[key], curve: trafficCurve(current.points.map(v => ({ x: 4 + v.x * width, y: bottom - v[key] / current.scale * height }))) }));
-        const path = (curve: NonNullable<ReturnType<typeof trafficCurve>>) => { cx.beginPath(); cx.moveTo(curve.start.x, curve.start.y); for (const s of curve.segments) cx.bezierCurveTo(s.c1.x, s.c1.y, s.c2.x, s.c2.y, s.end.x, s.end.y); };
-        // Paint the two quiet fills first so neither masks the other channel's line.
-        for (const { curve, color } of channels) { if (!curve) continue; path(curve); const end = curve.segments[curve.segments.length - 1]?.end ?? curve.start; cx.lineTo(end.x, bottom); cx.lineTo(curve.start.x, bottom); cx.closePath(); const fill = cx.createLinearGradient(0, 2, 0, bottom); fill.addColorStop(0, color + (dark ? "24" : "1e")); fill.addColorStop(1, color + "00"); cx.fillStyle = fill; cx.fill(); }
-        cx.lineCap = 'round'; cx.lineJoin = 'round';
-        for (const { curve, color, key } of channels) {
-          if (!curve) continue;
-          path(curve); cx.strokeStyle = color; cx.lineWidth = 1.85; cx.stroke();
-          const latest = current.points[current.points.length - 1];
-          if (latest?.[key] > 0 && (latestSample?.[key] ?? 0) > 0) {
-            const x = 4 + latest.x * width, y = bottom - latest[key] / current.scale * height;
-            cx.beginPath(); cx.arc(x, y, 3.2, 0, Math.PI * 2); cx.fillStyle = color + "2e"; cx.fill();
-            cx.beginPath(); cx.arc(x, y, 2.2, 0, Math.PI * 2); cx.fillStyle = color; cx.fill(); cx.strokeStyle = palette.surface; cx.lineWidth = 1.5; cx.stroke();
-          }
-        }
-        const highlighted = current.points.find(v => v.index === hover());
-        if (highlighted) {
-          const x = 4 + highlighted.x * width;
-          cx.setLineDash([3, 3]); cx.strokeStyle = palette.faint + "73"; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x, 2); cx.lineTo(x, bottom); cx.stroke(); cx.setLineDash([]);
-          for (const { key, color } of channels) { const y = bottom - highlighted[key] / current.scale * height; cx.beginPath(); cx.arc(x, y, 3.4, 0, Math.PI * 2); cx.fillStyle = color; cx.fill(); cx.strokeStyle = palette.surface; cx.lineWidth = 1.6; cx.stroke(); }
-        }
-      }} />
-      <If when={hoveredIndex() >= 0}>
-        <View style={{ position: "absolute", top: 4, left: tipLeft(), flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("popover"), pointerEvents: "none", ...material("floating") }}>
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <TrafficPlot
+        testID="traffic-chart"
+        data={rows()}
+        xDomain={trafficDomain(rows())}
+        yMax={yMax()}
+        animate={animate()}
+        accessibilityText={accessibilityText()}
+        onHoverChange={(index) => hover.set(index)}
+        tooltip={<View style={{ flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("popover"), ...material("floating"), pointerEvents: "none" }}>
           <Text style={{ fontSize: 11, fontWeight: "500", color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1 }}>{tr(`${secondsAgo()} 秒前`, `${secondsAgo()} s ago`)}</Text>
           <Text style={{ fontSize: 11, fontWeight: "600", color: colors().down, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↓ ${fmtRate(hovered()?.down ?? 0)}`}</Text>
           <Text style={{ fontSize: 11, fontWeight: "600", color: colors().up, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↑ ${fmtRate(hovered()?.up ?? 0)}`}</Text>
-        </View>
-      </If>
+        </View>}
+      />
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, height: 14 }}>
       <Text style={{ fontSize: 10.5, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{history().length > 1 ? tr(`${Math.max(0, history().length - 1)} 秒前`, `${Math.max(0, history().length - 1)} s ago`) : "—"}</Text>

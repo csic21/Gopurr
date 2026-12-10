@@ -1,13 +1,13 @@
-Gopurr 0.6.124 降低桌面端后台空闲唤醒，并调整 Android VPN 常驻通知版式。
+Gopurr 0.6.125 将桌面概览流量图换成官方 NSH Plot 组件绘制，并修复 macOS 应用图标打包。
 
-- 能耗：窗口失焦时刷新退避到 10 秒、隐藏时停掉 UI 定时器；界面隐藏时流量与日志流断开驻留，恢复时立即重连；内核健康检查连续健康后从 2 秒退避到 10 秒（失败立即回快频）；各维护循环统一对齐到整周期边界等待，唤醒时刻重合以便系统合并。
-- Android 通知：上下行速率各占整行（箭头加「下载／上传」标签），累计字节降为次行；「发剪贴板」与断开按钮移到速率区下方的动作行，窄屏与大字体下速率不再被挤压。
+- 流量图：内部实现换成官方 Plot 组件，曲线滑动由原生动画驱动，悬停读数补齐键盘操作与读屏支持；界面外观与原来自绘版本保持一致。
+- macOS 安装包：应用图标改用系统工具打包，活动监视器等位置的小图标不再出现彩色噪点。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.124-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.124-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.124-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.125-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.125-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.125-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 

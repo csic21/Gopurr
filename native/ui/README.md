@@ -87,9 +87,11 @@ unavailable.
 
 Finite opacity, transform and progress motion uses `createAnimatedValue` or CSS
 style transitions, so it runs on NSH's native animation clock. The traffic chart
-is the one intentional JavaScript frame loop: it interpolates real sample
-geometry inside a canvas for at most 400 ms after a sample arrives and never
-animates layout.
+draws with the official NSH Plot marks (the `TrafficPlot` wrapper in
+`desktop/ui.tsx` over `nsh/base/plot`): retained samples keep stable sequence
+numbers and the x domain slides for at most 400 ms on the native animator after
+a sample arrives, without a JavaScript frame loop or layout animation. Segments
+are linear so the curve never invents values beyond the recorded samples.
 
 `DesktopPreview.tsx` and `DesktopMotionPreview.tsx` are separate visual fixtures.
 Run the real native AppKit renderer (one instance at a time):
@@ -159,8 +161,14 @@ light/dark captures with:
 .cache/nsh/nsh/bin/nsh test native/ui/DesktopSelectPreview.tsx --target macos < native/ui/desktop-select-dialog.steps.js
 ```
 
-`Traffic.test.tsx` covers sliding and growing histories, skipped samples, reset
-histories, interrupted motion, stable scaling and curves without false peaks.
+`Traffic.test.tsx` covers sequence-stable sliding and growing histories,
+skipped samples, reset histories and stable scaling. Capture the hover
+inspector at both sizes with:
+
+```sh
+.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-traffic-hover.steps.js
+```
+
 `DesktopTrafficPreview.tsx` is an isolated visual replay that settles at zero;
 `desktop-traffic.steps.js` records native intermediate frames in
 `.cache/traffic-frames/` and a zero-rate screenshot. Production data is never

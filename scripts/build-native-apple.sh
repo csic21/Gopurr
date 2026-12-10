@@ -151,24 +151,11 @@ if [[ "$target" == catalyst ]]; then
     for p in "${sips_pids[@]}"; do
       wait "$p"
     done
-    python3 - "$iconset" "$build_dir/AppIcon.icns" <<'PY'
-import pathlib
-import struct
-import sys
-
-source = pathlib.Path(sys.argv[1])
-entries = {
-    b"icp4": "icon_16x16.png", b"icp5": "icon_32x32.png",
-    b"icp6": "icon_32x32@2x.png", b"ic07": "icon_128x128.png",
-    b"ic08": "icon_256x256.png", b"ic09": "icon_512x512.png",
-    b"ic10": "icon_512x512@2x.png",
-}
-payload = b""
-for kind, filename in entries.items():
-    image = (source / filename).read_bytes()
-    payload += kind + struct.pack(">I", len(image) + 8) + image
-pathlib.Path(sys.argv[2]).write_bytes(b"icns" + struct.pack(">I", len(payload) + 8) + payload)
-PY
+    # Pack with iconutil, not by hand: legacy icp4/icp5/icp6 PNG entries are
+    # mis-decoded by current IconServices (small sizes turn into colour
+    # noise in Activity Monitor), while iconutil's ic04/ic05/ic11/ic12
+    # entries decode correctly at every size.
+    iconutil -c icns "$iconset" -o "$build_dir/AppIcon.icns"
   ) &
   pid_icons=$!
 fi

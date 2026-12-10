@@ -1,0 +1,11 @@
+await app.setViewport(1060, 720);
+await app.setColorScheme('light');
+await app.hover('id:traffic-chart');
+await app.screenshot('native/ui/screenshots/desktop-traffic-hover-light-1060x720.png');
+await app.setColorScheme('dark');
+await app.hover('id:traffic-chart');
+await app.screenshot('native/ui/screenshots/desktop-traffic-hover-dark-1060x720.png');
+await app.setViewport(840, 560);
+await app.setColorScheme('light');
+await app.hover('id:traffic-chart');
+await app.screenshot('native/ui/screenshots/desktop-traffic-hover-light-840x560.png');
