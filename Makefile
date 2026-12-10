@@ -53,7 +53,7 @@ native-bundle: native-ui
 	bash scripts/build-native-apple.sh $(NATIVE_TARGET)
 
 native-run: native-bundle
-	open "bin/native/Gopurr Native.app"
+	open "bin/native/Gopurr.app"
 
 native-android: native-ui
 	bash scripts/build-native-android.sh $(NATIVE_ANDROID_ABI)

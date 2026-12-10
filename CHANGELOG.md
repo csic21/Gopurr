@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.6.127
+
+- 统一应用显示名：Android 启动器名称由「Gopurr Native」改为「Gopurr」；Apple 独立预览包的包名、`CFBundleName`/`CFBundleDisplayName` 与可执行文件名同步统一为 Gopurr（预览仍保留独立 Bundle ID 与数据目录，不与正式包数据混用）。macOS 正式包与 Windows 本来即为 Gopurr，不变。
+
 ## 0.6.126
 
 - Android VPN 常驻通知版式调整：「发剪贴板」（共享剪贴板激活时）与原生断开按钮从速率区下方的动作行移到内容区右侧竖排，释放通知底部空间；左侧速率与累计字节纵列保持不变（各按钮仍为 44dp 高触控目标），正文点击与按钮独立响应不变。

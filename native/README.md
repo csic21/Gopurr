@@ -44,8 +44,8 @@ Android 专用构建启用 mihomo 的 `cmfa` 嵌入模式及 `with_gvisor`。And
 产物：
 
 - `bin/native/gopurr-native-arm64-v8a-debug.apk`
-- `bin/native/Gopurr Native.app`
-- `bin/native/ios-simulator/Gopurr Native.app`（`make native-bundle NATIVE_TARGET=ios-simulator`）
+- `bin/native/Gopurr.app`
+- `bin/native/ios-simulator/Gopurr.app`（`make native-bundle NATIVE_TARGET=ios-simulator`）
 
 `make native-android` 使用 `.cache/nsh/android-debug.keystore` 的开发签名，仅用于开发验证。普通 CI 构建 `arm64-v8a` 开发 APK，并运行 Android 会话、共享业务和 NSH 测试。
 

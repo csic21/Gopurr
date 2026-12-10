@@ -2,7 +2,7 @@
   "name": "Gopurr",
   "slug": "gopurr",
   "identifier": "io.github.gopurr.app",
-  "version": "0.6.126",
+  "version": "0.6.127",
   "icon": "internal/brand/logo.png",
   "out": "bin",
   "publisher": "Gopurr",

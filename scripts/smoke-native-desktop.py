@@ -33,7 +33,7 @@ rules: ["MATCH,Native Smoke Route"]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", type=Path, default=Path(__file__).resolve().parents[1] / "bin/native/Gopurr Native.app")
+    parser.add_argument("--bundle", type=Path, default=Path(__file__).resolve().parents[1] / "bin/native/Gopurr.app")
     parser.add_argument("--keep-home", action="store_true", help="retain this run's isolated directory for inspection")
     args = parser.parse_args()
     bundle = args.bundle.resolve()

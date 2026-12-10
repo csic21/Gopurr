@@ -6,7 +6,7 @@
 
 `make bundle` 和 `scripts/release -platform darwin/arm64` 使用 NSH / Mac Catalyst 八页窗口，后台沿用现有菜单栏、快捷键、独立内核、特权服务和恢复事务。（注：Windows 正式发布现已同步切换至 NSH，见 [Windows 验收记录](WINDOWS_MIGRATION.md)。）
 
-正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 12 部署下限。独立预览 `make native-bundle` 仍生成 `bin/native/Gopurr Native.app`，使用独立身份与数据目录。
+正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 12 部署下限。独立预览 `make native-bundle` 生成 `bin/native/Gopurr.app`（显示名与正式包统一为 Gopurr），但仍使用独立身份 `io.github.gopurr.native` 与数据目录 `Application Support/Gopurr Native`，不与正式数据混用。
 
 Catalyst 的 `libgopurr.a` 使用 `desktoponly` 构建标签，只导出 `GopurrDesktopOpen`、`GopurrDesktopCall`、`GopurrDesktopClose` 和 `GopurrFree`，不链接 `sdk/engine`。代理引擎只存在于 `Contents/Resources/gopurr-desktop`；如果 Catalyst 桥再次导出进程内引擎接口，Apple 构建会直接失败。两个 macOS Go 产物都使用 Go linker 的 `-s -w` 去除调试符号，发布打包器依赖的 build info 与 `-ldflags` 仍保留。
 

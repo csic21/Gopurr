@@ -9,7 +9,9 @@ target="${1:-catalyst}"
 app_version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
 distribution="${GOPURR_NATIVE_DISTRIBUTION:-0}"
 bundle_id="io.github.gopurr.native"
-app_name="Gopurr Native"
+app_name="Gopurr"
+# The preview keeps its own identity and data directory; only the display
+# name is unified with the production app.
 data_directory="Gopurr Native"
 if [[ "$distribution" == 1 ]]; then
   [[ "$target" == catalyst ]] || { echo 'Distribution requires the desktop Catalyst target' >&2; exit 1; }
@@ -49,7 +51,7 @@ case "$target" in
     apple_sdk="macosx"
     triple="arm64-apple-ios15.0-macabi"
     framework_slice="ios-arm64-maccatalyst"
-    app_path="$project_dir/bin/native/Gopurr Native.app"
+    app_path="$project_dir/bin/native/$app_name.app"
     if [[ "$distribution" == 1 ]]; then app_path="${GOPURR_NATIVE_APP_PATH:-$project_dir/bin/darwin-arm64/Gopurr.app}"; fi
     device_family="<integer>6</integer>"
     ;;
@@ -57,7 +59,7 @@ case "$target" in
     apple_sdk="iphonesimulator"
     triple="arm64-apple-ios15.0-simulator"
     framework_slice="ios-arm64-simulator"
-    app_path="$project_dir/bin/native/ios-simulator/Gopurr Native.app"
+    app_path="$project_dir/bin/native/ios-simulator/$app_name.app"
     device_family="<integer>1</integer><integer>2</integer>"
     ;;
   *) echo "Usage: $0 [catalyst|ios-simulator]" >&2; exit 1 ;;

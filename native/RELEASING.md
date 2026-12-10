@@ -208,7 +208,7 @@ After building and signing the entire `.app`, validate without reading a key
 or producing any artifacts:
 
 ```sh
-go run ./scripts/package-native-update -app 'bin/native/Gopurr Native.app'
+go run ./scripts/package-native-update -app 'bin/native/Gopurr.app'
 ```
 
 The tool checks the bundle identity and version, an arm64 Mac Catalyst host,
@@ -227,7 +227,7 @@ only as the named environment variable, then request signing explicitly:
 
 ```sh
 go run ./scripts/package-native-update \
-  -app 'bin/native/Gopurr Native.app' \
+  -app 'bin/native/Gopurr.app' \
   -out dist/native-darwin-arm64 \
   -sign -key-env MYGO_UPDATER_PRIVATE_KEY
 ```
@@ -254,10 +254,10 @@ The archive root contains exactly one `.app`, preserving executable modes,
 code signatures and internal relative symlinks:
 
 ```text
-Gopurr Native.app/
+Gopurr.app/
   Contents/
     Info.plist
-    MacOS/Gopurr Native
+    MacOS/Gopurr
     Resources/gopurr-desktop
     Resources/nsh/app.json
     Resources/nsh/capabilities.json
@@ -306,7 +306,7 @@ To exercise a real native host and a complete archive without using the real
 key, opt in with the path of an existing NSH build:
 
 ```sh
-GOPURR_NATIVE_PACKAGE_TEST_APP="$PWD/bin/native/Gopurr Native.app" \
+GOPURR_NATIVE_PACKAGE_TEST_APP="$PWD/bin/native/Gopurr.app" \
   go test -v ./scripts/package-native-update -run '^TestRealNativeBundlePackaging$'
 ```
 
