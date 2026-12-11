@@ -5,7 +5,7 @@ import { buildNodeValue, extractNodeForm } from "./src/desktop/proxy-helpers";
 import { navigationLayout } from "./src/desktop/navigation";
 import { brandInterpolation, brandLayout, navFlightGeometry } from "./src/desktop/nav-flight";
 import { switchThumbTransform } from "./src/desktop/ui";
-function host(reject=false) { const dispatch=desktopFixtureTransport();return {handlers:{"desktop.window.dirty":()=>{},"desktop.dispatch":async(value:unknown)=>{const v=value as {method:string;params:any};if(reject&&v.method==="desktop.profiles.import")return {error:{message:"Download failed; draft retained."}};return {result:await dispatch(v.method,v.params)};}}}; }
+function host(reject=false) { const dispatch=desktopFixtureTransport();return {handlers:{"desktop.window.dirty":()=>{},"desktop.file.open":()=>({path:null}),"desktop.file.save":()=>({path:"/tmp/exported.yaml"}),"desktop.clipboard.write":()=>({written:true}),"desktop.dispatch":async(value:unknown)=>{const v=value as {method:string;params:any};if(reject&&v.method==="desktop.profiles.import")return {error:{message:"Download failed; draft retained."}};return {result:await dispatch(v.method,v.params)};}}}; }
 test("desktop proxy latency testing never switches selection",async()=>{
  const app=await open("./Desktop.tsx",{host:host(),width:840,height:560,locale:"zh-CN"});await app.press("id:desktop-nav-proxies");await app.waitFor("id:proxy-香港 01");await app.press("id:test-proxy-香港 01");expect(app.host.calls().some(c=>(c.data as any)?.method==="desktop.group.select")).toBe(false);await app.press("id:proxy-新加坡 03");await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==="desktop.group.select"));
 });
@@ -209,6 +209,21 @@ test("desktop subscriptions shows quota bar, live aggregate preview and overlay 
  await app.press("id:agg-source-daily");
  await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==="desktop.profiles.aggregatePreview"&&(c.data as any)?.params?.includeYaml===false));
  await app.waitFor("id:aggregate-preview-stats");
+});
+test("desktop subscription export downloads backend-exported YAML from row and settings",async()=>{
+ const app=await open("./Desktop.tsx",{host:host(),width:1060,height:720,locale:"zh-CN"});
+ await app.press("id:desktop-nav-subs");await app.waitFor("id:quota-bar-daily");
+ await app.press("id:export-profile-daily");
+ await app.waitUntil(()=>app.host.calls().some(c=>c.name==="desktop.file.save"));
+ const save=app.host.calls().find(c=>c.name==="desktop.file.save")!;
+ expect((save.data as any).kind).toBe("profile");
+ expect(String((save.data as any).name).endsWith(".yaml")).toBe(true);
+ expect(String((save.data as any).content)).toContain("MATCH,DIRECT");
+ expect(app.host.calls().some(c=>(c.data as any)?.method==="desktop.profiles.export"&&(c.data as any)?.params?.id==="daily")).toBe(true);
+ await app.waitFor("text:配置已导出");
+ await app.press("id:edit-profile-daily");await app.waitFor("id:profile-edit-dialog");
+ expect(app.shows("id:export-profile-settings")).toBe(true);
+ await app.press("text:查看导出内容");await app.waitFor("text:导出文件预览（含本地节点与修改，只读）");
 });
 test("native tab lists support focused arrows and Home and End",async()=>{
  const app=await open("./Desktop.tsx",{host:host(),width:840,height:560,platform:"macos",locale:"zh-CN"});

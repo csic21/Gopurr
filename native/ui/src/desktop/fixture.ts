@@ -295,6 +295,12 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       const found = state.profiles.find((v: any) => v.id === params.id);
       return { ...found, url: found?.kind === "url" ? "https://example.com/config" : "", path: found?.kind === "file" ? (found?.source ?? "") : "", content: "proxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n" };
     }
+    if (method === "desktop.profiles.export") {
+      const found = state.profiles.find((v: any) => v.id === params.id);
+      if (!found) throw new Error("没有这个订阅 / No such profile");
+      const base = String(found.name || "profile").replace(/[\\/:*?"<>|]/g, "-").trim() || "profile";
+      return { id: found.id, name: found.name, fileName: `${base}.yaml`, content: "mixed-port: 7890\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n" };
+    }
     if (method === "desktop.profiles.updateAll") return {};
     if (method === "desktop.profiles.update") return {};
     if (method === "desktop.profiles.createLocal") {

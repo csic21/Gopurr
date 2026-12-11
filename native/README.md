@@ -119,6 +119,7 @@ void GopurrFree(char *response_json);
 | `profiles.activate` | `{id}` |
 | `profiles.editor` | `{id}`，仅显式编辑请求返回完整来源 URL |
 | `profiles.update` | `{id,name?,url?}`，修改来源后需明确更新才下载 |
+| `profiles.export` | `{id}`，返回 `{id,name,fileName,content}` 独立 YAML（包含该配置的本地层，不含全局覆写与应用网络设置） |
 | `profiles.refresh` / `profiles.delete` | `{id}` |
 | `proxies.groups` | 无 |
 | `proxies.parse` | `{text}`，多协议 VPS 链接 / Base64 / Clash YAML 解析预览 |
@@ -134,7 +135,7 @@ void GopurrFree(char *response_json);
 
 Android 宿主拦截 `engine.start` / `engine.stop` 来执行系统授权与 VPN 生命周期；其他请求使用同一 JSON 协议。VPN 接通期间禁止激活其他配置，先断开后切换。
 
-Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.notifications` / `android.notifications.request`、`android.appearance`、`android.haptic` 与 `android.clipboard.*` 处理平台能力（其中共享剪贴板支持开启时请求后台保活与剪贴板/通知权限引导、注册 `OnPrimaryClipChangedListener` 在允许后台读写的系统上自动收发、`clipboard.peek` 后台直写、透明跳板 `ClipboardBridgeActivity`、划词菜单 `ACTION_PROCESS_TEXT`、无界面 `*/*` `ACTION_SEND` 分享、快捷设置磁贴 `ClipboardTileService`、常驻通知内容区右侧竖排「发剪贴板」按钮（与原生断开按钮同在右侧纵列，位于速率行右侧、不再另占底部动作行）、最高 500 MiB 文件通知栏按需保存到 `Download/Gopurr` 与内存 `ClipboardImageProvider` 承载文本、图片及文件收发）；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
+Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.file.save`（系统创建文档对话框写出文本）、`android.notifications` / `android.notifications.request`、`android.appearance`、`android.haptic` 与 `android.clipboard.*` 处理平台能力（其中共享剪贴板支持开启时请求后台保活与剪贴板/通知权限引导、注册 `OnPrimaryClipChangedListener` 在允许后台读写的系统上自动收发、`clipboard.peek` 后台直写、透明跳板 `ClipboardBridgeActivity`、划词菜单 `ACTION_PROCESS_TEXT`、无界面 `*/*` `ACTION_SEND` 分享、快捷设置磁贴 `ClipboardTileService`、常驻通知内容区右侧竖排「发剪贴板」按钮（与原生断开按钮同在右侧纵列，位于速率行右侧、不再另占底部动作行）、最高 500 MiB 文件通知栏按需保存到 `Download/Gopurr` 与内存 `ClipboardImageProvider` 承载文本、图片及文件收发）；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
 
 Android 应用更新使用独立宿主方法 `android.update`、`android.update.check`、`android.update.download`、`android.update.cancel` 和 `android.update.install`。更新清单只接受 HTTPS GitHub Releases 地址，APK 必须与当前安装包同包名、同版本号且同一签名证书；下载文件放在应用私有缓存，安装由系统确认，不能静默覆盖。
 

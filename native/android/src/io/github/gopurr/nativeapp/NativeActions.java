@@ -24,6 +24,7 @@ import com.longbridge.nsh.NshHostReply;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -35,9 +36,14 @@ final class NativeActions {
     static final int PICK_FILE = 20_000;
     static final int NOTIFICATIONS = 20_001;
     static final int REQUEST_BATTERY = 20_002;
+    static final int SAVE_FILE = 20_003;
     private static final int MAX_PROFILE_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_EXPORT_BYTES = 16 * 1024 * 1024;
     private final Activity activity;
     private NshHostReply fileReply;
+    private NshHostReply saveReply;
+    private byte[] saveBytes;
+    private String saveName;
     private NshHostReply notificationReply;
     private NshHostReply batteryReply;
     private String appearance;
@@ -81,11 +87,66 @@ final class NativeActions {
         catch (RuntimeException error) { fileReply = null; reply.reject(SessionController.message(error)); }
     }
 
+    void saveFile(JSONObject data, NshHostReply reply) {
+        if (saveReply != null) { reply.reject("A file chooser is already open."); return; }
+        Object raw = data == null ? null : data.opt("content");
+        if (!(raw instanceof String) || ((String) raw).isEmpty()) { reply.reject("The configuration to export is empty."); return; }
+        String content = (String) raw;
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_EXPORT_BYTES) { reply.reject("The configuration exceeds 16 MiB."); return; }
+        String name = sanitizeFileName(data == null ? "" : data.optString("name", ""));
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/yaml").putExtra(Intent.EXTRA_TITLE, name);
+        saveReply = reply;
+        saveBytes = bytes;
+        saveName = name;
+        try { activity.startActivityForResult(picker, SAVE_FILE); }
+        catch (RuntimeException error) { saveReply = null; saveBytes = null; saveName = null; reply.reject(SessionController.message(error)); }
+    }
+
+    private static String sanitizeFileName(String name) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || Character.isISOControl(c)) out.append('-');
+            else out.append(c);
+        }
+        String clean = out.toString().trim();
+        while (clean.startsWith(".") || clean.startsWith(" ")) clean = clean.substring(1);
+        while (clean.endsWith(".") || clean.endsWith(" ")) clean = clean.substring(0, clean.length() - 1);
+        return clean.isEmpty() ? "configuration.yaml" : clean;
+    }
+
     boolean activityResult(int request, int result, Intent data) {
         if (request == REQUEST_BATTERY) {
             NshHostReply reply = batteryReply;
             batteryReply = null;
             if (reply != null) reply.resolve(clipboardPermissions());
+            return true;
+        }
+        if (request == SAVE_FILE) {
+            NshHostReply reply = saveReply;
+            byte[] bytes = saveBytes;
+            String name = saveName;
+            saveReply = null; saveBytes = null; saveName = null;
+            if (reply == null) return true;
+            if (result != Activity.RESULT_OK || data == null || data.getData() == null || bytes == null) {
+                try { reply.resolve(new JSONObject().put("cancelled", true)); }
+                catch (Exception ignored) { reply.resolve(null); }
+                return true;
+            }
+            Uri uri = data.getData();
+            NativeEngine.WORKER.execute(() -> {
+                try {
+                    ContentResolver resolver = activity.getApplicationContext().getContentResolver();
+                    try (OutputStream output = resolver.openOutputStream(uri, "wt")) {
+                        if (output == null) throw new IllegalArgumentException("The selected file could not be opened for writing.");
+                        output.write(bytes);
+                    }
+                    reply.resolve(new JSONObject().put("saved", true).put("name", name == null ? "" : name));
+                }
+                catch (Exception error) { reply.reject(SessionController.message(error)); }
+            });
             return true;
         }
         if (request != PICK_FILE) return false;
@@ -308,6 +369,7 @@ final class NativeActions {
 
     void close() {
         if (fileReply != null) { fileReply.reject("The file chooser was closed."); fileReply = null; }
+        if (saveReply != null) { saveReply.reject("The file chooser was closed."); saveReply = null; saveBytes = null; saveName = null; }
         if (notificationReply != null) { notificationReply.reject("The notification prompt was closed."); notificationReply = null; }
         if (batteryReply != null) { batteryReply.reject("The background permission request was closed."); batteryReply = null; }
     }

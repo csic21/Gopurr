@@ -52,7 +52,7 @@ public final class MainActivity extends Activity {
             String page = getIntent().getStringExtra("page");
             if ("overview".equals(page) || "profiles".equals(page) || "proxies".equals(page) || "settings".equals(page)) params.put("page", page);
             app.setParams(params);
-            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.clipboard.permissions\",\"android.clipboard.requestBackground\",\"android.clipboard.openPermissions\",\"android.clipboard.saveFile\",\"android.haptic\"],\"statusBar\":true}")) {
+            if (!app.setGrantedCapabilities("{\"host\":[\"engine.dispatch\",\"android.session\",\"android.connect\",\"android.disconnect\",\"android.apps\",\"android.scope.get\",\"android.scope.set\",\"android.file.pick\",\"android.file.save\",\"android.notifications\",\"android.notifications.request\",\"android.notifications.settings\",\"android.notifications.configure\",\"android.appearance\",\"android.update\",\"android.update.check\",\"android.update.download\",\"android.update.cancel\",\"android.update.install\",\"android.url.open\",\"android.clipboard.write\",\"android.clipboard.read\",\"android.clipboard.permissions\",\"android.clipboard.requestBackground\",\"android.clipboard.openPermissions\",\"android.clipboard.saveFile\",\"android.haptic\"],\"statusBar\":true}")) {
                 throw new IllegalStateException("The native host permissions could not be configured.");
             }
             app.handle("android.session", (data, reply) -> reply.resolve(controller.snapshot()));
@@ -60,6 +60,10 @@ public final class MainActivity extends Activity {
             app.handle("android.disconnect", (data, reply) -> reply.resolve(controller.disconnect()));
             app.handle("android.scope.get", (data, reply) -> reply.resolve(controller.scope()));
             app.handle("android.file.pick", (data, reply) -> actions.pickFile(reply));
+            app.handle("android.file.save", (data, reply) -> {
+                try { actions.saveFile(object(data), reply); }
+                catch (Exception error) { reply.reject(SessionController.message(error)); }
+            });
             app.handle("android.notifications", (data, reply) -> reply.resolve(actions.notifications()));
             app.handle("android.notifications.request", (data, reply) -> actions.requestNotifications(reply));
             app.handle("android.notifications.settings", (data, reply) -> {

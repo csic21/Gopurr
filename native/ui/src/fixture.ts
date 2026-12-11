@@ -529,6 +529,12 @@ export function fixtureTransport(empty = false): Transport {
         status.running = true; status.reconnectRequired = false; profileStates.forEach(s => { s.profile.reconnectRequired = false; }); syncMeshSummary(); return status;
       case "engine.stop": status.running = false; syncMeshSummary(); return status;
       case "engine.mode": status.mode = params.mode as Status["mode"]; syncMeshSummary(); return status;
+      case "profiles.export": {
+        const st = profileStates.find(s => s.profile.id === params.id);
+        if (!st) throw new Error("没有这个订阅 / No such profile");
+        const base = String(st.profile.name || "profile").replace(/[\\/:*?"<>|]/g, "-").trim() || "profile";
+        return { id: st.profile.id, name: st.profile.name, fileName: `${base}.yaml`, content: "mixed-port: 7890\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n" };
+      }
       case "profiles.editor": {
         const st = profileStates.find(s => s.profile.id === params.id)!;
         const p = st.profile;

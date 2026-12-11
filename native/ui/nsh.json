@@ -1,7 +1,7 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.123",
+  "version": "0.6.128",
   "build": 1,
   "icon": "assets/icon-master.png",
   "statusBar": {
@@ -33,6 +33,7 @@
       "android.scope.get",
       "android.scope.set",
       "android.file.pick",
+      "android.file.save",
       "android.notifications",
       "android.notifications.request",
       "android.notifications.settings",

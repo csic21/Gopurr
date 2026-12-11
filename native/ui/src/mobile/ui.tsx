@@ -24,6 +24,7 @@ import chevronRightIcon from "../../assets/icons/chevron-right.svg";
 import circleCheckIcon from "../../assets/icons/circle-check.svg";
 import circleIcon from "../../assets/icons/circle.svg";
 import copyIcon from "../../assets/icons/copy.svg";
+import downloadIcon from "../../assets/icons/download.svg";
 import ellipsisVerticalIcon from "../../assets/icons/ellipsis-vertical.svg";
 import eyeIcon from "../../assets/icons/eye.svg";
 import eyeOffIcon from "../../assets/icons/eye-off.svg";
@@ -53,7 +54,7 @@ import xIcon from "../../assets/icons/x.svg";
 export type MobileIconName =
   | "activity" | "arrowDown" | "arrowMoveDown" | "arrowMoveUp" | "arrowUp" | "cable"
   | "check" | "chevronDown" | "chevronLeft" | "chevronRight" | "circleCheck" | "circle"
-  | "copy" | "ellipsisVertical" | "eye" | "eyeOff" | "filter" | "layers" | "logs"
+  | "copy" | "download" | "ellipsisVertical" | "eye" | "eyeOff" | "filter" | "layers" | "logs"
   | "network" | "overview" | "pencil" | "plus" | "power" | "profiles" | "proxies"
   | "radar" | "refresh" | "rotateCcw" | "route" | "search" | "server" | "settings"
   | "shield" | "sliders" | "stop" | "swap" | "trash" | "x";
@@ -71,6 +72,7 @@ const ICONS: Record<Exclude<MobileIconName, "chevronLeft">, ImageAsset> = {
   circleCheck: circleCheckIcon,
   circle: circleIcon,
   copy: copyIcon,
+  download: downloadIcon,
   ellipsisVertical: ellipsisVerticalIcon,
   eye: eyeIcon,
   eyeOff: eyeOffIcon,

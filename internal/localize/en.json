@@ -698,6 +698,7 @@
   "订阅 DNS：%w": "Profile DNS: %w",
   "扩展 YAML 中第 %d 条 rules 规则无效: %w": "Invalid rule %d in override YAML: %w",
   "TUN 模式需要内置 DNS，请先关闭 TUN，再关闭 DNS": "TUN requires built-in DNS. Turn off TUN before disabling DNS",
+  "生成导出配置失败: %w": "Failed to generate export configuration: %w",
   "生成运行配置失败: %w": "Unable to generate configuration: %w",
   "第 %d 条额外规则无效: %w": "Invalid extra rule %d: %w",
   "每条规则只能占一行": "Each rule must fit on one line",

@@ -114,6 +114,13 @@ export interface ProfileEditor {
   aggregate?: AggregateSummary;
 }
 
+export interface ProfileExport {
+  id: string;
+  name: string;
+  fileName: string;
+  content: string;
+}
+
 export interface ParseFailure {
   line: number;
   raw: string;

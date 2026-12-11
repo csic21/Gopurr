@@ -227,6 +227,26 @@ func (e *Engine) profileLocalCallLocked(ctx context.Context, method string, para
 	if err != nil {
 		return nil, err
 	}
+	if method == "profiles.export" {
+		raw, err := e.store.Content(item.ID)
+		if err != nil {
+			return nil, err
+		}
+		local := patch.ProfileOverrides{}
+		if item.Overrides != nil {
+			local = *item.Overrides
+		}
+		out, err := patch.ExportProfile(raw, nil, local)
+		if err != nil {
+			return nil, err
+		}
+		return ProfileExport{
+			ID:       item.ID,
+			Name:     item.Name,
+			FileName: profile.ExportFileName(item.Name),
+			Content:  string(out),
+		}, nil
+	}
 	if method == "profiles.editor" {
 		inspect := e.store.InspectProfile(item)
 		return ProfileEditor{

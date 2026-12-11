@@ -71,6 +71,7 @@ const content = signal("");
 const autoUpdatePreset = signal("global");
 const customHours = signal("");
 const showConfigYaml = signal(false);
+const exportPreviewYaml = signal("");
 
 // Aggregation Editor state
 const aggId = signal("");
@@ -134,6 +135,7 @@ export function ProfilesPage(p: PageProps) {
     aggregate.set(false);
     localError.set("");
     showConfigYaml.set(false);
+    exportPreviewYaml.set("");
   };
 
   const guardedClose = async () => {
@@ -334,6 +336,7 @@ export function ProfilesPage(p: PageProps) {
     else if (h === 6 || h === 12 || h === 24) { autoUpdatePreset.set(String(h)); customHours.set(""); }
     else { autoUpdatePreset.set("custom"); customHours.set(String(h)); }
     showConfigYaml.set(false);
+    exportPreviewYaml.set("");
     editing.set(v);
     localError.set("");
   });
@@ -355,9 +358,32 @@ export function ProfilesPage(p: PageProps) {
     }
   });
 
-  const exportProfileYaml = async (item: any, yamlText: string) => {
-    const res = await nativeCall("desktop.file.save", { kind: "profile", name: `${item.name || "profile"}.yaml`, content: yamlText });
+  // Export always goes through the backend so the file contains this
+  // profile's own local layers (local nodes, edits, extra rules, templates)
+  // instead of silently dropping them from the cached upstream YAML.
+  const fetchProfileExport = async (id: string) =>
+    p.call<any>("desktop.profiles.export", { id });
+
+  const exportProfile = (item: any) => void p.run("profile-export", async () => {
+    const exported = await fetchProfileExport(item.id);
+    const res = await nativeCall("desktop.file.save", {
+      kind: "profile",
+      name: exported.fileName || `${item.name || "profile"}.yaml`,
+      content: exported.content ?? "",
+    });
     if (res?.path) showNotice(tr("配置已导出", "Configuration exported"));
+  });
+
+  const toggleConfigYaml = () => {
+    if (showConfigYaml()) {
+      showConfigYaml.set(false);
+      return;
+    }
+    showConfigYaml.set(true);
+    void p.run("profile-export-preview", async () => {
+      const exported = await fetchProfileExport(draft().id);
+      exportPreviewYaml.set(exported.content ?? "");
+    });
   };
 
   // Single profile update with delta feedback & per-card error capture
@@ -556,6 +582,7 @@ export function ProfilesPage(p: PageProps) {
       <Action size="small" quiet label={item.kind === "file" ? tr("重新读取", "Reload") : tr("更新", "Update")} disabled={!!p.busy()} onPress={() => void updateSingleProfile(item)} />
     </If>
     <Action size="small" quiet testID={"edit-profile-" + item.id} label={tr("设置…", "Settings…")} disabled={!!p.busy()} onPress={() => editProfile(item.id)} />
+    <Action size="small" quiet testID={"export-profile-" + item.id} label={tr("导出…", "Export…")} disabled={!!p.busy()} onPress={() => exportProfile(item)} />
     <If when={!item.active}>
       <Action size="small" label={tr("启用", "Activate")} disabled={!!p.busy()} onPress={() => void p.run("profile-activate", async () => { await p.call("desktop.profiles.activate", { id: item.id }); showNotice(tr(`已切换至“${item.name}”`, `Activated “${item.name}”`)); })} />
     </If>
@@ -843,7 +870,8 @@ export function ProfilesPage(p: PageProps) {
           <If when={draft().kind === "url" && !!draft().url}>
             <Action quiet icon="copy" label={tr("复制链接", "Copy URL")} onPress={() => void nativeCall("desktop.clipboard.write", { text: draft().url }).then(() => showNotice(tr("已复制订阅链接", "Subscription URL copied")))} />
           </If>
-          <Action quiet label={showConfigYaml() ? tr("隐藏配置", "Hide YAML") : tr("查看 / 导出配置", "View / export YAML")} onPress={() => showConfigYaml.set(!showConfigYaml())} />
+          <Action quiet label={showConfigYaml() ? tr("隐藏配置", "Hide YAML") : tr("查看导出内容", "View export")} onPress={toggleConfigYaml} />
+          <Action quiet icon="download" testID="export-profile-settings" label={tr("导出 YAML…", "Export YAML…")} disabled={!!p.busy()} onPress={() => exportProfile(draft())} />
         </Row>
         <Row gap={8}>
           <Action label={tr("取消", "Cancel")} onPress={() => void guardedClose()} />
@@ -900,14 +928,11 @@ export function ProfilesPage(p: PageProps) {
         <Label text={tr("更新订阅只刷新远端基底配置，你的自建节点、节点修改和规则覆写均自动保留。", "Updating this subscription only refreshes the upstream base; your local nodes, edits, and rules are preserved.")} faint size={11} lines={2} />
       </View>
 
-      {/* On-demand YAML viewer + export (hidden by default!) */}
+      {/* On-demand preview of exactly what Export downloads (hidden by default) */}
       <If when={showConfigYaml()}>
         <View style={{ gap: 6 }}>
-          <Row justify="space-between">
-            <Label text={tr("缓存配置（只读）", "Cached configuration (read-only)")} muted size={12} weight={600} />
-            <Action size="small" label={tr("导出 YAML…", "Export YAML…")} onPress={() => void exportProfileYaml(draft(), content())} />
-          </Row>
-          <Field readonly multiline height={150} value={content()} onChange={() => {}} />
+          <Label text={tr("导出文件预览（含本地节点与修改，只读）", "Export preview (with local nodes & edits, read-only)")} muted size={12} weight={600} />
+          <Field readonly multiline height={150} value={exportPreviewYaml()} onChange={() => {}} />
         </View>
       </If>
     </Modal>
@@ -924,6 +949,9 @@ export function ProfilesPage(p: PageProps) {
       footer={() => <Row justify="space-between" gap={8}>
         <Label text={tr("仅读本地缓存 · 不继承原规则 · 自动生成 Select/Auto", "Cached sources only · no upstream rules · generates Select/Auto")} faint size={11} lines={1} />
         <Row gap={8}>
+          <If when={!!aggId()}>
+            <Action icon="download" testID="export-aggregate" label={tr("导出 YAML…", "Export YAML…")} disabled={!!p.busy()} onPress={() => exportProfile({ id: aggId(), name: name() })} />
+          </If>
           <Action label={tr("取消", "Cancel")} onPress={() => void guardedClose()} />
           <Action primary label={tr("保存聚合", "Save aggregate")} disabled={!!p.busy() || !name().trim() || !Object.values(sources()).some(Boolean)} onPress={() => void perform("aggregate", () => p.call("desktop.profiles.aggregate", { id: aggId() || undefined, name: name().trim(), spec: currentAggSpec() }))} />
         </Row>

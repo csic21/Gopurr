@@ -30,6 +30,35 @@ func (s *Store) fetchProfileContext(ctx context.Context, p Profile) ([]byte, Inf
 	return fetchWithContext(ctx, p.URL, p.UserAgent, proxy)
 }
 
+// ExportFileName turns a profile name into a safe .yaml file name for the
+// system save dialog: path separators and control characters are replaced,
+// and the result is capped so it fits common filesystems.
+func ExportFileName(name string) string {
+	var b []rune
+	for _, r := range name {
+		switch {
+		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|':
+			b = append(b, '-')
+		case r < 0x20 || r == 0x7f:
+			// Drop control characters instead of leaving holes in the name.
+		default:
+			b = append(b, r)
+		}
+	}
+	if len(b) > 80 {
+		b = b[:80]
+	}
+	base := strings.Trim(strings.TrimSpace(string(b)), ". ")
+	if base == "" {
+		base = "profile"
+	}
+	lower := strings.ToLower(base)
+	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+		return base
+	}
+	return base + ".yaml"
+}
+
 func ValidateSettings(p Profile) error {
 	if strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("%s", localize.Text("请填写配置名称"))

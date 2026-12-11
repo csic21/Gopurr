@@ -108,6 +108,27 @@ func TestInvalidProfileSettingsAndBackupLocalSource(t *testing.T) {
 	}
 }
 
+func TestExportFileName(t *testing.T) {
+	cases := map[string]string{
+		"日常使用":                  "日常使用.yaml",
+		"a/b\\c:d*e?f\"g<h>i|j": "a-b-c-d-e-f-g-h-i-j.yaml",
+		"  spaced  ":            "spaced.yaml",
+		"already.YAML":          "already.YAML",
+		"config.yml":            "config.yml",
+		"":                      "profile.yaml",
+		"...":                   "profile.yaml",
+	}
+	for in, want := range cases {
+		if got := ExportFileName(in); got != want {
+			t.Fatalf("ExportFileName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := ExportFileName(strings.Repeat("订", 200))
+	if len([]rune(long)) > 85 || !strings.HasSuffix(long, ".yaml") {
+		t.Fatalf("long name not capped: %q", long)
+	}
+}
+
 func TestRejectedRefreshLeavesCachedContentAndMetadata(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("rules: [MATCH,DIRECT]")) }))
 	defer source.Close()

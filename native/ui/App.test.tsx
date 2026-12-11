@@ -5,7 +5,7 @@ import { parseAdvancedYaml } from "./src/mobile/proxy-helpers";
 
 function host(empty = false) {
   const dispatch = fixtureTransport(empty);
-  return { handlers: { "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true }, "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true }, "engine.dispatch": async (data: unknown) => {
+  return { handlers: { "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true }, "android.file.save": { saved: true }, "android.file.pick": { cancelled: true }, "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true }, "engine.dispatch": async (data: unknown) => {
     const request = data as { method: string; params: Record<string, unknown> };
     return { result: await dispatch(request.method, request.params) };
   } } };
@@ -30,6 +30,22 @@ test("mobile polling stops while hidden and resumes with fresh lists", async () 
   const inactive = count();
   await app.clock!.runFor(12000);
   expect(count()).toBe(inactive);
+});
+
+test("mobile profile export saves exported YAML through the system file dialog", async () => {
+  const app = await open("./App.tsx", { host: host(), locale: "zh-CN" });
+  await app.waitFor("text:日常使用 / Everyday");
+  await app.press("id:nav-profiles");
+  await app.waitFor("text:日常使用 / Everyday");
+  await app.press("id:more-fixture-profile");
+  await app.waitFor("id:sheet-export-fixture-profile");
+  await app.press("id:sheet-export-fixture-profile");
+  await app.waitUntil(() => app.host.calls().some(c => c.name === "android.file.save"));
+  const save = app.host.calls().find(c => c.name === "android.file.save")!;
+  expect(String((save.data as { name?: string }).name).endsWith(".yaml")).toBe(true);
+  expect(String((save.data as { content?: string }).content)).toContain("MATCH,DIRECT");
+  expect(app.host.calls().some(c => (c.data as { method?: string })?.method === "profiles.export")).toBe(true);
+  await app.waitFor("text:配置已导出");
 });
 
 test("mobile polls status less often away from Overview and refreshes only visible groups", async () => {

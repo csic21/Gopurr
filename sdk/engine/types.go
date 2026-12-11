@@ -140,6 +140,17 @@ type ProfileMutation struct {
 	Status            Status   `json:"status"`
 }
 
+// ProfileExport is a standalone subscription file: the cached YAML with this
+// profile's own templates, merge YAML, DNS settings, proxy edits, and extra
+// rules applied. Global additions and app-managed network settings are not
+// included, so the file imports cleanly into other Mihomo clients.
+type ProfileExport struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	FileName string `json:"fileName"`
+	Content  string `json:"content"`
+}
+
 type ProfileEditor struct {
 	ID                  string                    `json:"id"`
 	Name                string                    `json:"name"`

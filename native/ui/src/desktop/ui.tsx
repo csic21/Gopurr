@@ -45,11 +45,12 @@ import eyeOff from "../../assets/icons/eye-off.svg";
 import arrowUp from "../../assets/icons/arrow-up.svg";
 import arrowDown from "../../assets/icons/arrow-down.svg";
 import copy from "../../assets/icons/copy.svg";
+import download from "../../assets/icons/download.svg";
 import trash from "../../assets/icons/trash-2.svg";
 import rotateCcw from "../../assets/icons/rotate-ccw.svg";
 import sliders from "../../assets/icons/sliders-horizontal.svg";
 import stop from "../../assets/icons/square-stop.svg";
-const icons: Record<string, ImageAsset> = { overview, subs: layers, profiles, proxies, conns: cable, mesh: network, rules: filter, logs: terminal, panel, down, up, settings, check, checkMark, circle, search, x, chevronDown, chevronRight, refresh, shield, server, radar, route, swap, power, activity, plus, pencil, ellipsis, eye, eyeOff, arrowUp, arrowDown, copy, trash, rotateCcw, sliders, stop };
+const icons: Record<string, ImageAsset> = { overview, subs: layers, profiles, proxies, conns: cable, mesh: network, rules: filter, logs: terminal, panel, down, up, settings, check, checkMark, circle, search, x, chevronDown, chevronRight, refresh, shield, server, radar, route, swap, power, activity, plus, pencil, ellipsis, eye, eyeOff, arrowUp, arrowDown, copy, download, trash, rotateCcw, sliders, stop };
 export function Icon(p: { name: string; size?: number; color?: string }) { return <Image src={icons[p.name] ?? circle} style={{ width: p.size ?? 16, height: p.size ?? 16, objectFit: "contain", tintColor: p.color ?? colors().muted }} />; }
 
 /**

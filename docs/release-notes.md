@@ -1,13 +1,14 @@
-Gopurr 0.6.127 将应用名称统一为 Gopurr（去掉 Native 后缀）。
+Gopurr 0.6.128 新增订阅文件导出。
 
-- Android：桌面图标名称由「Gopurr Native」改为「Gopurr」，更新到本版本后生效。
-- Apple 预览构建：程序名与正式包一致，统一显示为 Gopurr；macOS 正式包与 Windows 的名称原本就是 Gopurr，不变。
+- 桌面端：订阅行「导出…」一键保存；订阅设置弹窗常驻「导出 YAML…」，「查看导出内容」预览与实际文件一致；聚合配置同样可导出。
+- Android：订阅 ⋯ 菜单新增「导出配置」，经系统保存对话框写出 YAML。
+- 导出文件包含该订阅的本地自建节点、修改、额外规则、模板与单订阅覆写；不包含全局覆写与应用分流，也不写入本机端口、TUN 或控制器信息，可直接导入其他 Mihomo 客户端。
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：`gopurr-0.6.127-arm64.dmg`。
-- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.127-amd64.exe`。
-- Android 9 及以上 ARM64：`gopurr-0.6.127-android-arm64-v8a.apk`。
+- macOS 12 及以上 Apple Silicon：`gopurr-0.6.128-arm64.dmg`。
+- Windows 10 1809 及以上／Windows 11 x64：`gopurr-setup-0.6.128-amd64.exe`。
+- Android 9 及以上 ARM64：`gopurr-0.6.128-android-arm64-v8a.apk`。
 
 也可在应用内检查更新。
 

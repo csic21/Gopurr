@@ -38,6 +38,7 @@ either `result` or `error: {code, message}`. Fields use lower camel case.
 | `profiles.createLocal` | `{name?}` | Create a local-only profile when no subscriptions exist |
 | `profiles.activate` | `{id}` | Load selected profile and start local core |
 | `profiles.editor` | `{id}` | `{id, name, url, kind}` for an explicit source editor |
+| `profiles.export` | `{id}` | `{id, name, fileName, content}` standalone YAML with this profile's own local layers applied |
 | `profiles.update` | `{id, name?, url?}` | Saved source metadata; does not download |
 | `profiles.refresh` | `{id}` | Download and validate, then atomically save |
 | `profiles.delete` | `{id}` | Delete a stopped or inactive profile |

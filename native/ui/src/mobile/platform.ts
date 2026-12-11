@@ -43,6 +43,6 @@ export async function androidCall<T>(method: string, params: Record<string, unkn
   if (previewTransport) return await previewTransport(method, params) as T;
   // The user may spend arbitrarily long in a system picker/permission dialog.
   // Activity teardown rejects abandoned replies; native work has its own limits.
-  const prompt = method === "android.file.pick" || method === "android.notifications.request";
+  const prompt = method === "android.file.pick" || method === "android.file.save" || method === "android.notifications.request";
   return await host.call(method, params, { timeout: prompt ? 0 : 45000 }) as T;
 }

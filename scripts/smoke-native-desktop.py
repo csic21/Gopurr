@@ -68,13 +68,14 @@ def main():
     ready = False
     summary = {"pages": [], "realCore": False, "loopbackTraffic": False,
                "invalidConfigRollback": False, "backupValidated": False,
+               "profileExportValidated": False,
                "osNetworkChangesRequested": False, "cleanShutdown": False}
 
     def request(method, params=None, expected_error=False, timeout=35):
         # An allowlist makes accidental privileged/system-network mutations in
         # future smoke-test edits fail before a request reaches the app.
         allowed = {"host.ping", "host.shutdown", "desktop.snapshot", "desktop.profiles.import",
-                   "desktop.profiles.get", "desktop.profiles.activate", "desktop.profiles.aggregate",
+                   "desktop.profiles.get", "desktop.profiles.export", "desktop.profiles.activate", "desktop.profiles.aggregate",
                    "desktop.group.select", "desktop.rules.save", "desktop.library.save",
                    "desktop.backup.export", "desktop.backup.inspect", "desktop.prefs.save"}
         assert method in allowed, f"Smoke test does not permit {method}"
@@ -194,6 +195,12 @@ def main():
         summary["invalidConfigRollback"] = True
         request("desktop.library.save", {"library": [{"id": "native-smoke", "name": "Smoke template", "yaml": "profile: {store-selected: true}\n"}]})
         request("desktop.rules.save", {"id": first["id"], "templateIds": ["native-smoke"]})
+        exported = request("desktop.profiles.export", {"id": first["id"]})
+        assert exported["fileName"] == "Desktop smoke source.yaml", exported
+        assert "store-selected" in exported["content"], "export missed the profile-local layers"
+        assert "external-controller" not in exported["content"], "export leaked controller settings"
+        assert "Native Smoke Route" in exported["content"]
+        summary["profileExportValidated"] = True
         second = request("desktop.profiles.import", {"name": "Second source", "content": SOURCE.replace("Native Smoke Route", "Second Smoke Route")})
         aggregate = request("desktop.profiles.aggregate", {"name": "Smoke combined", "spec": {"sources": [{"id": first["id"], "prefix": "One "}, {"id": second["id"], "prefix": "Two "}], "dedupe": True}})
         assert aggregate["profile"]["kind"] == "aggregate"

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gopurr/internal/core"
+	"gopurr/internal/patch"
 	"gopurr/internal/profile"
 )
 
@@ -294,6 +295,47 @@ func TestStatusAndDisconnectDoNotWaitForSubscriptionDownload(t *testing.T) {
 		t.Fatal("busy state survived cancelled import")
 	}
 }
+
+func TestProfileExportIncludesLocalEdits(t *testing.T) {
+	store, err := profile.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("proxies:\n  - {name: A, type: direct}\nproxy-groups:\n  - {name: Proxy, type: select, proxies: [DIRECT, A]}\nrules: ['MATCH,Proxy']\n")
+	p, err := store.AddBytesChecked("My Sub/One", raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localName := "Personal VPS"
+	store.Items[0].Overrides = &patch.ProfileOverrides{
+		ExtraRules: []string{"DOMAIN,local.example,DIRECT"},
+		ProxyEdits: &patch.ProxyEdits{Nodes: []patch.NodeEdit{{
+			Source: "", LocalID: "vps-1", Name: &localName, Server: strp2("198.51.100.1"), Port: intp2(443),
+			Options: map[string]any{"type": "trojan", "password": "pw"},
+		}}},
+	}
+	e := &Engine{store: store, core: &core.Core{}}
+	id, _ := json.Marshal(map[string]string{"id": p.ID})
+	result, err := e.Call(context.Background(), "profiles.export", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported := result.(ProfileExport)
+	if exported.FileName != "My Sub-One.yaml" {
+		t.Fatalf("unexpected export file name: %q", exported.FileName)
+	}
+	for _, want := range []string{"Personal VPS", "198.51.100.1", "DOMAIN,local.example,DIRECT", "MATCH,Proxy"} {
+		if !strings.Contains(exported.Content, want) {
+			t.Fatalf("export missing %q:\n%s", want, exported.Content)
+		}
+	}
+	if _, err := e.Call(context.Background(), "profiles.export", json.RawMessage(`{"id":"missing"}`)); err == nil {
+		t.Fatal("export accepted an unknown profile")
+	}
+}
+
+func strp2(s string) *string { return &s }
+func intp2(i int) *int       { return &i }
 
 func TestProfileEditorRenameAndDeleteArePortable(t *testing.T) {
 	store, err := profile.Open(t.TempDir())

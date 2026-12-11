@@ -149,6 +149,31 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 			out["content"] = string(body)
 			return out, nil
 		})
+	case "desktop.profiles.export":
+		return nativeMain(ctx, func() (any, error) {
+			if a.store == nil {
+				return nil, errors.New("profile store unavailable")
+			}
+			id := nativeString(p, "id")
+			item, e := a.store.Get(id)
+			if e != nil {
+				return nil, e
+			}
+			body, e := a.store.Content(id)
+			if e != nil {
+				return nil, e
+			}
+			out, e := patch.ExportProfile(body, a.ov.Library, a.profileOverrides(id))
+			if e != nil {
+				return nil, e
+			}
+			return map[string]any{
+				"id":       item.ID,
+				"name":     item.Name,
+				"fileName": profile.ExportFileName(item.Name),
+				"content":  string(out),
+			}, nil
+		})
 	case "desktop.profiles.import", "desktop.profiles.createLocal", "desktop.profiles.update", "desktop.profiles.updateAll", "desktop.profiles.edit", "desktop.profiles.activate", "desktop.profiles.delete", "desktop.profiles.aggregate", "desktop.profiles.aggregatePreview":
 		return a.nativeProfileCall(ctx, method, p)
 	case "desktop.proxies.parse":

@@ -2,7 +2,7 @@ import { PressableRow } from "./ui";
 import { Scroll, signal, Text, View } from "nsh";
 
 import { call } from "../client";
-import type { ParseResult, Profile, ProfileEditor, ProfileMutation } from "../client";
+import type { ParseResult, Profile, ProfileEditor, ProfileExport, ProfileMutation } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
 import { androidCall, androidHost, haptic } from "./platform";
@@ -326,6 +326,25 @@ async function saveEdit() {
   });
   if (ok) { haptic("confirm"); showToast(tr("订阅设置已保存", "Profile settings saved")); }
   else editError.set(error());
+}
+
+async function exportProfileFile(target: Profile) {
+  profileMenu.set(null);
+  let cancelled = false;
+  const done = await action(`export-${target.id}`, async () => {
+    const exported = await call<ProfileExport>("profiles.export", { id: target.id });
+    const file = await androidCall<{ saved?: boolean; cancelled?: boolean; name?: string }>("android.file.save", {
+      name: exported.fileName || `${target.name || "profile"}.yaml`,
+      content: exported.content,
+    });
+    if (file.cancelled) cancelled = true;
+  }, false);
+  if (done && !cancelled) {
+    haptic("confirm");
+    showToast(tr("配置已导出", "Configuration exported"));
+  } else if (!done) {
+    showToast(error());
+  }
 }
 
 async function refreshSingleProfile(target: Profile) {
@@ -844,6 +863,12 @@ export function Profiles() {
               profileMenu.set(null);
               void beginEdit(id);
             }} />
+          <GroupRow
+            testID={`sheet-export-${profileMenu()!.id}`}
+            icon="download"
+            title={tr("导出配置", "Export profile")}
+            subtitle={tr("保存为 YAML 文件（含本地自建节点与修改）", "Save as a YAML file (includes local nodes & edits")}
+            onPress={() => void exportProfileFile(profileMenu()!)} />
           <GroupRow
             testID={`delete-${profileMenu()!.id}`}
             icon="trash"

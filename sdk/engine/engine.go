@@ -349,7 +349,7 @@ func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage
 		return e.profilesLocked(), nil
 	case "profiles.createLocal":
 		return e.createLocalProfileLocked(ctx, params)
-	case "profiles.update", "profiles.delete", "profiles.editor":
+	case "profiles.update", "profiles.delete", "profiles.editor", "profiles.export":
 		return e.profileLocalCallLocked(ctx, method, params)
 	case "proxies.editor":
 		return e.proxyEditorCallLocked(params)

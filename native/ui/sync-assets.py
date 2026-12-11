@@ -114,7 +114,7 @@ for icon in (
     "arrow-left-right.svg", "power.svg",
     "plus.svg", "pencil.svg", "ellipsis-vertical.svg",
     "eye.svg", "eye-off.svg", "arrow-up.svg", "arrow-down.svg",
-    "copy.svg", "trash-2.svg", "rotate-ccw.svg",
+    "copy.svg", "trash-2.svg", "rotate-ccw.svg", "download.svg",
     "sliders-horizontal.svg", "square-stop.svg",
 ):
     shutil.copyfile(ROOT / "internal/app/icons" / icon, assets / "icons" / icon)
