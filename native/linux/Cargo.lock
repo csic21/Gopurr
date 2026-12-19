@@ -1142,6 +1142,7 @@ dependencies = [
 name = "gopurr"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ksni",
  "log",
  "nsh-base",

@@ -2,6 +2,9 @@ name: Linux NSH
 on:
   pull_request:
   workflow_call:
+    secrets:
+      MYGO_UPDATER_PRIVATE_KEY:
+        required: true
     inputs:
       tag:
         type: string
@@ -38,8 +41,12 @@ jobs:
           rustup default stable
       - name: Build and test Linux desktop
         run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            GOPURR_NSH_PUBLIC_KEY=$(jq -er '.updates.publicKey | select(length > 0)' mygo.json)
+            export GOPURR_NSH_PUBLIC_KEY
+          fi
           make native-linux
-          cargo test --manifest-path native/linux/Cargo.toml --locked --release
+          cargo test --manifest-path native/linux/Cargo.toml --locked --release --all-targets
           test -x bin/linux/gopurr-desktop
           test -s bin/linux/nsh/bundle.nshc
       - name: Package Linux desktop
@@ -47,12 +54,21 @@ jobs:
         run: |
           version=$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')
           test "v$version" = "$RELEASE_TAG"
+          cargo build --manifest-path native/linux/Cargo.toml --locked --release --example sign_linux
           tar -czf "Gopurr-$version-linux-x86_64.tar.gz" -C bin linux
+      - name: Sign and verify NSH update manifest
+        if: inputs.tag != ''
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: .cache/target/release/examples/sign_linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.tag != ''
         with:
           name: release-linux-x86_64
-          path: Gopurr-*-linux-x86_64.tar.gz
+          path: |
+            Gopurr-*-linux-x86_64.tar.gz
+            latest.json
+            latest.json.sig
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
