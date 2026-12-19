@@ -22,6 +22,8 @@ jobs:
     uses: ./.github/workflows/linux.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
+    secrets:
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
 
   windows-nsh:
     uses: ./.github/workflows/windows-nsh.yml
@@ -187,6 +189,11 @@ jobs:
           test -s "Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz"
           test -s "gopurr-setup-${RELEASE_TAG#v}-amd64.exe"
           test -s "gopurr-${RELEASE_TAG#v}-android-arm64-v8a.apk"
+          test -s latest.json
+          test -s latest.json.sig
+          jq -e --arg version "${RELEASE_TAG#v}" '.version == $version' latest.json
+          digest=$(jq -er '.platforms["linux-x86_64"].sha256' latest.json)
+          echo "$digest  Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz" | sha256sum --check
           test -s update-darwin-arm64.json
           test -s update-windows-amd64.json
           test -s update-native-darwin-arm64.json
@@ -201,7 +208,7 @@ jobs:
           test -s update-android.json
           cmp -s update-darwin-arm64.json update-native-darwin-arm64.json
           cmp -s update-windows-amd64.json update-native-windows-amd64.json
-          sha256sum -- *.dmg *.exe *.apk *.tar.gz *.json > SHA256SUMS
+          sha256sum -- *.dmg *.exe *.apk *.tar.gz *.json latest.json.sig > SHA256SUMS
       - name: Publish after all platforms succeed
         shell: bash
         run: |

@@ -10,22 +10,15 @@ Data lives under `$XDG_CONFIG_HOME/Gopurr` (normally `~/.config/Gopurr`). For MC
 
 Plasma 6 uses kreadconfig6, kwriteconfig6 and dbus-send for KIO. Other desktops use GSettings and need the GNOME proxy schemas and a writable session dconf database. Applications ignoring these settings need an explicit proxy or TUN. Install kdialog on KDE or zenity elsewhere for file selection, wl-clipboard on Wayland or xclip on X11 for copying text, and xdg-utils for opening external links.
 
-Linux does not yet ship a signed updater feed, global shortcuts or a distribution package. The tray provides show and quit actions. Features requiring platform services need verification on each desktop.
+Linux does not yet ship global shortcuts or a distribution package. The tray provides show and quit actions. Features requiring platform services need verification on each desktop.
 
 ## Signed desktop updates
 
 The Linux host uses the official `nsh/updater` module for checks, downloads, verification and staging. Installation runs on clean exit, after the backend has restored the proxy. The host handles relaunch because NSH is embedded in an AppView. Developer builds without a trusted key have application updates disabled. Subscription refresh is independent.
 
-For a release, build from a clean checkout with `GOPURR_NSH_PUBLIC_KEY` set to the contents of the release public key file. Never bundle the secret key. Archive the complete application directory and publish the archive and both files produced by NSH together in the GitHub release.
+Starting with v0.6.134 the Linux release workflow pins the existing public key from `mygo.json`. The signing step uses the repository's existing Ed25519 release secret with the official NSH CLI. It verifies the signature and the publish job checks the archive digest before publishing `latest.json`, `latest.json.sig` and the archive together.
 
-```sh
-version=$(python3 -c 'import json; print(json.load(open("native/ui/nsh.json"))["version"])')
-archive="Gopurr-$version-linux-x86_64.tar.gz"
-tar -czf "$archive" -C bin linux
-.cache/nsh/nsh/bin/nsh update-manifest --entry bin/native/linux-release/Desktop.tsx --base-url "https://github.com/csic21/Gopurr/releases/download/v$version" --key "$NSH_SIGNING_KEY_FILE" "$archive"
-```
-
-Publish `latest.json` and `latest.json.sig` alongside the archive. This updates the user-owned application only. Systemd uses a separate administrator-installed core.
+Install the complete archive in a dedicated user-writable directory. Users of v0.6.133 need to install a signed build manually once. NSH replaces the entire application directory on exit. Keep configuration outside it. The separately installed systemd core must be updated by an administrator.
 
 ## Optional systemd core
 
