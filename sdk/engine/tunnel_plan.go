@@ -122,6 +122,10 @@ func (e *Engine) tunnelPlanWithOptionsLocked(scope AppScope, backgroundMesh bool
 	if err != nil {
 		return TunnelPlan{}, err
 	}
+	p, err = e.sanitizeStoredGroupMembersLocked(p, raw)
+	if err != nil {
+		return TunnelPlan{}, err
+	}
 	prepared, baseCount, err := e.prepareWithBaseCountLocked(raw, p)
 	if err != nil {
 		return TunnelPlan{}, err

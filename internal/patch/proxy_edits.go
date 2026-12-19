@@ -135,7 +135,9 @@ func PreviewProxyEdits(raw []byte, edits *ProxyEdits) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyProxyEdits(doc, edits); err != nil {
+	// Editor preview stays strict for names the user just typed. Inherited
+	// subscription members that no longer exist are still omitted.
+	if err := applyProxyEditsMode(doc, edits, false); err != nil {
 		return nil, err
 	}
 	return yaml.Marshal(doc)
@@ -434,6 +436,218 @@ func PruneDeletedLocalNodeRefs(previous, next *ProxyEdits) (*ProxyEdits, []strin
 	return out, deletedNames
 }
 
+// PruneDanglingGroupMembers drops saved group member names that the current
+// subscription no longer defines. Inherited names are omitted when the config
+// is applied; this updates the stored edit so a later save does not keep the
+// stale name. Rules, dialer-proxy and inbound targets are left unchanged.
+func PruneDanglingGroupMembers(raw []byte, edits *ProxyEdits) (*ProxyEdits, bool) {
+	if edits == nil || len(edits.Groups) == 0 {
+		return edits, false
+	}
+	doc, err := readConfigMap(raw, localize.Text("订阅配置"))
+	if err != nil {
+		return edits, false
+	}
+	names := proxyNameSet(doc, edits)
+	idx := edits.TargetIndex()
+	out := CloneProxyEdits(edits)
+	changed := false
+	kept := make([]GroupEdit, 0, len(out.Groups))
+	for _, g := range out.Groups {
+		if g.Members != nil {
+			filtered, dirty := filterExistingMembers(*g.Members, names, idx)
+			if dirty {
+				changed = true
+				g.Members = &filtered
+			}
+		}
+		if len(g.AppendMembers) > 0 {
+			filtered, dirty := filterExistingMembers(g.AppendMembers, names, idx)
+			if dirty {
+				changed = true
+				g.AppendMembers = filtered
+			}
+		}
+		if g.Source != "" && !g.Delete && g.Name == nil && g.Type == nil && g.Members == nil && len(g.AppendMembers) == 0 && len(g.Aliases) == 0 {
+			changed = true
+			continue
+		}
+		kept = append(kept, g)
+	}
+	if !changed {
+		return edits, false
+	}
+	out.Groups = kept
+	if len(out.Nodes) == 0 && len(out.Groups) == 0 {
+		return nil, true
+	}
+	return out, true
+}
+
+// RejectNewMissingGroupMembers reports a member name introduced by this save
+// that the current config does not define. A name already stored from an
+// earlier save is a stale subscription reference and is not rejected here;
+// PruneDanglingGroupMembers removes it.
+func RejectNewMissingGroupMembers(raw []byte, previous, next *ProxyEdits) error {
+	if next == nil || len(next.Groups) == 0 {
+		return nil
+	}
+	doc, err := readConfigMap(raw, localize.Text("订阅配置"))
+	if err != nil {
+		return err
+	}
+	names := proxyNameSet(doc, next)
+	idx := next.TargetIndex()
+	prior := map[string]bool{}
+	if previous != nil {
+		for _, g := range previous.Groups {
+			if g.Members != nil {
+				for _, member := range *g.Members {
+					prior[member] = true
+				}
+			}
+			for _, member := range g.AppendMembers {
+				prior[member] = true
+			}
+		}
+	}
+	for _, g := range next.Groups {
+		label := g.Source
+		if g.Name != nil && *g.Name != "" {
+			label = *g.Name
+		}
+		check := func(member string) error {
+			if proxyNameExists(names, idx, member) || prior[member] {
+				return nil
+			}
+			return fmt.Errorf(localize.Text("策略组 %q 的成员 %q 不存在"), label, member)
+		}
+		if g.Members != nil {
+			for _, member := range *g.Members {
+				if err := check(member); err != nil {
+					return err
+				}
+			}
+		}
+		for _, member := range g.AppendMembers {
+			if err := check(member); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func filterExistingMembers(members []string, names map[string]bool, idx *ProxyTargetIndex) ([]string, bool) {
+	kept := make([]string, 0, len(members))
+	changed := false
+	for _, member := range members {
+		if proxyNameExists(names, idx, member) {
+			kept = append(kept, member)
+			continue
+		}
+		changed = true
+	}
+	return kept, changed
+}
+
+func proxyNameExists(names map[string]bool, idx *ProxyTargetIndex, member string) bool {
+	if member == "" {
+		return false
+	}
+	if names[member] {
+		return true
+	}
+	if idx == nil {
+		return false
+	}
+	if target := idx.Target(member); names[target] {
+		return true
+	}
+	if target := idx.AliasTarget(member); names[target] {
+		return true
+	}
+	return false
+}
+
+// proxyNameSet is the set of policy names a group member may cite: builtins,
+// proxies and groups in the document, plus names introduced or renamed by edits.
+// Deleted sources are absent, so a saved member list cannot keep them.
+func proxyNameSet(doc map[string]any, edits *ProxyEdits) map[string]bool {
+	names := map[string]bool{}
+	for name := range proxyBuiltins {
+		names[name] = true
+	}
+	deletedNodes := map[string]bool{}
+	deletedGroups := map[string]bool{}
+	if edits != nil {
+		for _, e := range edits.Nodes {
+			if e.Delete && e.Source != "" {
+				deletedNodes[e.Source] = true
+				for _, alias := range e.Aliases {
+					deletedNodes[alias] = true
+				}
+			}
+		}
+		for _, e := range edits.Groups {
+			if e.Delete && e.Source != "" {
+				deletedGroups[e.Source] = true
+				for _, alias := range e.Aliases {
+					deletedGroups[alias] = true
+				}
+			}
+		}
+	}
+	if doc != nil {
+		for _, entry := range proxyEntries(doc, "proxies") {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := m["name"].(string)
+			if name != "" && !deletedNodes[name] {
+				names[name] = true
+			}
+		}
+		for _, entry := range proxyEntries(doc, "proxy-groups") {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := m["name"].(string)
+			if name != "" && !deletedGroups[name] {
+				names[name] = true
+			}
+		}
+	}
+	if edits == nil {
+		return names
+	}
+	for _, e := range edits.Nodes {
+		if e.Delete {
+			continue
+		}
+		if e.Source != "" {
+			names[e.Source] = true
+		}
+		if e.Name != nil && *e.Name != "" {
+			names[*e.Name] = true
+		}
+	}
+	for _, e := range edits.Groups {
+		if e.Delete {
+			continue
+		}
+		if e.Source != "" {
+			names[e.Source] = true
+		}
+		if e.Name != nil && *e.Name != "" {
+			names[*e.Name] = true
+		}
+	}
+	return names
+}
+
 // ValidateDeletedNodeRefs checks that a compiled configuration no longer
 // references any deleted local node via dialer-proxy, listeners, tunnels, or rules.
 func ValidateDeletedNodeRefs(raw []byte, deletedNames []string) error {
@@ -558,7 +772,52 @@ func formatRewrittenRule(kind, payload, target string, params []string) string {
 }
 
 func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
+	return applyProxyEditsMode(doc, edits, false)
+}
+
+// omitUnresolvedGroupMembers removes proxy-group members that are not a proxy,
+// another group, or a builtin policy. Provider-backed groups keep their `use`
+// list. A group left with no members and no provider inclusion fails.
+func omitUnresolvedGroupMembers(doc map[string]any) error {
+	if err := validateConfigStructure(doc); err != nil {
+		return err
+	}
+	names := proxyNameSet(doc, nil)
+	for _, entry := range proxyEntries(doc, "proxy-groups") {
+		m := entry.(map[string]any)
+		raw := proxyMembers(m)
+		kept := make([]any, 0, len(raw))
+		dropped := false
+		for _, member := range raw {
+			if names[member] {
+				kept = append(kept, member)
+				continue
+			}
+			dropped = true
+		}
+		if !dropped {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if len(kept) == 0 && len(proxyEntries(m, "use")) == 0 && m["include-all"] != true && m["include-all-proxies"] != true && m["include-all-providers"] != true {
+			return fmt.Errorf(localize.Text("策略组 %q 至少需要一个成员"), name)
+		}
+		m["proxies"] = kept
+	}
+	return nil
+}
+
+// applyProxyEditsMode applies local proxy and group edits. When dropMissing is
+// set, a saved member the subscription no longer provides is omitted instead of
+// failing the whole profile. Editor preview keeps dropMissing false so a name
+// the user just typed is still rejected. Inherited subscription members that
+// do not exist are always omitted: a local edit must not fail because the
+// provider left a stale name in the group.
+func applyProxyEditsMode(doc map[string]any, edits *ProxyEdits, dropMissing bool) error {
 	if edits == nil || len(edits.Nodes)+len(edits.Groups) == 0 {
+		if dropMissing {
+			return omitUnresolvedGroupMembers(doc)
+		}
 		return nil
 	}
 	if err := validateConfigStructure(doc); err != nil {
@@ -890,6 +1149,21 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 		rawAppended := appendedMembers[name]
 		members := make([]string, 0, len(rawInherited)+len(rawAppended))
 		nodeDeletedFromGroup := false
+		droppedMissing := false
+		// authored is a name stored in this profile's group edit. Inherited
+		// names come from the subscription and are dropped when they no longer
+		// resolve. A name the user just added is rejected unless dropMissing is
+		// set for apply and subscription refresh.
+		keepMember := func(resolved string, authored bool) (bool, error) {
+			if all[resolved] {
+				return true, nil
+			}
+			if authored && !dropMissing {
+				return false, fmt.Errorf(localize.Text("策略组 %q 的成员 %q 不存在"), name, resolved)
+			}
+			droppedMissing = true
+			return false, nil
+		}
 
 		if !explicitMembers[name] {
 			seenInherited := map[string]bool{}
@@ -902,8 +1176,12 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 				if deleted[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 仍被 %q 使用，请先修改成员"), resolved, name)
 				}
-				if changedGroups[name] && !all[resolved] {
-					return fmt.Errorf(localize.Text("策略组 %q 的成员 %q 不存在"), name, resolved)
+				keep, err := keepMember(resolved, false)
+				if err != nil {
+					return err
+				}
+				if !keep {
+					continue
 				}
 				if seenInherited[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 的成员重复"), name)
@@ -921,8 +1199,12 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 				if deleted[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 仍被 %q 使用，请先修改成员"), resolved, name)
 				}
-				if changedGroups[name] && !all[resolved] {
-					return fmt.Errorf(localize.Text("策略组 %q 的成员 %q 不存在"), name, resolved)
+				keep, err := keepMember(resolved, true)
+				if err != nil {
+					return err
+				}
+				if !keep {
+					continue
 				}
 				if seenAppended[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 的成员重复"), name)
@@ -949,8 +1231,12 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 				if deleted[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 仍被 %q 使用，请先修改成员"), resolved, name)
 				}
-				if changedGroups[name] && !all[resolved] {
-					return fmt.Errorf(localize.Text("策略组 %q 的成员 %q 不存在"), name, resolved)
+				keep, err := keepMember(resolved, true)
+				if err != nil {
+					return err
+				}
+				if !keep {
+					continue
 				}
 				if seenMembers[resolved] {
 					return fmt.Errorf(localize.Text("策略组 %q 的成员重复"), name)
@@ -959,7 +1245,7 @@ func applyProxyEdits(doc map[string]any, edits *ProxyEdits) error {
 				members = append(members, resolved)
 			}
 		}
-		if (changedGroups[name] || nodeDeletedFromGroup) && len(members) == 0 && len(proxyEntries(m, "use")) == 0 && m["include-all"] != true && m["include-all-proxies"] != true && m["include-all-providers"] != true {
+		if (changedGroups[name] || nodeDeletedFromGroup || droppedMissing) && len(members) == 0 && len(proxyEntries(m, "use")) == 0 && m["include-all"] != true && m["include-all-proxies"] != true && m["include-all-providers"] != true {
 			return fmt.Errorf(localize.Text("策略组 %q 至少需要一个成员"), name)
 		}
 		values := make([]any, len(members))

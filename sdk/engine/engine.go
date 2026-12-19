@@ -531,6 +531,10 @@ func (e *Engine) activateLocked(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
+		p, err = e.sanitizeStoredGroupMembersLocked(p, raw)
+		if err != nil {
+			return err
+		}
 		if _, _, err := e.prepareWithBaseCountLocked(raw, p); err != nil {
 			return err
 		}
@@ -560,6 +564,10 @@ func (e *Engine) activateLocked(ctx context.Context, id string) error {
 			return err
 		}
 		raw, err = e.store.Content(id)
+		if err != nil {
+			return err
+		}
+		p, err = e.sanitizeStoredGroupMembersLocked(p, raw)
 		if err != nil {
 			return err
 		}
@@ -683,6 +691,27 @@ func (e *Engine) stopLocked() {
 	e.meshRouteKey = ""
 	e.meshRouteError = ""
 	e.pendingPlan = nil
+}
+
+// sanitizeStoredGroupMembersLocked drops saved group members the current
+// subscription no longer defines and writes that cleanup before the profile
+// is applied. Editor saves do not use this path, so a newly typed name is
+// still rejected there.
+func (e *Engine) sanitizeStoredGroupMembersLocked(p profile.Profile, raw []byte) (profile.Profile, error) {
+	if e.store == nil || p.ID == "" || p.ID == meshOnlyProfileID || p.Overrides == nil {
+		return p, nil
+	}
+	next, changed := patch.PruneDanglingGroupMembers(raw, p.Overrides.ProxyEdits)
+	if !changed {
+		return p, nil
+	}
+	local := *p.Overrides
+	local.ProxyEdits = next
+	if err := e.store.SetOverrides(p.ID, local); err != nil {
+		return p, err
+	}
+	p.Overrides = &local
+	return p, nil
 }
 
 // prepareLocked keeps source rules and node credentials but takes exclusive

@@ -639,6 +639,64 @@ func TestApplyProxyEditsSkipAndSubRuleDeletionChecks(t *testing.T) {
 	}
 }
 
+func TestMissingGroupMembersAreDroppedOnApplyAndRejectedWhenNewlyTyped(t *testing.T) {
+	source := strings.Replace(proxyEditFixture, "proxies: [One, Two, DIRECT]", "proxies: [One, Two, DIRECT, \"新加坡 A10 联通优化\"]", 1)
+	edits := &ProxyEdits{
+		Nodes:  []NodeEdit{{Source: "", LocalID: "local-1", Name: proxyString("我的节点"), Server: proxyString("203.0.113.8"), Port: proxyInt(443), Options: map[string]any{"type": "trojan", "password": "pw"}}},
+		Groups: []GroupEdit{{Source: "Choice", AppendMembers: []string{"我的节点", "新加坡 A10 联通优化"}}},
+	}
+	// A name already stored from an earlier save is stale, not a new typo.
+	if err := RejectNewMissingGroupMembers([]byte(source), edits, edits); err != nil {
+		t.Fatalf("previously saved missing member rejected: %v", err)
+	}
+	fresh := CloneProxyEdits(edits)
+	fresh.Groups[0].AppendMembers = append(fresh.Groups[0].AppendMembers, "刚填的不存在")
+	if err := RejectNewMissingGroupMembers([]byte(source), edits, fresh); err == nil || !strings.Contains(err.Error(), "刚填的不存在") {
+		t.Fatalf("new missing member accepted: %v", err)
+	}
+	pruned, changed := PruneDanglingGroupMembers([]byte(source), edits)
+	if !changed || pruned == nil || !reflect.DeepEqual(pruned.Groups[0].AppendMembers, []string{"我的节点"}) {
+		t.Fatalf("prune = changed:%v edits:%+v", changed, pruned)
+	}
+	// Editor preview still rejects a member list the user just set to a missing name.
+	if _, err := PreviewProxyEdits([]byte(source), &ProxyEdits{Groups: []GroupEdit{{Source: "Choice", Members: proxyStrings("One", "新加坡 A10 联通优化")}}}); err == nil {
+		t.Fatal("editor preview accepted a newly listed missing member")
+	}
+	// Applying the saved edit drops the stale inherited name and the stale append,
+	// and keeps the local node.
+	raw, err := ApplyLayers([]byte(source), Default(), ProfileOverrides{ProxyEdits: edits})
+	if err != nil {
+		t.Fatalf("apply failed: %v", err)
+	}
+	doc := proxyDocument(t, raw)
+	if !reflect.DeepEqual(proxyMembers(proxyEntries(doc, "proxy-groups")[0].(map[string]any)), []string{"One", "Two", "DIRECT", "我的节点"}) {
+		t.Fatalf("applied members = %v", proxyMembers(proxyEntries(doc, "proxy-groups")[0].(map[string]any)))
+	}
+	// A subscription with no local edits still drops a dangling group member.
+	plain, err := ApplyLayers([]byte(source), Default(), ProfileOverrides{})
+	if err != nil {
+		t.Fatalf("plain apply failed: %v", err)
+	}
+	plainDoc := proxyDocument(t, plain)
+	if !reflect.DeepEqual(proxyMembers(proxyEntries(plainDoc, "proxy-groups")[0].(map[string]any)), []string{"One", "Two", "DIRECT"}) {
+		t.Fatalf("plain members = %v", proxyMembers(proxyEntries(plainDoc, "proxy-groups")[0].(map[string]any)))
+	}
+	// Dropping every member still fails.
+	onlyGone := strings.Replace(source, "proxies: [One, Two, DIRECT, \"新加坡 A10 联通优化\"]", "proxies: [\"新加坡 A10 联通优化\"]", 1)
+	if _, err := ApplyLayers([]byte(onlyGone), Default(), ProfileOverrides{}); err == nil || !strings.Contains(err.Error(), "至少需要一个成员") {
+		t.Fatalf("empty group accepted: %v", err)
+	}
+	// A rule that still names the missing proxy is left unchanged.
+	withRule := strings.Replace(source, "MATCH,Outer", "DOMAIN,gone.example,新加坡 A10 联通优化\n  - MATCH,Outer", 1)
+	kept, err := ApplyLayers([]byte(withRule), Default(), ProfileOverrides{})
+	if err != nil {
+		t.Fatalf("rule apply failed: %v", err)
+	}
+	if !strings.Contains(string(kept), "DOMAIN,gone.example,新加坡 A10 联通优化") {
+		t.Fatal("rule target was rewritten")
+	}
+}
+
 func cloneProxyBenchDoc(src map[string]any) map[string]any {
 	dst := make(map[string]any, len(src))
 	for k, v := range src {

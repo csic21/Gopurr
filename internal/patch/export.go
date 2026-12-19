@@ -40,7 +40,7 @@ func ExportProfile(raw []byte, library []OverrideTemplate, local ProfileOverride
 	if err := applyNetworkFeatures(doc, Overrides{DNSEnable: local.DNSEnable}); err != nil {
 		return nil, fmt.Errorf(localize.Text("订阅 DNS：%w"), err)
 	}
-	if err := applyProxyEdits(doc, local.ProxyEdits); err != nil {
+	if err := applyProxyEditsMode(doc, local.ProxyEdits, true); err != nil {
 		return nil, err
 	}
 	if err := validateConfigStructure(doc); err != nil {

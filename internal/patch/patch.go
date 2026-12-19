@@ -192,7 +192,7 @@ func ApplyLayers(raw []byte, ov Overrides, local ProfileOverrides) ([]byte, erro
 	if err := applyNetworkFeatures(doc, Overrides{DNSEnable: dnsEnable, SnifferEnable: ov.SnifferEnable}); err != nil {
 		return nil, err
 	}
-	if err := applyProxyEdits(doc, local.ProxyEdits); err != nil {
+	if err := applyProxyEditsMode(doc, local.ProxyEdits, true); err != nil {
 		return nil, err
 	}
 	if err := validateConfigStructure(doc); err != nil {

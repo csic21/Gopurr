@@ -331,6 +331,12 @@ func (e *Engine) proxySaveCallLocked(ctx context.Context, params json.RawMessage
 		local = *item.Overrides
 	}
 	pruned, deletedLocal := patch.PruneDeletedLocalNodeRefs(local.ProxyEdits, request.Edits)
+	if err := patch.RejectNewMissingGroupMembers(raw, local.ProxyEdits, pruned); err != nil {
+		return nil, failure("invalid_config", err.Error())
+	}
+	if cleaned, changed := patch.PruneDanglingGroupMembers(raw, pruned); changed {
+		pruned = cleaned
+	}
 
 	var nextRevision string
 	var updatedItem profile.Profile

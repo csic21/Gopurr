@@ -106,6 +106,10 @@ func (e *Engine) profileNetworkCall(ctx context.Context, method string, params j
 		}
 		e.operation.ProfileID = item.ID
 		e.operation.Phase = "validating"
+		item, err := e.sanitizeStoredGroupMembersLocked(item, raw)
+		if err != nil {
+			return workflow.ProfilePlan{}, err
+		}
 		managed, err := e.prepareLocked(raw, item)
 		if err != nil {
 			return workflow.ProfilePlan{}, err

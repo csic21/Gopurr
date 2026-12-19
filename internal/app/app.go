@@ -415,6 +415,10 @@ func (a *App) configBytesFor(overrides patch.Overrides) ([]byte, error) {
 			if p.Overrides != nil {
 				local = *p.Overrides
 			}
+			local, err = a.persistPrunedGroupMembers(id, raw, local)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(raw) == 0 {

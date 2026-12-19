@@ -192,6 +192,11 @@ func (a *App) refreshManagedProfileOnlyContext(ctx context.Context, id string) e
 			if item.Overrides != nil {
 				local = *item.Overrides
 			}
+			var err error
+			local, err = a.persistPrunedGroupMembers(item.ID, raw, local)
+			if err != nil {
+				return workflow.ProfilePlan{}, err
+			}
 			global := a.runtimeOverrides()
 			if !active {
 				global.ExtraRules, global.AppRules, global.TunEnable = nil, nil, false

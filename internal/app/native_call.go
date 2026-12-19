@@ -609,7 +609,17 @@ func (a *App) nativeSaveProxies(ctx context.Context, p map[string]json.RawMessag
 			return nil, err
 		}
 		local := a.profileOverrides(id)
+		raw, err := a.store.Content(id)
+		if err != nil {
+			return nil, err
+		}
 		pruned, deletedLocal := patch.PruneDeletedLocalNodeRefs(local.ProxyEdits, edits)
+		if err := patch.RejectNewMissingGroupMembers(raw, local.ProxyEdits, pruned); err != nil {
+			return nil, err
+		}
+		if cleaned, changed := patch.PruneDanglingGroupMembers(raw, pruned); changed {
+			pruned = cleaned
+		}
 		local.ProxyEdits = pruned
 		if len(deletedLocal) > 0 {
 			raw, err := a.store.Content(id)
