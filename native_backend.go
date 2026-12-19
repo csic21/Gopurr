@@ -504,7 +504,9 @@ func nativeFileDialog(method string, params json.RawMessage) (any, error) {
 	case "logs":
 		extensions = []string{"txt", "log"}
 	case "application":
-		extensions = []string{"app", "exe"}
+		if runtime.GOOS != "linux" {
+			extensions = []string{"app", "exe"}
+		}
 	default:
 		return nil, fmt.Errorf("unknown file kind %q", p.Kind)
 	}

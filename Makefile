@@ -131,8 +131,12 @@ clean:
 	rm -rf bin
 
 .PHONY: native-linux
-native-linux:
-	mkdir -p bin/linux
+native-linux: export NSH_BOOTSTRAP_EMBEDS := none
+native-linux: native-desktop-ui
+	mkdir -p bin/linux/nsh
 	go build -o bin/linux/gopurr-desktop .
-	install -m755 native/linux/gopurr bin/linux/
-	install -m644 native/linux/backend.py internal/brand/{icon,tray}.png bin/linux/
+	cargo build --manifest-path native/linux/Cargo.toml --locked --release --target-dir .cache/target
+	install -m755 .cache/target/release/gopurr bin/linux/
+	install -m644 internal/brand/{icon,tray}.png bin/linux/
+	install -m644 native/linux/{gopurr@.service,README.md} bin/linux/
+	python3 native/linux/package.py

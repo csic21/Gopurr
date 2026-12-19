@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 
 	ui "gopurr/internal/appui"
@@ -58,6 +59,10 @@ func (a *App) initSoftwareUpdates() {
 }
 
 func (a *App) startSoftwareUpdates() {
+	// The Linux NSH host owns update checks and installation.
+	if runtime.GOOS == "linux" {
+		return
+	}
 	a.initSoftwareUpdates()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stopSoftwareUpdates = cancel

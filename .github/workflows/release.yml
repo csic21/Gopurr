@@ -18,6 +18,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
   windows-nsh:
     uses: ./.github/workflows/windows-nsh.yml
     with:
@@ -151,7 +156,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [build, android, windows-nsh]
+    needs: [build, android, windows-nsh, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,6 +184,7 @@ jobs:
         shell: bash
         run: |
           test -s "gopurr-${RELEASE_TAG#v}-arm64.dmg"
+          test -s "Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz"
           test -s "gopurr-setup-${RELEASE_TAG#v}-amd64.exe"
           test -s "gopurr-${RELEASE_TAG#v}-android-arm64-v8a.apk"
           test -s update-darwin-arm64.json

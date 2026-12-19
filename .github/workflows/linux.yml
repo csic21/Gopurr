@@ -1,0 +1,58 @@
+name: Linux NSH
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/target
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/*.png
+            !/native/ui/screenshots/
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install GTK and compiler dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libclang-dev clang pkg-config
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Build and test Linux desktop
+        run: |
+          make native-linux
+          cargo test --manifest-path native/linux/Cargo.toml --locked --release
+          test -x bin/linux/gopurr-desktop
+          test -s bin/linux/nsh/bundle.nshc
+      - name: Package Linux desktop
+        if: inputs.tag != ''
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')
+          test "v$version" = "$RELEASE_TAG"
+          tar -czf "Gopurr-$version-linux-x86_64.tar.gz" -C bin linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.tag != ''
+        with:
+          name: release-linux-x86_64
+          path: Gopurr-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

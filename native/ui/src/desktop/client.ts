@@ -1,4 +1,5 @@
 import { host, signal, setColorScheme, cleanup } from "nsh";
+import { desktopUpdater } from "./nsh-update";
 import { language, tr } from "./i18n";
 import { mergeDesktopSnapshot } from "./snapshot";
 import type { DesktopSnapshot, Page } from "./types";
@@ -6,6 +7,8 @@ export const desktopPlatform = signal(String(host.params.platform??"darwin"));
 export const page = signal<Page>((["overview","subs","proxies","conns","mesh","rules","logs","settings"].includes(String(host.params.page)) ? host.params.page : "overview") as Page);
 export const state = signal<DesktopSnapshot>({apiVersion:2,status:{traffic:{}},prefs:{},network:{},features:{},profiles:[],groups:[],history:[],service:{},capabilities:{}});
 export const snapshot = state;
+const updater = host.params.nshUpdates === true
+  ? desktopUpdater(update => state.set({...state(),update})) : undefined;
 export const busy = signal("");
 export const error = signal("");
 export const transientError = signal("");
@@ -28,6 +31,7 @@ export async function nativeCall<T=any>(method:string,params:any={}):Promise<T> 
 }
 export async function call<T=any>(method:string,params:any={}):Promise<T> {
   if(previewTransport) return previewTransport(method,params);
+  if(updater && method.startsWith("desktop.update.")) return await updater.command(method) as T;
   if(!host.available()) throw new Error("Launch Gopurr from its native desktop app.");
   const reply=await host.call("desktop.dispatch",{method,params},{timeout:0}) as {result?:T;error?:{message:string}|string};
   if(reply.error) throw new Error(typeof reply.error==="string"?reply.error:reply.error.message);
@@ -60,6 +64,7 @@ export async function refresh():Promise<void> {
     if(next.apiVersion!==2) throw new Error("The desktop service and UI versions do not match.");
     // Object identities survive a JSON round trip only through this merge;
     // unchanged rows and controls then remain the same NSH nodes.
+    if(updater) next.update=updater.snapshot(!!next.prefs?.checkAppUpdates);
     const merged=mergeDesktopSnapshot(state(),next,requestedPage);
     if(merged!==state())state.set(merged);
     loaded.set(true);

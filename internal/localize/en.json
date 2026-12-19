@@ -1,4 +1,7 @@
 {
+  "启用已安装的 systemd 服务。内核将以当前用户身份运行，拥有网络管理权限，并在开机时启动。": "Enable the installed systemd service. The core will run as the current user with network administration privileges and start at boot.",
+  "停用当前用户的 systemd 内核服务并取消开机启动。": "Stop the current user's systemd core service and disable it at boot.",
+  "systemd 可能通过 polkit 请求管理员授权。": "systemd may request administrator authorization through polkit.",
   "窗口标题栏": "Window title bar",
   "超时": "Timed out",
   "30 秒": "30 sec",

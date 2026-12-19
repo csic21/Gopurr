@@ -110,6 +110,9 @@ func WaitInstalled(timeout time.Duration) bool {
 }
 
 func InstallDescription() string {
+	if runtime.GOOS == "linux" {
+		return localize.Text("启用已安装的 systemd 服务。内核将以当前用户身份运行，拥有网络管理权限，并在开机时启动。")
+	}
 	if runtime.GOOS == "windows" {
 		return localize.Text("会将内核复制到 Program Files\\Gopurr\\Service，并注册 Gopurr Core Windows 系统服务，以 SYSTEM 身份运行，同时配置内核专用防火墙规则和崩溃恢复。\n\n只有 TUN 需要它；不安装也能使用系统代理。可在网络详情中卸载并清理防火墙规则。\n\nWindows 会显示 UAC 管理员授权。")
 	}
@@ -117,6 +120,9 @@ func InstallDescription() string {
 }
 
 func UninstallDescription() string {
+	if runtime.GOOS == "linux" {
+		return localize.Text("停用当前用户的 systemd 内核服务并取消开机启动。")
+	}
 	if runtime.GOOS == "windows" {
 		return localize.Text("会停止并删除 Gopurr Core Windows 系统服务及其受保护的内核副本，需要 UAC 管理员授权。卸载后 TUN 会关闭，订阅与设置保留。")
 	}
@@ -124,6 +130,9 @@ func UninstallDescription() string {
 }
 
 func AuthorizationHint() string {
+	if runtime.GOOS == "linux" {
+		return localize.Text("systemd 可能通过 polkit 请求管理员授权。")
+	}
 	if runtime.GOOS == "windows" {
 		return localize.Text("正在安装服务，请在 Windows UAC 中确认授权…")
 	}
