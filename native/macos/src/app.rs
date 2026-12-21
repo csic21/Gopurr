@@ -1,6 +1,6 @@
 use crate::{
     bridge::{NativeBridge, OpenOutcome, ShutdownOutcome},
-    plist::{LaunchConfig, read_initial_prefs, resolve_launch_config},
+    plist::{LaunchConfig, has_fresh_relaunch_show, read_initial_prefs, resolve_launch_config},
     tray::{TrayCallbacks, TrayController},
     window::{
         DEFAULT_HEIGHT, DEFAULT_WIDTH, TITLEBAR_HEIGHT, TITLEBAR_INSET, apply_appearance,
@@ -960,12 +960,50 @@ fn show_fatal_alert(mtm: MainThreadMarker, title: &str, detail: &str) {
     alert.runModal();
 }
 
+fn initial_activation_policy(
+    prefs: &Value,
+    show_window_on_launch: bool,
+) -> NSApplicationActivationPolicy {
+    let initial_silent =
+        prefs["silentStart"].as_bool() == Some(true) && !show_window_on_launch;
+    let initial_dock_hide = prefs["dockVisibility"].as_str() == Some("hide")
+        || (prefs["dockVisibility"].as_str() == Some("follow-window") && initial_silent);
+    if initial_silent || initial_dock_hide {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    }
+}
+
 pub fn run() -> Result<(), String> {
     let config = resolve_launch_config()?;
 
-    // Open or activate backend BEFORE initializing AppKit UI so a second-instance
+    // Preflight single-instance lock BEFORE initializing AppKit so a second-instance
     // launch forwards activation and exits immediately with zero Dock bounce.
-    let bridge = match NativeBridge::open(config.clone())? {
+    if !NativeBridge::preflight(&config)? {
+        NativeBridge::activate_existing(&config);
+        return Ok(());
+    }
+
+    let mtm =
+        MainThreadMarker::new().ok_or_else(|| "Gopurr must run on the main thread".to_owned())?;
+
+    // Ensure launchd/loginwindow always delivers `applicationShouldTerminate:`
+    // instead of abrupt SIGKILL on logout/restart/shutdown.
+    NSProcessInfo::processInfo().disableSuddenTermination();
+
+    // Check in with LaunchServices and claim the Dock launch ASN BEFORE spawning
+    // `gopurr-desktop`, so the child backend never steals the launch ticket.
+    let app = NSApplication::sharedApplication(mtm);
+    let prelaunch_prefs = read_initial_prefs(&config.home_dir);
+    let prelaunch_show_window =
+        config.show_window_on_launch || has_fresh_relaunch_show(&config.home_dir);
+    app.setActivationPolicy(initial_activation_policy(
+        &prelaunch_prefs,
+        prelaunch_show_window,
+    ));
+
+    let bridge = match NativeBridge::open_after_preflight(config.clone())? {
         OpenOutcome::Ready(bridge) => bridge,
         OpenOutcome::AlreadyRunning => {
             NativeBridge::activate_existing(&config);
@@ -973,18 +1011,16 @@ pub fn run() -> Result<(), String> {
         }
     };
 
-    let mtm = MainThreadMarker::new().ok_or_else(|| "Gopurr must run on the main thread".to_owned())?;
-
     // Query initial desktop.snapshot once from the ready backend so post-migration
     // prefs and one-shot `startup.showWindow` (e.g. post-update relaunch) are known
-    // before choosing the initial NSApplication activation policy and window visibility.
+    // before choosing the authoritative activation policy and window visibility.
     let initial_snapshot = bridge.result("desktop.snapshot", json!({})).ok();
     let initial_prefs = initial_snapshot
         .as_ref()
         .and_then(|s| s.get("prefs"))
         .filter(|p| p.is_object())
         .cloned()
-        .unwrap_or_else(|| read_initial_prefs(&config.home_dir));
+        .unwrap_or(prelaunch_prefs);
     let snapshot_show_window = initial_snapshot
         .as_ref()
         .and_then(|s| s.get("startup"))
@@ -1015,24 +1051,12 @@ pub fn run() -> Result<(), String> {
 
     nsh_platform_macos::set_ui_sets(vec![nsh_base::registry()]);
 
-    // Ensure launchd/loginwindow always delivers `applicationShouldTerminate:`
-    // instead of abrupt SIGKILL on logout/restart/shutdown.
-    NSProcessInfo::processInfo().disableSuddenTermination();
-
-    let app = NSApplication::sharedApplication(mtm);
-
-    // Set initial activation policy BEFORE app.run() to prevent Dock flash on
-    // silentStart or dockVisibility == "hide".
-    let initial_silent = initial_prefs["silentStart"].as_bool() == Some(true)
-        && !show_window_on_launch;
-    let initial_dock_hide = initial_prefs["dockVisibility"].as_str() == Some("hide")
-        || (initial_prefs["dockVisibility"].as_str() == Some("follow-window") && initial_silent);
-    let initial_policy = if initial_silent || initial_dock_hide {
-        NSApplicationActivationPolicy::Accessory
-    } else {
-        NSApplicationActivationPolicy::Regular
-    };
-    app.setActivationPolicy(initial_policy);
+    let initial_silent =
+        initial_prefs["silentStart"].as_bool() == Some(true) && !show_window_on_launch;
+    let initial_policy = initial_activation_policy(&initial_prefs, show_window_on_launch);
+    if app.activationPolicy() != initial_policy {
+        app.setActivationPolicy(initial_policy);
+    }
 
     let app_delegate = GopurrAppDelegate::alloc(mtm).set_ivars(());
     let app_delegate: Retained<GopurrAppDelegate> = unsafe { msg_send![super(app_delegate), init] };
@@ -1164,5 +1188,34 @@ mod tests {
         );
         assert!(state.system_shutdown);
         assert_eq!(state.finish_exit(), ExitAction::ReplyTerminate(true));
+    }
+
+    #[test]
+    fn initial_activation_policy_matches_prefs_and_show_override() {
+        assert_eq!(
+            initial_activation_policy(&json!({}), false),
+            NSApplicationActivationPolicy::Regular
+        );
+        assert_eq!(
+            initial_activation_policy(
+                &json!({ "dockVisibility": "hide", "silentStart": false }),
+                false
+            ),
+            NSApplicationActivationPolicy::Accessory
+        );
+        assert_eq!(
+            initial_activation_policy(
+                &json!({ "dockVisibility": "follow-window", "silentStart": true }),
+                false
+            ),
+            NSApplicationActivationPolicy::Accessory
+        );
+        assert_eq!(
+            initial_activation_policy(
+                &json!({ "dockVisibility": "follow-window", "silentStart": true }),
+                true
+            ),
+            NSApplicationActivationPolicy::Regular
+        );
     }
 }

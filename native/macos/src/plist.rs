@@ -8,7 +8,11 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     ptr::NonNull,
+    time::{Duration, SystemTime},
 };
+
+const RELAUNCH_SHOW_FILE: &str = ".relaunch-show";
+const RELAUNCH_SHOW_TTL: Duration = Duration::from_secs(600);
 
 pub const VALID_PAGES: &[&str] = &[
     "overview",
@@ -93,6 +97,26 @@ pub fn read_initial_prefs(home_dir: &Path) -> Value {
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .filter(|v| v.is_object())
         .unwrap_or_else(|| Value::Object(Map::new()))
+}
+
+/// Non-destructively checks whether `<home>/.relaunch-show` exists as a fresh
+/// regular file (age <= 10 minutes, matching `internal/nativehost/relaunch.go`).
+/// The Go backend remains responsible for consuming and removing the marker.
+pub fn has_fresh_relaunch_show(home_dir: &Path) -> bool {
+    let path = home_dir.join(RELAUNCH_SHOW_FILE);
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    let age = SystemTime::now()
+        .duration_since(modified)
+        .unwrap_or(Duration::ZERO);
+    age <= RELAUNCH_SHOW_TTL
 }
 
 pub fn resolve_launch_config() -> Result<LaunchConfig, String> {
@@ -326,6 +350,25 @@ mod tests {
         );
         assert_eq!(cfg_default.initial_page, "overview");
         assert!(!cfg_default.show_window_on_launch);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn peeks_relaunch_show_without_removing() {
+        let dir = make_temp_dir("relaunch");
+        assert!(!has_fresh_relaunch_show(&dir));
+
+        let marker = dir.join(RELAUNCH_SHOW_FILE);
+        fs::write(&marker, "1\n").unwrap();
+        assert!(has_fresh_relaunch_show(&dir));
+        assert!(marker.exists(), "peek must not delete .relaunch-show");
+
+        fs::remove_file(&marker).unwrap();
+        let target = dir.join("target");
+        fs::write(&target, "1\n").unwrap();
+        std::os::unix::fs::symlink(&target, &marker).unwrap();
+        assert!(!has_fresh_relaunch_show(&dir));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,4 @@
-Gopurr 0.6.137 修复 macOS 注销、重启或关机时的退出握手，避免系统误报「意外退出」或阻塞重启。
+Gopurr 0.6.138 修复 macOS 程序坞出现两个图标且其中一个点击无法弹出界面的问题。
 
-- macOS 原生 AppKit 宿主与 Go 桌面后台均禁用系统 Sudden Termination 与窗口状态恢复，按 Apple 规范通过 `NSTerminateLater` 与 `replyToApplicationShouldTerminate:` 响应应用与系统退出事件，确保系统代理恢复与会话清理完成后再确认退出。
-- 退出时在主线程有序停止并释放界面视图、菜单栏托盘与运行循环，不再直接调用 `exit(0)` 或 `[NSApplication terminate:nil]`；系统重启/关机期间即使后台先于前端退出，也不会弹窗或卡住系统关机。
+- 原生 AppKit 宿主在单实例预检通过后先向 LaunchServices 签到并认领程序坞启动身份，再启动 Go 桌面后台，避免子进程抢占启动票据。
+- Go 桌面后台激活策略调整为 `NSApplicationActivationPolicyProhibited`（纯后台 `BackgroundOnly`），程序坞只保留唯一图标，点击即可正常弹出主窗口。

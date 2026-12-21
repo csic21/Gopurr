@@ -4,9 +4,11 @@
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
 
-// Main-loop plumbing for the desktop backend: an accessory NSApplication
-// whose run loop services Carbon hotkey registration on the main queue and
-// responds cleanly to macOS logout/restart/shutdown via NSTerminateLater.
+// Main-loop plumbing for the desktop backend: a prohibited (BackgroundOnly)
+// NSApplication whose run loop services Carbon hotkey registration on the main
+// queue and responds cleanly to macOS logout/restart/shutdown via
+// NSTerminateLater. Using Prohibited ensures the backend never registers as a
+// Dock/UIElement app or steals Dock activation from the frontend process.
 // It owns no windows and no status item (the frontend owns the tray).
 
 extern int gopurrUIShouldTerminateC(void);
@@ -45,7 +47,7 @@ int gopurrUIInit(void) {
         [[NSProcessInfo processInfo] disableSuddenTermination];
         NSApplication *app = [NSApplication sharedApplication];
         if (!app) return 0;
-        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
         gopurrPendingTerminate = NO;
         gopurrTerminating = NO;
         if (!gopurrAppDelegate) {

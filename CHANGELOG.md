@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.138
+
+- 修复 macOS 程序坞出现两个 Gopurr 图标且其中一个点击无法弹出界面的问题：拆分前端单实例锁预检，确保原生 AppKit 宿主（`Contents/MacOS/Gopurr`）在派生 Go 桌面后台（`gopurr-desktop`）前先完成 LaunchServices 签到并认领启动身份（同时只读预判 `.relaunch-show` 标记，保留二次启动无程序坞弹跳）。
+- 将 macOS Go 桌面后台主循环的激活策略从 `NSApplicationActivationPolicyAccessory` 调整为 `NSApplicationActivationPolicyProhibited`（纯后台 `BackgroundOnly`），避免后台进程注册为 UI 应用或抢占程序坞点击，同时保持 Carbon 全局快捷键与系统退出握手正常工作。
+
 ## 0.6.137
 
 - 修复 macOS 注销、重启或关机时可能弹出「Gopurr 意外退出」或卡住退出流程的问题：原生 AppKit Rust 宿主与 Go 桌面后台均禁用系统 Sudden Termination 与窗口状态恢复（`setRestorable(false)`），改用标准的 `NSTerminateLater` + `replyToApplicationShouldTerminate:` 协议响应 `applicationShouldTerminate:` 并识别系统退出原因（`keyAEQuitReason`）。

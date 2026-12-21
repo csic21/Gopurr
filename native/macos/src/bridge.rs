@@ -131,7 +131,10 @@ fn classify_shutdown_call(
 }
 
 impl NativeBridge {
-    pub fn open(config: LaunchConfig) -> Result<OpenOutcome, String> {
+    /// Validates the home directory, retires any stale pre-0.6.112 session,
+    /// and preflights `<home>/desktop.lock`. Returns `Ok(true)` if this process
+    /// may launch the backend, or `Ok(false)` if another instance owns it.
+    pub fn preflight(config: &LaunchConfig) -> Result<bool, String> {
         validate_home_dir(&config.home_dir)?;
 
         // Retire any stale pre-0.6.112 native-session.json from an older bundle version.
@@ -139,9 +142,13 @@ impl NativeBridge {
 
         // Preflight the home lock before spawning the backend so second-instance
         // launches activate the existing instance immediately.
-        if !preflight_home_lock(&config.home_dir)? {
-            return Ok(OpenOutcome::AlreadyRunning);
-        }
+        preflight_home_lock(&config.home_dir)
+    }
+
+    /// Spawns the backend helper and waits for readiness after `preflight` has
+    /// already confirmed the home lock is free.
+    pub fn open_after_preflight(config: LaunchConfig) -> Result<OpenOutcome, String> {
+        validate_home_dir(&config.home_dir)?;
 
         let bridge = Arc::new(Self {
             config,
@@ -166,6 +173,13 @@ impl NativeBridge {
             Err(SpawnError::AlreadyRunning) => Ok(OpenOutcome::AlreadyRunning),
             Err(SpawnError::Failed(msg)) => Err(msg),
         }
+    }
+
+    pub fn open(config: LaunchConfig) -> Result<OpenOutcome, String> {
+        if !Self::preflight(&config)? {
+            return Ok(OpenOutcome::AlreadyRunning);
+        }
+        Self::open_after_preflight(config)
     }
 
     pub fn activate_existing(config: &LaunchConfig) {
