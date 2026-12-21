@@ -3,11 +3,11 @@ import { colorScheme, platform, type BoxShadowLayer } from "nsh";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 
-// The shared foundation for both shells: semantic helpers plus every
-// scheme-dependent chrome literal that used to be copied between
-// desktop/ui.tsx and mobile/ui.tsx. Raw hex belongs here (and in the
-// generated theme), never in feature code. Desktop and mobile keep their
-// own shells, densities and page trees; they share these primitives.
+// The shared foundation for both shells: semantic helpers over the generated
+// theme tokens (internal/app/theme.go -> theme.json -> src/theme.ts). Raw hex
+// belongs in the theme source, never in foundation or feature code. Desktop
+// and mobile keep their own shells, densities and page trees; they share these
+// primitives.
 
 // A translucent step of a palette color, as the 8-digit hex NSH takes.
 export function tint(color: string, alpha: string): string { return color + alpha; }
@@ -36,84 +36,88 @@ export function toneColor(tone: Tone = "muted"): string {
 export function cardBorder(): string { return colors().cardBorder; }
 
 // Raised secondary surface (buttons, icon tiles) above the canvas.
-export function liftedSurface(): string { return colorScheme() === "dark" ? "#1b1f2a" : colors().surface; }
-export function liftedSurfaceHover(): string { return colorScheme() === "dark" ? "#232836" : colors().hover; }
-export function liftedBorder(): string { return colorScheme() === "dark" ? "#2a3040" : colors().border; }
+export function liftedSurface(): string { return colors().liftedSurface; }
+export function liftedSurfaceHover(): string { return colors().liftedSurfaceHover; }
+export function liftedBorder(): string { return colors().liftedBorder; }
 
 // Switch off-state track. The thumb is white in both appearances.
-export function switchOffBg(): string { return colorScheme() === "dark" ? "#252b38" : "#d4dbe6"; }
-export function switchOffBorder(): string { return colorScheme() === "dark" ? "#333b4d" : "#c5cedc"; }
-export const switchThumbBg = "#ffffff";
-export const switchThumbShadow = "#10182838";
+export function switchOffBg(): string { return colors().switchOff; }
+export function switchOffBorder(): string { return colors().switchOffBorder; }
+export function switchThumbBg(): string { return colors().switchThumb; }
+export function switchThumbShadow(): string { return tint(colors().shadowSwitchThumb, "38"); }
 
 // Segmented track and raised indicator (one treatment for both shells).
 export function segmentedChrome(): { track: string; trackBorder: string; indicator: string; indicatorBorder: string; indicatorShadow: BoxShadowLayer[] } {
   const dark = colorScheme() === "dark";
   return {
-    track: dark ? "#0b0d12" : "#e6eaf2",
-    trackBorder: dark ? "#222733" : "#d6dce8",
-    indicator: dark ? "#202532" : "#ffffff",
-    indicatorBorder: dark ? "#2e3546" : "#d8dfe9",
-    indicatorShadow: dark ? [{ x: 0, y: 1, blur: 2, color: "#00000040" }] : [{ x: 0, y: 1, blur: 2, color: "#131c3018" }],
+    track: colors().segmentedTrack,
+    trackBorder: colors().segmentedTrackBorder,
+    indicator: colors().segmentedIndicator,
+    indicatorBorder: colors().segmentedIndicatorBorder,
+    indicatorShadow: dark
+      ? [{ x: 0, y: 1, blur: 2, color: tint(colors().shadowElevated, "40") }]
+      : [{ x: 0, y: 1, blur: 2, color: tint(colors().shadowElevated, "18") }],
   };
 }
 
 // Modal/sheet scrim.
-export function scrimColor(): string { return colorScheme() === "dark" ? "#05070ca0" : "#0b122466"; }
+export function scrimColor(): string { return tint(colors().scrim, colorScheme() === "dark" ? "a0" : "66"); }
 
 // Soft shadow edge trailing the collapsing desktop sidebar.
-export function navEdgeShadow(): string { return colorScheme() === "dark" ? "#00000038" : "#0f172a12"; }
+export function navEdgeShadow(): string { return tint(colors().shadow, colorScheme() === "dark" ? "38" : "12"); }
 
 // Toast surface (mobile).
 export function toastChrome(): { bg: string; border: string; fg: string } {
-  return colorScheme() === "dark"
-    ? { bg: "#222736", border: "#343b4f", fg: "#ffffff" }
-    : { bg: "#111622", border: "#262e40", fg: "#ffffff" };
+  return { bg: colors().toastBg, border: colors().toastBorder, fg: colors().toastFg };
 }
 
 // Quota/progress track.
-export function progressTrack(): string { return colorScheme() === "dark" ? "#262c3d" : "#e2e7f0"; }
+export function progressTrack(): string { return colors().progressTrack; }
 
 // Elevation: the mobile surface shadow is stronger (small/OLED screens);
 // the desktop dialog shadow exists only there. Values are the ones each
 // shell shipped before the merge.
 export function elevation(kind: "surface" | "popover" | "dialog" = "surface", strength: "desktop" | "mobile" = "desktop"): BoxShadowLayer[] {
   const dark = colorScheme() === "dark";
+  const sh = colors().shadow;
+  const se = colors().shadowElevated;
+  const hi = colors().shadowHighlight;
   if (strength === "mobile") {
     if (kind === "popover") {
       return dark
-        ? [{ x: 0, y: 10, blur: 28, color: "#00000080" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff14", inset: true }]
-        : [{ x: 0, y: 10, blur: 26, color: "#131c302e" }, { x: 0, y: 1, blur: 2, color: "#131c3014" }];
+        ? [{ x: 0, y: 10, blur: 28, color: tint(se, "80") }, { x: 0, y: 0, blur: 0, spread: 1, color: tint(hi, "14"), inset: true }]
+        : [{ x: 0, y: 10, blur: 26, color: tint(se, "2e") }, { x: 0, y: 1, blur: 2, color: tint(se, "14") }];
     }
     // Inset top highlight must stay blurred: a hard (blur 0) band reads as a
     // second inner border line at the rounded top corners on Android.
     return dark
-      ? [{ x: 0, y: 6, blur: 18, color: "#00000059" }, { x: 0, y: 1, blur: 2, color: "#ffffff14", inset: true }]
-      : [{ x: 0, y: 1, blur: 2, color: "#0f172a14" }, { x: 0, y: 6, blur: 18, color: "#0f172a14" }];
+      ? [{ x: 0, y: 6, blur: 18, color: tint(se, "59") }, { x: 0, y: 1, blur: 2, color: tint(hi, "14"), inset: true }]
+      : [{ x: 0, y: 1, blur: 2, color: tint(sh, "14") }, { x: 0, y: 6, blur: 18, color: tint(sh, "14") }];
   }
-  if (kind === "popover") return dark ? [{ x: 0, y: 12, blur: 34, color: "#0000008c" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0d", inset: true }] : [{ x: 0, y: 12, blur: 32, color: "#131c3026" }, { x: 0, y: 1, blur: 2, color: "#131c300f" }];
-  if (kind === "dialog") return dark ? [{ x: 0, y: 30, blur: 76, color: "#000000b8" }, { x: 0, y: 0, blur: 0, spread: 1, color: "#ffffff0f", inset: true }] : [{ x: 0, y: 28, blur: 70, color: "#131c3033" }, { x: 0, y: 2, blur: 6, color: "#131c3012" }];
-  return dark ? [{ x: 0, y: 8, blur: 24, color: "#00000038" }, { x: 0, y: 1, blur: 0, color: "#ffffff0a", inset: true }] : [{ x: 0, y: 1, blur: 2, color: "#0f172a0a" }, { x: 0, y: 8, blur: 22, color: "#0f172a0d" }];
+  if (kind === "popover") return dark ? [{ x: 0, y: 12, blur: 34, color: tint(se, "8c") }, { x: 0, y: 0, blur: 0, spread: 1, color: tint(hi, "0d"), inset: true }] : [{ x: 0, y: 12, blur: 32, color: tint(se, "26") }, { x: 0, y: 1, blur: 2, color: tint(se, "0f") }];
+  if (kind === "dialog") return dark ? [{ x: 0, y: 30, blur: 76, color: tint(se, "b8") }, { x: 0, y: 0, blur: 0, spread: 1, color: tint(hi, "0f"), inset: true }] : [{ x: 0, y: 28, blur: 70, color: tint(se, "33") }, { x: 0, y: 2, blur: 6, color: tint(se, "12") }];
+  return dark ? [{ x: 0, y: 8, blur: 24, color: tint(sh, "38") }, { x: 0, y: 1, blur: 0, color: tint(hi, "0a"), inset: true }] : [{ x: 0, y: 1, blur: 2, color: tint(sh, "0a") }, { x: 0, y: 8, blur: 22, color: tint(sh, "0d") }];
 }
 
 // Primary-button shadow per shell.
 export function primaryShadow(strength: "desktop" | "mobile"): BoxShadowLayer[] {
   const dark = colorScheme() === "dark";
+  const hi = colors().shadowHighlight;
   if (strength === "mobile") {
     return dark
-      ? [{ x: 0, y: 1, blur: 0, color: "#ffffff2e", inset: true }, { x: 0, y: 2, blur: 6, color: "#00000040" }]
-      : [{ x: 0, y: 1, blur: 2, color: "#131c3026" }];
+      ? [{ x: 0, y: 1, blur: 0, color: tint(hi, "2e"), inset: true }, { x: 0, y: 2, blur: 6, color: tint(colors().shadowElevated, "40") }]
+      : [{ x: 0, y: 1, blur: 2, color: tint(colors().shadowElevated, "26") }];
   }
   return dark
-    ? [{ x: 0, y: 1, blur: 0, color: "#ffffff24", inset: true }, { x: 0, y: 2, blur: 6, color: "#0b1a4a55" }]
-    : [{ x: 0, y: 1, blur: 0, color: "#ffffff28", inset: true }, { x: 0, y: 1, blur: 3, color: tint(colors().accent, "38") }];
+    ? [{ x: 0, y: 1, blur: 0, color: tint(hi, "24"), inset: true }, { x: 0, y: 2, blur: 6, color: tint(colors().primaryShadow, "55") }]
+    : [{ x: 0, y: 1, blur: 0, color: tint(hi, "28"), inset: true }, { x: 0, y: 1, blur: 3, color: tint(colors().primaryShadow, "38") }];
 }
 
 // Secondary (non-filled, non-plain) button shadow, desktop.
 export function liftedShadow(): BoxShadowLayer[] {
   return colorScheme() === "dark"
-    ? [{ x: 0, y: 1, blur: 0, color: "#ffffff0b", inset: true }]
-    : [{ x: 0, y: 1, blur: 2, color: "#0f172a0c" }];
+    ? [{ x: 0, y: 1, blur: 0, color: tint(colors().shadowHighlight, "0b"), inset: true }]
+    : [{ x: 0, y: 1, blur: 2, color: tint(colors().shadow, "0c") }];
 }
 
 export function bytes(value: number, rate = false): string {
@@ -174,16 +178,17 @@ const SIDEBAR_SOLID = () => ({ backgroundColor: colors().side, backgroundImage: 
 
 export function material(role: MaterialRole, fill?: string) {
   const windows = platform.os === "windows";
+  const hi = colors().shadowHighlight;
   switch (role) {
     case "sidebar": return windows ? SIDEBAR_SOLID() : { backgroundColor: tint(colors().side, "c8"), ...GLASS };
     case "status": return windows
-      ? { backgroundColor: colorScheme() === "dark" ? "#ffffff09" : "#ffffffcc" }
-      : { backgroundColor: colorScheme() === "dark" ? "#ffffff12" : "#ffffffb8", glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
+      ? { backgroundColor: tint(hi, colorScheme() === "dark" ? "09" : "cc") }
+      : { backgroundColor: tint(hi, colorScheme() === "dark" ? "12" : "b8"), glassEffect: "regular" as const, backdropFilter: "blur(16px)", borderCurve: "continuous" as const };
     case "popover": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
     case "floating": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "cc"), ...GLASS };
     case "dialog": return windows ? { backgroundColor: fill ?? colors().surface } : { backgroundColor: tint(fill ?? colors().surface, "c8"), ...GLASS };
     case "scrim": {
-      const backgroundColor = colorScheme() === "dark" ? "#05070c8c" : "#0b122470";
+      const backgroundColor = tint(colors().scrim, colorScheme() === "dark" ? "8c" : "70");
       return windows ? { backgroundColor } : { backgroundColor, glassEffect: "regular" as const, backdropFilter: "blur(22px)" };
     }
   }
@@ -191,8 +196,8 @@ export function material(role: MaterialRole, fill?: string) {
 
 // Switch track shadow: checked gets a soft drop shadow, unchecked an inset line.
 export function switchTrackShadow(checked: boolean): BoxShadowLayer[] {
-  if (!checked) return [{ x: 0, y: 1, blur: 1, color: "#0000000f", inset: true }];
+  if (!checked) return [{ x: 0, y: 1, blur: 1, color: tint(colors().shadow, "0f"), inset: true }];
   return colorScheme() === "dark"
-    ? [{ x: 0, y: 1, blur: 2, color: "#00000038" }]
-    : [{ x: 0, y: 1, blur: 2, color: "#0f172a1a" }];
+    ? [{ x: 0, y: 1, blur: 2, color: tint(colors().shadow, "38") }]
+    : [{ x: 0, y: 1, blur: 2, color: tint(colors().shadow, "1a") }];
 }

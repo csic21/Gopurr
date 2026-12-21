@@ -3,55 +3,57 @@ import type { JSX, ImageAsset } from "nsh";
 import { Button, Checkbox, Dialog, Input, Popover, Progress, Switch, Tabs as NativeTabs, Tab } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
 import type { TrafficRow } from "./traffic";
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, switchTrackShadow, tint } from "../ui/foundation";
 import type { ButtonProps, CheckboxProps, ProgressProps } from "nsh/base";
 
 export { accentFill, groupTypeLabel, material, navEdgeShadow, tint };
 export type { MaterialRole } from "../ui/foundation";
-import cable from "../../assets/icons/cable.svg";
-import layers from "../../assets/icons/layers-2.svg";
-import filter from "../../assets/icons/list-filter.svg";
-import network from "../../assets/icons/network.svg";
-import panel from "../../assets/icons/panel-left.svg";
-import terminal from "../../assets/icons/square-terminal.svg";
-import down from "../../assets/icons/arrow-down-left.svg";
-import up from "../../assets/icons/arrow-up-right.svg";
-import overview from "../../assets/icons/layout-dashboard.svg";
-import profiles from "../../assets/icons/file-text.svg";
-import proxies from "../../assets/icons/globe.svg";
-import settings from "../../assets/icons/settings-2.svg";
-import check from "../../assets/icons/circle-check.svg";
-import checkMark from "../../assets/icons/check.svg";
-import circle from "../../assets/icons/circle.svg";
-import shield from "../../assets/icons/shield-check.svg";
-import search from "../../assets/icons/search.svg";
-import x from "../../assets/icons/x.svg";
-import chevronDown from "../../assets/icons/chevron-down.svg";
-import chevronRight from "../../assets/icons/chevron-right.svg";
-import refresh from "../../assets/icons/refresh-cw.svg";
-import server from "../../assets/icons/server.svg";
-import radar from "../../assets/icons/radar.svg";
-import route from "../../assets/icons/route.svg";
-import swap from "../../assets/icons/arrow-left-right.svg";
-import power from "../../assets/icons/power.svg";
-import activity from "../../assets/icons/activity.svg";
-import plus from "../../assets/icons/plus.svg";
-import pencil from "../../assets/icons/pencil.svg";
-import ellipsis from "../../assets/icons/ellipsis-vertical.svg";
-import eye from "../../assets/icons/eye.svg";
-import eyeOff from "../../assets/icons/eye-off.svg";
-import arrowUp from "../../assets/icons/arrow-up.svg";
-import arrowDown from "../../assets/icons/arrow-down.svg";
-import copy from "../../assets/icons/copy.svg";
-import download from "../../assets/icons/download.svg";
-import trash from "../../assets/icons/trash-2.svg";
-import rotateCcw from "../../assets/icons/rotate-ccw.svg";
-import sliders from "../../assets/icons/sliders-horizontal.svg";
-import stop from "../../assets/icons/square-stop.svg";
-const icons: Record<string, ImageAsset> = { overview, subs: layers, profiles, proxies, conns: cable, mesh: network, rules: filter, logs: terminal, panel, down, up, settings, check, checkMark, circle, search, x, chevronDown, chevronRight, refresh, shield, server, radar, route, swap, power, activity, plus, pencil, ellipsis, eye, eyeOff, arrowUp, arrowDown, copy, download, trash, rotateCcw, sliders, stop };
-export function Icon(p: { name: string; size?: number; color?: string }) { return <Image src={icons[p.name] ?? circle} style={{ width: p.size ?? 16, height: p.size ?? 16, objectFit: "contain", tintColor: p.color ?? colors().muted }} />; }
+import { LUCIDE_ICONS } from "../ui/icons";
+const icons: Record<string, ImageAsset> = {
+  overview: LUCIDE_ICONS.layoutDashboard,
+  subs: LUCIDE_ICONS.layers2,
+  profiles: LUCIDE_ICONS.fileText,
+  proxies: LUCIDE_ICONS.globe,
+  conns: LUCIDE_ICONS.cable,
+  mesh: LUCIDE_ICONS.network,
+  rules: LUCIDE_ICONS.listFilter,
+  logs: LUCIDE_ICONS.squareTerminal,
+  panel: LUCIDE_ICONS.panelLeft,
+  down: LUCIDE_ICONS.arrowDownLeft,
+  up: LUCIDE_ICONS.arrowUpRight,
+  settings: LUCIDE_ICONS.settings2,
+  check: LUCIDE_ICONS.circleCheck,
+  checkMark: LUCIDE_ICONS.check,
+  circle: LUCIDE_ICONS.circle,
+  search: LUCIDE_ICONS.search,
+  x: LUCIDE_ICONS.x,
+  chevronDown: LUCIDE_ICONS.chevronDown,
+  chevronRight: LUCIDE_ICONS.chevronRight,
+  refresh: LUCIDE_ICONS.refreshCw,
+  shield: LUCIDE_ICONS.shieldCheck,
+  server: LUCIDE_ICONS.server,
+  radar: LUCIDE_ICONS.radar,
+  route: LUCIDE_ICONS.route,
+  swap: LUCIDE_ICONS.arrowLeftRight,
+  power: LUCIDE_ICONS.power,
+  activity: LUCIDE_ICONS.activity,
+  plus: LUCIDE_ICONS.plus,
+  pencil: LUCIDE_ICONS.pencil,
+  ellipsis: LUCIDE_ICONS.ellipsisVertical,
+  eye: LUCIDE_ICONS.eye,
+  eyeOff: LUCIDE_ICONS.eyeOff,
+  arrowUp: LUCIDE_ICONS.arrowUp,
+  arrowDown: LUCIDE_ICONS.arrowDown,
+  copy: LUCIDE_ICONS.copy,
+  download: LUCIDE_ICONS.download,
+  trash: LUCIDE_ICONS.trash2,
+  rotateCcw: LUCIDE_ICONS.rotateCcw,
+  sliders: LUCIDE_ICONS.slidersHorizontal,
+  stop: LUCIDE_ICONS.squareStop,
+};
+export function Icon(p: { name: string; size?: number; color?: string }) { return <Image src={icons[p.name] ?? LUCIDE_ICONS.circle} style={{ width: p.size ?? 16, height: p.size ?? 16, objectFit: "contain", tintColor: p.color ?? colors().muted }} />; }
 
 /**
  * One scale for the whole app. The system font supplies its own line metrics;
@@ -192,7 +194,7 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
   return <Row><If when={!!p.label && p.showLabel !== false}><Label text={p.label ?? ""} /></If>
     <Switch testID={p.testID} checked={p.checked} disabled={p.disabled} accessibilityLabel={p.label} onChange={({ checked }) => p.onChange(checked)} style={{ width: 36, height: 20, opacity: p.disabled ? 0.38 : 1 }}
       trackStyle={{ width: 36, height: 20, padding: 2, backgroundColor: p.checked ? checkedBg() : switchOffBg(), borderRadius: 10, borderWidth: 1, borderColor: p.checked ? checkedBg() : switchOffBorder(), boxShadow: switchTrackShadow(p.checked), transitionProperty: "background-color, border-color, box-shadow", transitionDuration: duration, transitionTimingFunction: "ease-out" }}
-      thumbStyle={{ width: 14, height: 14, borderRadius: 7, backgroundColor: switchThumbBg, boxShadow: [{ x: 0, y: 1, blur: 2.5, color: switchThumbShadow }], transform: switchThumbTransform(p.checked), transitionProperty: "transform", transitionDuration: duration, transitionTimingFunction: "ease-out" }} /></Row>;
+      thumbStyle={{ width: 14, height: 14, borderRadius: 7, backgroundColor: switchThumbBg(), boxShadow: [{ x: 0, y: 1, blur: 2.5, color: switchThumbShadow() }], transform: switchThumbTransform(p.checked), transitionProperty: "transform", transitionDuration: duration, transitionTimingFunction: "ease-out" }} /></Row>;
 }
 
 /**

@@ -11,45 +11,7 @@ import { colors } from "../theme";
 import { tr } from "../i18n";
 import { haptic } from "./platform";
 import { mutationBusy, sheetDismissSeq, toast } from "./store";
-import activityIcon from "../../assets/icons/activity.svg";
-import arrowDownIcon from "../../assets/icons/arrow-down-left.svg";
-import arrowUpIcon from "../../assets/icons/arrow-up-right.svg";
-import swapIcon from "../../assets/icons/arrow-left-right.svg";
-import arrowMoveDownIcon from "../../assets/icons/arrow-down.svg";
-import arrowMoveUpIcon from "../../assets/icons/arrow-up.svg";
-import cableIcon from "../../assets/icons/cable.svg";
-import checkIcon from "../../assets/icons/check.svg";
-import chevronDownIcon from "../../assets/icons/chevron-down.svg";
-import chevronRightIcon from "../../assets/icons/chevron-right.svg";
-import circleCheckIcon from "../../assets/icons/circle-check.svg";
-import circleIcon from "../../assets/icons/circle.svg";
-import copyIcon from "../../assets/icons/copy.svg";
-import downloadIcon from "../../assets/icons/download.svg";
-import ellipsisVerticalIcon from "../../assets/icons/ellipsis-vertical.svg";
-import eyeIcon from "../../assets/icons/eye.svg";
-import eyeOffIcon from "../../assets/icons/eye-off.svg";
-import fileTextIcon from "../../assets/icons/file-text.svg";
-import globeIcon from "../../assets/icons/globe.svg";
-import layersIcon from "../../assets/icons/layers-2.svg";
-import dashboardIcon from "../../assets/icons/layout-dashboard.svg";
-import filterIcon from "../../assets/icons/list-filter.svg";
-import networkIcon from "../../assets/icons/network.svg";
-import pencilIcon from "../../assets/icons/pencil.svg";
-import plusIcon from "../../assets/icons/plus.svg";
-import powerIcon from "../../assets/icons/power.svg";
-import radarIcon from "../../assets/icons/radar.svg";
-import refreshIcon from "../../assets/icons/refresh-cw.svg";
-import rotateCcwIcon from "../../assets/icons/rotate-ccw.svg";
-import routeIcon from "../../assets/icons/route.svg";
-import searchIcon from "../../assets/icons/search.svg";
-import serverIcon from "../../assets/icons/server.svg";
-import settingsIcon from "../../assets/icons/settings-2.svg";
-import shieldIcon from "../../assets/icons/shield-check.svg";
-import slidersIcon from "../../assets/icons/sliders-horizontal.svg";
-import stopIcon from "../../assets/icons/square-stop.svg";
-import terminalIcon from "../../assets/icons/square-terminal.svg";
-import trashIcon from "../../assets/icons/trash-2.svg";
-import xIcon from "../../assets/icons/x.svg";
+import { LUCIDE_ICONS } from "../ui/icons";
 
 export type MobileIconName =
   | "activity" | "arrowDown" | "arrowMoveDown" | "arrowMoveUp" | "arrowUp" | "cable"
@@ -60,45 +22,45 @@ export type MobileIconName =
   | "shield" | "sliders" | "stop" | "swap" | "trash" | "x";
 
 const ICONS: Record<Exclude<MobileIconName, "chevronLeft">, ImageAsset> = {
-  activity: activityIcon,
-  arrowDown: arrowDownIcon,
-  arrowMoveDown: arrowMoveDownIcon,
-  arrowMoveUp: arrowMoveUpIcon,
-  arrowUp: arrowUpIcon,
-  cable: cableIcon,
-  check: checkIcon,
-  chevronDown: chevronDownIcon,
-  chevronRight: chevronRightIcon,
-  circleCheck: circleCheckIcon,
-  circle: circleIcon,
-  copy: copyIcon,
-  download: downloadIcon,
-  ellipsisVertical: ellipsisVerticalIcon,
-  eye: eyeIcon,
-  eyeOff: eyeOffIcon,
-  filter: filterIcon,
-  layers: layersIcon,
-  logs: terminalIcon,
-  network: networkIcon,
-  overview: dashboardIcon,
-  pencil: pencilIcon,
-  plus: plusIcon,
-  power: powerIcon,
-  profiles: fileTextIcon,
-  proxies: globeIcon,
-  radar: radarIcon,
-  refresh: refreshIcon,
-  rotateCcw: rotateCcwIcon,
-  route: routeIcon,
-  search: searchIcon,
-  server: serverIcon,
-  settings: settingsIcon,
-  shield: shieldIcon,
-  sliders: slidersIcon,
-  stop: stopIcon,
-  swap: swapIcon,
-  trash: trashIcon,
-  x: xIcon,
+  activity: LUCIDE_ICONS.activity,
+  arrowDown: LUCIDE_ICONS.arrowDownLeft,
+  arrowMoveDown: LUCIDE_ICONS.arrowDown,
+  arrowMoveUp: LUCIDE_ICONS.arrowUp,
+  arrowUp: LUCIDE_ICONS.arrowUpRight,
+  cable: LUCIDE_ICONS.cable,
+  check: LUCIDE_ICONS.check,
+  chevronDown: LUCIDE_ICONS.chevronDown,
+  chevronRight: LUCIDE_ICONS.chevronRight,
+  circleCheck: LUCIDE_ICONS.circleCheck,
+  circle: LUCIDE_ICONS.circle,
+  copy: LUCIDE_ICONS.copy,
+  download: LUCIDE_ICONS.download,
+  ellipsisVertical: LUCIDE_ICONS.ellipsisVertical,
+  eye: LUCIDE_ICONS.eye,
+  eyeOff: LUCIDE_ICONS.eyeOff,
+  filter: LUCIDE_ICONS.listFilter,
+  layers: LUCIDE_ICONS.layers2,
+  logs: LUCIDE_ICONS.squareTerminal,
+  network: LUCIDE_ICONS.network,
+  overview: LUCIDE_ICONS.layoutDashboard,
+  pencil: LUCIDE_ICONS.pencil,
+  plus: LUCIDE_ICONS.plus,
+  power: LUCIDE_ICONS.power,
+  profiles: LUCIDE_ICONS.fileText,
+  proxies: LUCIDE_ICONS.globe,
+  radar: LUCIDE_ICONS.radar,
+  refresh: LUCIDE_ICONS.refreshCw,
+  rotateCcw: LUCIDE_ICONS.rotateCcw,
+  route: LUCIDE_ICONS.route,
+  search: LUCIDE_ICONS.search,
+  server: LUCIDE_ICONS.server,
+  settings: LUCIDE_ICONS.settings2,
+  shield: LUCIDE_ICONS.shieldCheck,
+  sliders: LUCIDE_ICONS.slidersHorizontal,
+  stop: LUCIDE_ICONS.squareStop,
+  swap: LUCIDE_ICONS.arrowLeftRight,
+  trash: LUCIDE_ICONS.trash2,
+  x: LUCIDE_ICONS.x,
 };
 
 // 3-tier responsive breakpoints:
@@ -167,7 +129,7 @@ export function delayTone(delay: number): Tone {
 }
 
 export function Icon(props: { source?: ImageAsset; name?: MobileIconName; selected?: boolean; size?: number; color?: string }) {
-  const asset = props.source ?? (props.name === "chevronLeft" ? ICONS.chevronRight : props.name ? ICONS[props.name] : circleIcon);
+  const asset = props.source ?? (props.name === "chevronLeft" ? ICONS.chevronRight : props.name ? ICONS[props.name] : LUCIDE_ICONS.circle);
   const rotate = props.name === "chevronLeft" ? [{ rotate: "180deg" }] : undefined;
   return <Image src={asset} style={{ width: props.size ?? 18, height: props.size ?? 18, objectFit: "contain", tintColor: props.color ?? (props.selected ? colors().accent : colors().muted), transform: rotate }} />;
 }
@@ -429,8 +391,8 @@ export function ToggleSwitch(props: { checked: boolean; onChange: (checked: bool
     }}
     thumbStyle={{
       width: 18, height: 18, borderRadius: 9,
-      backgroundColor: switchThumbBg,
-      boxShadow: [{ x: 0, y: 1, blur: 2, color: switchThumbShadow }],
+      backgroundColor: switchThumbBg(),
+      boxShadow: [{ x: 0, y: 1, blur: 2, color: switchThumbShadow() }],
       transform: props.checked ? [{ translateX: 18 }] : [{ translateX: 0 }],
       transitionProperty: "transform",
       transitionDuration: duration(),

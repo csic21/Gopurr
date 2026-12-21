@@ -1,8 +1,8 @@
 import { PressableRow } from "./ui";
 import { colorScheme, effect, Scroll, Text, View, signal, windowSize } from "nsh";
 
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { nativeCall, pendingImport, pendingProxiesFilter } from "./client";
 import {
   Action, CheckRow, Collapsible, Empty, Feedback, Field, Group, GroupRow, Heading, Icon,

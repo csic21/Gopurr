@@ -1,6 +1,6 @@
 import { List, Text, View, signal, windowSize } from "nsh";
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { nativeCall } from "./client";
 import { Action, Empty, Heading, Label, Modal, RADIUS, Row, SearchField, Select, elevation, fmtTime, tint } from "./ui";
 import type { PageProps } from "./types";
@@ -28,12 +28,12 @@ export function LogsPage(p:PageProps) {
   const reset=()=>{query.set("");level.set("all");};
   const pause=()=>{if(!paused())frozen.set([...all()]);paused.set(!paused());};
   const time=(at:string)=>new Date(at).toLocaleTimeString();
-  return <View testID="desktop-logs" style={{flex:1,minWidth:0,minHeight:0}}>
+  return <View testID="desktop-logs" class="flex-1 min-w-0 min-h-0">
     <View style={{flex:1,minWidth:0,minHeight:0,paddingHorizontal:pad(),paddingTop:compact()?10:20,paddingBottom:compact()?10:16,gap:compact()?8:14}}>
     <Heading title={tr("日志","Logs")} description={tr("内核运行记录与网络事件","Kernel activity and network events")}/>
-    <View style={{flex:1,minHeight:0,borderRadius:RADIUS.surface,backgroundColor:colors().surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("surface"),overflow:"hidden"}}>
-      <View style={{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:compact()?12:14,minHeight:compact()?46:50,borderBottomWidth:1,borderColor:colors().border}}>
-        <Row gap={8} style={{flex:1,minWidth:0}}><View style={{flex:1,minWidth:96,maxWidth:340}}><SearchField testID="logs-search" value={query()} onChange={v=>query.set(v)} placeholder={tr("搜索日志内容","Search logs")}/></View><Select label={tr("日志等级","Log level")} value={level()} onChange={v=>level.set(v)} items={[{value:"all",title:tr("全部等级","All levels")},...['debug','info','warning','error','silent'].map(v=>({value:v,title:v}))]}/></Row>
+    <View class="flex-1 min-h-0 rounded-2xl bg-surface border border-border overflow-hidden" style={{borderRadius:RADIUS.surface,boxShadow:elevation("surface")}}>
+      <View class="flex-row items-center gap-2 border-b border-border" style={{paddingHorizontal:compact()?12:14,minHeight:compact()?46:50}}>
+        <Row gap={8} style={{flex:1,minWidth:0}}><View class="flex-1" style={{minWidth:96,maxWidth:340}}><SearchField testID="logs-search" value={query()} onChange={v=>query.set(v)} placeholder={tr("搜索日志内容","Search logs")}/></View><Select label={tr("日志等级","Log level")} value={level()} onChange={v=>level.set(v)} items={[{value:"all",title:tr("全部等级","All levels")},...['debug','info','warning','error','silent'].map(v=>({value:v,title:v}))]}/></Row>
         <Row gap={6} style={{flexShrink:0}}>
           <Action label={paused()?tr("继续","Resume"):tr("暂停","Pause")} onPress={pause}/>
           <Action label={tr("复制","Copy")} disabled={!filtered().length} onPress={()=>void p.run("copy-logs",()=>nativeCall("desktop.clipboard.write",{text:body()}))}/>
@@ -41,16 +41,16 @@ export function LogsPage(p:PageProps) {
           <Action quiet danger label={tr("清空…","Clear…")} onPress={()=>confirm.set(true)}/>
         </Row>
       </View>
-      <List testID="logs-list" each={filtered()} keyExtractor={(v:any,i:number)=>v.at+"-"+i} style={{flex:1,minHeight:0}} empty={<View style={{flex:1,justifyContent:"center"}}><Empty icon={filtering()?"search":"logs"} title={tr("暂无日志","No logs")} description={filtering()?tr("没有日志匹配当前条件。","No logs match the current filters."):tr("内核事件会显示在这里。","Kernel events appear here.")} action={filtering()?()=><Action label={tr("重置筛选","Reset filters")} onPress={reset}/>:undefined}/></View>}>
-        {item=>{const entry=()=>normalize(item());return <View hoverStyle={{backgroundColor:colors().hover}} style={{flexDirection:"row",alignItems:"flex-start",gap:10,paddingLeft:12,paddingRight:16,paddingVertical:8,minHeight:36,borderBottomWidth:1,borderColor:colors().grid,backgroundColor:colors().surface,transitionProperty:"background-color, border-color",transitionDuration:120,transitionTimingFunction:"ease-out"}}>
+      <List testID="logs-list" each={filtered()} keyExtractor={(v:any,i:number)=>v.at+"-"+i} class="flex-1 min-h-0" empty={<View class="flex-1 justify-center"><Empty icon={filtering()?"search":"logs"} title={tr("暂无日志","No logs")} description={filtering()?tr("没有日志匹配当前条件。","No logs match the current filters."):tr("内核事件会显示在这里。","Kernel events appear here.")} action={filtering()?()=><Action label={tr("重置筛选","Reset filters")} onPress={reset}/>:undefined}/></View>}>
+        {item=>{const entry=()=>normalize(item());return <View class="flex-row items-start border-b border-grid bg-surface hover:bg-hover" style={{gap:10,paddingLeft:12,paddingRight:16,paddingVertical:8,minHeight:36,transitionProperty:"background-color, border-color",transitionDuration:120,transitionTimingFunction:"ease-out"}}>
           <View style={{width:2.5,alignSelf:"stretch",marginVertical:2,borderRadius:2,backgroundColor:levelRail(entry().level)}}/>
           <View style={{width:compact()?62:68,paddingTop:2}}><Label text={time(entry().at)} muted size={10.5} mono tabular lines={1}/></View>
-          <Row gap={5} style={{width:compact()?58:64,paddingTop:2}}><View style={{width:5,height:5,borderRadius:2.5,backgroundColor:levelTone(entry().level)}}/><Label text={entry().level} size={10.5} weight={600} color={levelTone(entry().level)} lines={1}/></Row>
-          <Text style={{flex:1,minWidth:0,fontSize:12,lineHeight:17,fontFamily:"monospace",color:colors().text}}>{entry().text}</Text>
+          <Row gap={5} style={{width:compact()?58:64,paddingTop:2}}><View class="bg-transparent" style={{width:5,height:5,borderRadius:2.5,backgroundColor:levelTone(entry().level)}}/><Label text={entry().level} size={10.5} weight={600} color={levelTone(entry().level)} lines={1}/></Row>
+          <Text class="flex-1 min-w-0 font-mono text-text" style={{fontSize:12,lineHeight:17}}>{entry().text}</Text>
         </View>;}}
       </List>
-      <View style={{height:30,minHeight:30,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:12,paddingHorizontal:14,borderTopWidth:1,borderColor:colors().border}}>
-        <Row gap={6} style={{flexShrink:1,minWidth:0}}><If when={paused()}><View style={{width:6,height:6,borderRadius:3,backgroundColor:colors().warn}}/><Label text={tr("已暂停显示，内核仍在记录","Display paused; the kernel continues logging")} color={colors().warn} size={11.5} lines={1}/></If></Row>
+      <View class="flex-row items-center justify-between gap-3 border-t border-border" style={{height:30,minHeight:30,paddingHorizontal:14}}>
+        <Row gap={6} style={{flexShrink:1,minWidth:0}}><If when={paused()}><View class="bg-warn" style={{width:6,height:6,borderRadius:3}}/><Label text={tr("已暂停显示，内核仍在记录","Display paused; the kernel continues logging")} color={colors().warn} size={11.5} lines={1}/></If></Row>
         <Label text={String(filtered().length)+" "+tr("条记录","entries")} muted size={11.5} tabular lines={1}/>
       </View>
     </View>

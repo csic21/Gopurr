@@ -142,9 +142,9 @@ Android 应用更新使用独立宿主方法 `android.update`、`android.update.
 
 ## 界面验收
 
-`native/ui/Preview.tsx` 是独立演示入口，有可见演示标签。真实 `App.tsx` 只调用原生宿主，桥接缺失或出错时显示错误，不会切换到假数据。
+`native/ui/previews/Preview.tsx` 是独立演示入口，有可见演示标签。真实 `App.tsx` 只调用原生宿主，桥接缺失或出错时显示错误，不会切换到假数据。
 
-桌面八页明暗截图覆盖 1060×720、840×560，主要编辑器、错误状态和动画定格也有实际 AppKit 截图；脚本为 `desktop-render.steps.js`、`desktop-editors.steps.js`、`desktop-dialogs.steps.js`。手机四页明暗截图覆盖 1060×720、840×560、390×844。它们位于 `native/ui/screenshots/`；生成流程见 `native/ui/render.steps.js`。截图需结合 NSH 交互测试与实际 Android 宿主验证。
+桌面八页明暗截图覆盖 1060×720、840×560，主要编辑器、错误状态和动画定格也有实际 AppKit 截图；脚本位于 `native/ui/steps/`（如 `desktop-render.steps.js`、`desktop-editors.steps.js`、`desktop-dialogs.steps.js`）。手机四页明暗截图覆盖 1060×720、840×560、390×844。它们位于 `native/ui/screenshots/`；生成流程见 `native/ui/steps/render.steps.js`。截图需结合 NSH 交互测试与实际 Android 宿主验证。
 
 `go test -race` 仍能报告 mihomo 上游日志级别全局变量的竞争：配置应用写入 `log.level`，同时旧代理的 GC finalizer 读取它。引擎已在加载前停止旧连接，消除了此前入站 ACL 的重载竞争；剩余日志问题及上游位置记录在 `sdk/engine/README.md`。功能测试通过不代表竞争检查已全部通过。
 

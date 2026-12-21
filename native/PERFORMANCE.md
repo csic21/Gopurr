@@ -84,7 +84,7 @@ GOCACHE="$PWD/.cache/build" GOTOOLCHAIN=go1.27.5 GOFLAGS=-tags=with_gvisor \
 rtk go test ./sdk/engine -run TestLogBuffer -bench BenchmarkLogRetention -benchmem
 ```
 
-该基准比较旧的复制逻辑与循环缓冲写入，不包括日志格式化、原生 UI 或真实网络，更不等同于手机能耗测试。生命周期与查询频率的回归在 `native/ui/App.test.tsx`，使用 NSH 手动时钟与宿主调用记录。
+该基准比较旧的复制逻辑与循环缓冲写入，不包括日志格式化、原生 UI 或真实网络，更不等同于手机能耗测试。生命周期与查询频率的回归在 `native/ui/src/App.test.tsx`，使用 NSH 手动时钟与宿主调用记录。
 
 2026-11-08 本地 Apple M4 / darwin arm64 / Go 1.27.3 的一次结果：旧逻辑 2516 ns/op、18432 B/op、1 alloc/op；循环缓冲 2.818 ns/op、0 B/op、0 alloc/op。这只是缓冲写满后的写入基准，不代表整条日志管线或 Android 性能。引擎 25 项测试、手机界面 16 项测试及 NSH 类型检查通过；四页明暗原生截图已在 1060×720、840×560、390×844 生成并检查。Android arm64 开发 APK 与 iOS Simulator 包已重建；该阶段尚无真机电量数据，后续拔线观测见上文。
 

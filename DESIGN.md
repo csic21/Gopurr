@@ -118,10 +118,12 @@ NSH 桌面以「现代仪器台」为目标：安静的层级、真实的材质�
 - 透明度、位移和有限进度使用 `createAnimatedValue` 或原生样式过渡；不要用 `requestAnimationFrame` 逐帧写布局；流量图的曲线滑动由官方 Plot 在原生动画时钟上完成，最多运行 400 ms，且不改变布局。
 - 系统开启减少动态效果时直接呈现最终状态。共享动效修改必须验证连续点击、中途关闭、重新打开、键盘、禁用状态与静止停止绘制，并查看实际中间帧。
 
-## 每次 UI 修改的验收
+- 主题颜色唯一来源：`internal/app/theme.go` → `native/ui/sync-assets.py` → `native/ui/theme.json` 与 `native/ui/src/theme.ts`。`native/ui/src/ui/foundation.ts` 与业务代码不再出现裸十六进制色值，由 `scripts/check-ui-foundations.py` 强制校验。
+- 样式渐进迁移：新页面与重写控件优先使用基于 `theme.json` 的 Tailwind 语义 token class（如 `bg-surface`、`border-border`、`text-muted`、`hover:bg-hover`、`flex-1 min-w-0`），仅对平台材质、动态插值、复杂阴影等保留内联 `style={{}}`。首个迁移样板为 `native/ui/src/desktop/logs.tsx`。
+- 每次 UI 修改的验收：
 
-1. 运行 `nsh check native/ui`、`nsh test native/ui` 与受影响的 Go 测试；桌面交互回归在 `native/ui/*.test.tsx`。
-2. 重新运行 `native/ui/desktop-*.steps.js`（入口与预览文件见 `native/ui/README.md`），实际查看 `native/ui/screenshots/desktop-*.png`：八个页面、展开/收起标题栏、编辑器、对话框、更新与错误状态，覆盖 1060×720 与 840×560、浅色与深色。只通过“图片非空”检查不代表视觉验收。
+1. 运行 `nsh check native/ui`、`nsh test native/ui` 与受影响的 Go 测试；桌面交互回归在 `native/ui/src/**/*.test.tsx`。
+2. 重新运行 `native/ui/steps/desktop-*.steps.js`（入口与预览文件见 `native/ui/README.md`），实际查看 `native/ui/screenshots/desktop-*.png`：八个页面、展开/收起标题栏、编辑器、对话框、更新与错误状态，覆盖 1060×720 与 840×560、浅色与深色。只通过“图片非空”检查不代表视觉验收。
 3. 检查文字裁切、横向溢出、底部控件遮挡、长文本、英文换行、禁用态、选中态与悬停；保留列表虚拟化。悬停概览流量图，确认取样线、双通道圆点与读数浮层更新且不改变布局，离开后浮层消失、轴行恢复；确认 1060×720 使用双栏控制台、840×560 回退为单卡片纵排且统计与四个网络控制仍在首屏；切换浅色/深色后按钮文字必须立即正确，不能沿用旧调色板。
 4. 修改品牌后运行 `make icons`，再运行 `go run scripts/preview-icons.go`。检查 Dock、32 像素侧栏、16/18 像素菜单栏和明暗背景，确认开放的负空间与透明通道。
 5. 完成 `make build bundle`，交付应用包及最新截图。功能测试通过不能替代看图审查。`docs/render-*.png` 仅用于 mygo 历史对照，不作为 NSH 桌面的验收依据。

@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.6.140
+
+- 整理 `native/ui` 目录结构以贴合 NSH 最佳实践：根目录仅保留正式入口与配置，预览入口移至 `native/ui/previews/`，渲染步骤脚本移至 `native/ui/steps/`，测试文件就近移至 `native/ui/src/` 对应目录，并同步 CI 与文档引用。
+- 抽离共享 Lucide 图标注册表 `native/ui/src/ui/icons.tsx` 消除桌面与移动端的重复 SVG 导入，移除单行转发文件 `desktop/theme.ts` 与 `desktop/i18n.ts`，并将手机端主页面从 `src/app.tsx` 拆分至 `src/mobile/{overview,apps,logs,settings}.tsx`。
+- 收口 `src/ui/foundation.ts` 剩余硬编码色值至唯一主题源 `internal/app/theme.go` → `theme.json`，并将门禁规则收紧为仅允许生成的 `src/theme.ts` 出现十六进制色值。
+- 对齐 `native/linux/Cargo.toml` 与 `Cargo.lock` 的 NSH 依赖来源至 macOS/Windows 相同的固定提交 `138a434c038b0d7604eb8eaf82719aeb882629b2`。
+- 确立并落地 Tailwind 语义 token class 渐进迁移规范（以桌面端日志页 `src/desktop/logs.tsx` 为首个样板）。
+
 ## 0.6.139
 
 - 修复 macOS 静默启动：`open`/Finder 启动时 AppKit 会立即触发首次激活，之前会误将隐藏窗口重新显示；现在只忽略启动阶段的首次激活，保留后续 Cmd-Tab、Dock 重开和菜单栏点击唤起窗口的行为。

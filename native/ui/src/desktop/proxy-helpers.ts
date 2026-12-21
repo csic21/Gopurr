@@ -1,4 +1,4 @@
-import { tr } from "./i18n";
+import { tr } from "../i18n";
 import { FINGERPRINTS as SHARED_FINGERPRINTS, mergeDiff, SS_CIPHERS, stripYamlComment, VMESS_CIPHERS } from "../shared/proxy-common";
 
 export { mergeDiff, SS_CIPHERS, VMESS_CIPHERS };

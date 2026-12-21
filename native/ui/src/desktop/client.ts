@@ -1,6 +1,6 @@
 import { host, signal, setColorScheme, cleanup } from "nsh";
 import { desktopUpdater } from "./nsh-update";
-import { language, tr } from "./i18n";
+import { language, tr } from "../i18n";
 import { mergeDesktopSnapshot } from "./snapshot";
 import type { DesktopSnapshot, Page } from "./types";
 export const desktopPlatform = signal(String(host.params.platform??"darwin"));

@@ -1,14 +1,14 @@
 # Gopurr NSH interface
 
-`AndroidPreview.tsx` adds fixture Android notification settings for native visual review. Run `.cache/nsh/nsh/bin/nsh test native/ui/AndroidPreview.tsx --target macos < native/ui/android-notifications.steps.js` to refresh the light/dark notification settings captures at 1060×720, 840×560 and 390×844. The real `App.tsx` never installs preview transports.
+`AndroidPreview.tsx` adds fixture Android notification settings for native visual review. Run `.cache/nsh/nsh/bin/nsh test native/ui/previews/AndroidPreview.tsx --target macos < native/ui/steps/android-notifications.steps.js` to refresh the light/dark notification settings captures at 1060×720, 840×560 and 390×844. The real `App.tsx` never installs preview transports.
 
 The Android update panel has its own fixture path because the real host only
 offers it in signed release builds. Refresh the available/downloading states
 at phone and tablet widths with:
 
 ```sh
-.cache/nsh/nsh/bin/nsh test native/ui/AndroidPreview.tsx --target macos < native/ui/android-update.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/AndroidPreview.tsx --target macos < native/ui/android-update-progress.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/AndroidPreview.tsx --target macos < native/ui/steps/android-update.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/AndroidPreview.tsx --target macos < native/ui/steps/android-update-progress.steps.js
 ```
 
 The UI targets **NSH v0.10.0**. `Desktop.tsx` is the full eight-page desktop
@@ -22,7 +22,7 @@ Run commands from the repository root with the pinned CLI:
 ```sh
 python3 native/ui/sync-assets.py
 .cache/nsh/nsh/bin/nsh check native/ui
-.cache/nsh/nsh/bin/nsh test native/ui/App.test.tsx
+.cache/nsh/nsh/bin/nsh test native/ui/src/App.test.tsx
 .cache/nsh/nsh/bin/nsh build native/ui/App.tsx --release --out native/ui/.nsh/release
 ```
 
@@ -37,11 +37,11 @@ English. Each runs separately within the native step runner's 30-second budget:
 
 ```sh
 mkdir -p native/ui/screenshots
-.cache/nsh/nsh/bin/nsh test native/ui/Preview.tsx --target macos < native/ui/render.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/Preview.tsx --target macos < native/ui/mobile-compact.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/Preview.tsx --target macos < native/ui/mobile-phone.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/Preview.tsx --target macos < native/ui/mobile-details.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/Preview.tsx --target macos < native/ui/offline-nodes.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/Preview.tsx --target macos < native/ui/steps/render.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/Preview.tsx --target macos < native/ui/steps/mobile-compact.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/Preview.tsx --target macos < native/ui/steps/mobile-phone.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/Preview.tsx --target macos < native/ui/steps/mobile-details.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/Preview.tsx --target macos < native/ui/steps/offline-nodes.steps.js
 ```
 
 These screenshots are actual **AppKit renders at phone and desktop widths**;
@@ -97,25 +97,25 @@ are linear so the curve never invents values beyond the recorded samples.
 Run the real native AppKit renderer (one instance at a time):
 
 ```sh
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-render.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-render-compact.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-dialogs.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-dark.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large-inspectors.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-editors-large-inspectors-dark.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-collapsed-pages.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-collapsed-pages-compact.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopExpandedPreview.tsx --target macos < native/ui/desktop-expanded.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopCollapsedPreview.tsx --target macos < native/ui/desktop-collapsed.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopMotionPreview.tsx --target macos < native/ui/desktop-motion.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopMotionEnglishPreview.tsx --target macos < native/ui/desktop-motion.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopEmptyPreview.tsx --target macos < native/ui/desktop-empty.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-tabs.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-more.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-settings-fallback.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-rules-tabs.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-render.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-render-compact.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-dialogs.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-editors.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-editors-dark.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-editors-large.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-editors-large-inspectors.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-editors-large-inspectors-dark.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-collapsed-pages.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-collapsed-pages-compact.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopExpandedPreview.tsx --target macos < native/ui/steps/desktop-expanded.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopCollapsedPreview.tsx --target macos < native/ui/steps/desktop-collapsed.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopMotionPreview.tsx --target macos < native/ui/steps/desktop-motion.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopMotionEnglishPreview.tsx --target macos < native/ui/steps/desktop-motion.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopEmptyPreview.tsx --target macos < native/ui/steps/desktop-empty.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-tabs.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-more.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-fallback.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-rules-tabs.steps.js
 ```
 
 Liquid Glass needs the window server's composited picture: run the probe with
@@ -125,8 +125,8 @@ compares solid, blur-only and native glass surfaces over a deliberately busy
 background; the modal probe checks the shared dialog's text contrast.
 
 ```sh
-.cache/nsh/nsh/bin/nsh test native/ui/GlassProbePreview.tsx --target macos --foreground < native/ui/glass-probe.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/GlassModalPreview.tsx --target macos --foreground < native/ui/glass-modal.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/GlassProbePreview.tsx --target macos --foreground < native/ui/steps/glass-probe.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/GlassModalPreview.tsx --target macos --foreground < native/ui/steps/glass-modal.steps.js
 ```
 
 `Desktop.test.tsx` and `DesktopEditors.test.tsx` exercise draft preservation,
@@ -135,8 +135,8 @@ failed saves, explicit authorization of mesh ports, and animation reversal.
 loopback traffic, rollback and backup validation in an isolated directory.
 
 `DesktopMesh.test.tsx` covers connection tabs, draft parameters, preparation
-cancellation and client errors. Run `nsh test native/ui/DesktopMeshPreview.tsx
---target macos < native/ui/desktop-mesh.steps.js` (and
+cancellation and client errors. Run `nsh test native/ui/previews/DesktopMeshPreview.tsx
+--target macos < native/ui/steps/desktop-mesh.steps.js` (and
 `DesktopMeshEnglishPreview.tsx`) to refresh both sizes and themes for SSH, RDP,
 VNC, long device names, unprepared access and connection feedback. These
 fixtures never change system settings or open real clients.
@@ -157,8 +157,8 @@ The shared desktop selector uses an anchored native `Popover` and
 light/dark captures with:
 
 ```sh
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopSelectPreview.tsx --target macos < native/ui/desktop-select.steps.js
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopSelectPreview.tsx --target macos < native/ui/desktop-select-dialog.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopSelectPreview.tsx --target macos < native/ui/steps/desktop-select.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopSelectPreview.tsx --target macos < native/ui/steps/desktop-select-dialog.steps.js
 ```
 
 `Traffic.test.tsx` covers sequence-stable sliding and growing histories,
@@ -166,10 +166,20 @@ skipped samples, reset histories and stable scaling. Capture the hover
 inspector at both sizes with:
 
 ```sh
-.cache/nsh/nsh/bin/nsh test native/ui/DesktopPreview.tsx --target macos < native/ui/desktop-traffic-hover.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-traffic-hover.steps.js
 ```
 
 `DesktopTrafficPreview.tsx` is an isolated visual replay that settles at zero;
 `desktop-traffic.steps.js` records native intermediate frames in
 `.cache/traffic-frames/` and a zero-rate screenshot. Production data is never
 replaced with this fixture.
+
+## Styling & token convention
+
+All theme colors originate in `internal/app/theme.go` and are synced into
+`theme.json` and `src/theme.ts` via `sync-assets.py` (including chrome roles
+consumed by `src/ui/foundation.ts`). New pages and rewritten controls should
+prefer Tailwind semantic token classes backed by `theme.json` (e.g.
+`bg-surface`, `border-border`, `hover:bg-hover`, `flex-1 min-w-0`), keeping
+inline `style={{}}` for dynamic values, shadows, and platform material roles.
+`src/desktop/logs.tsx` is the first pilot using this convention.

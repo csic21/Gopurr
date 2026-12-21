@@ -1,7 +1,7 @@
 import { Text, View, windowSize, signal, effect, cleanup, reduceMotion, colorScheme, createAnimatedValue } from "nsh";
-import { colors } from "./theme";
+import { colors } from "../theme";
 import { TrafficChart, TrafficRate } from "./traffic-chart";
-import { tr } from "./i18n";
+import { tr } from "../i18n";
 import { Action, elevation, Heading, Icon, Label, Modal, RADIUS, Row, Section, Select, StatusDot, Tabs, Toggle, fmtBytes, fmtRate, groupTypeLabel, tint } from "./ui";
 import { FeatureEditor } from "./settings";
 import type { PageProps } from "./types";

@@ -1,8 +1,8 @@
 import { PressableRow } from "./ui";
 import { batch, cleanup, colorScheme, computed, effect, keymap, List, Scroll, Text, View, signal, windowSize } from "nsh";
 
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { pendingProxiesFilter, sidebarCollapsed } from "./client";
 import {
   Action, Empty, Feedback, Heading, Icon, IconButton, Label, MenuPopover, Modal, RADIUS, ROW_HEIGHT,

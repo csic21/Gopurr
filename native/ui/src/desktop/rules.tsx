@@ -1,10 +1,10 @@
 import { computed, effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
 import type { PageProps } from './types';
 import { Action, Column, Empty, Feedback, Field, Heading, Label, Modal, Panel, Row, SearchField, Select, Tabs, Toggle, TYPE } from './ui';
-import { colors } from './theme';
+import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
-import { tr } from './i18n';
+import { tr } from '../i18n';
 import { FeatureEditor, SaveBar, splitLines } from './settings';
 
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v));

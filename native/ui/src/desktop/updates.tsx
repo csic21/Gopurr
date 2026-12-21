@@ -2,8 +2,8 @@ import { Meter } from "./ui";
 import { Animated, cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, View } from 'nsh';
 import type { PageProps } from './types';
 import { Action, Label, Modal, Row, fmtBytes, RADIUS } from './ui';
-import { colors } from './theme';
-import { tr } from './i18n';
+import { colors } from '../theme';
+import { tr } from '../i18n';
 
 // Animate only while the backend reports work with an unknown extent.
 function UpdateProgress(p:{value:number;indeterminate:()=>boolean}) {

@@ -1,6 +1,6 @@
 import { colorScheme, computed, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import {
   Action, CheckRow, Collapsible, Empty, Feedback, Field, Group, GroupRow, Icon, IconButton,
   Label, Modal, QuotaBar, RADIUS, Row, SearchField, SecretField, Select, Tabs, Tag, Toggle,

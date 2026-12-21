@@ -1,6 +1,6 @@
 import { colorScheme, Image, Text, View, type AnimatedValue } from "nsh";
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { material, Icon, StatusDot, Row, Label, tint , navEdgeShadow } from "./ui";
 import type { NavigationLayout } from "./navigation";
 import type { Page } from "./types";

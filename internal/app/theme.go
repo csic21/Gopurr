@@ -32,6 +32,12 @@ type palette struct {
 	// PrimaryDark* is the saturated cobalt fill used for primary actions in
 	// the dark appearance (the light appearance uses Accent* instead).
 	PrimaryDark, PrimaryDarkHover, PrimaryDarkPressed, PrimaryDarkForeground ui.Color
+	// Shared chrome roles consumed by NSH via sync-assets.py -> theme.json.
+	LiftedSurface, LiftedSurfaceHover, LiftedBorder                             ui.Color
+	SwitchOff, SwitchOffBorder, SwitchThumb                                     ui.Color
+	SegmentedTrack, SegmentedTrackBorder, SegmentedIndicator, SegmentedIndBorder ui.Color
+	Scrim, ToastBg, ToastBorder, ToastFg, ProgressTrack                         ui.Color
+	Shadow, ShadowElevated, ShadowHighlight, ShadowSwitchThumb, PrimaryShadow   ui.Color
 }
 
 var darkPalette = palette{
@@ -61,6 +67,26 @@ var darkPalette = palette{
 	PrimaryDarkHover:      ui.Hex("#386bf0"),
 	PrimaryDarkPressed:    ui.Hex("#2452cc"),
 	PrimaryDarkForeground: ui.Hex("#ffffff"),
+	LiftedSurface:         ui.Hex("#1b1f2a"),
+	LiftedSurfaceHover:    ui.Hex("#232836"),
+	LiftedBorder:          ui.Hex("#2a3040"),
+	SwitchOff:             ui.Hex("#252b38"),
+	SwitchOffBorder:       ui.Hex("#333b4d"),
+	SwitchThumb:           ui.Hex("#ffffff"),
+	SegmentedTrack:        ui.Hex("#0b0d12"),
+	SegmentedTrackBorder:  ui.Hex("#222733"),
+	SegmentedIndicator:    ui.Hex("#202532"),
+	SegmentedIndBorder:    ui.Hex("#2e3546"),
+	Scrim:                 ui.Hex("#05070c"),
+	ToastBg:               ui.Hex("#222736"),
+	ToastBorder:           ui.Hex("#343b4f"),
+	ToastFg:               ui.Hex("#ffffff"),
+	ProgressTrack:         ui.Hex("#262c3d"),
+	Shadow:                ui.Hex("#000000"),
+	ShadowElevated:        ui.Hex("#000000"),
+	ShadowHighlight:       ui.Hex("#ffffff"),
+	ShadowSwitchThumb:     ui.Hex("#101828"),
+	PrimaryShadow:         ui.Hex("#0b1a4a"),
 }
 
 var lightPalette = palette{
@@ -90,6 +116,26 @@ var lightPalette = palette{
 	PrimaryDarkHover:      ui.Hex("#386bf0"),
 	PrimaryDarkPressed:    ui.Hex("#2452cc"),
 	PrimaryDarkForeground: ui.Hex("#ffffff"),
+	LiftedSurface:         ui.Hex("#ffffff"),
+	LiftedSurfaceHover:    ui.Hex("#e6eaf1"),
+	LiftedBorder:          ui.Hex("#dde2eb"),
+	SwitchOff:             ui.Hex("#d4dbe6"),
+	SwitchOffBorder:       ui.Hex("#c5cedc"),
+	SwitchThumb:           ui.Hex("#ffffff"),
+	SegmentedTrack:        ui.Hex("#e6eaf2"),
+	SegmentedTrackBorder:  ui.Hex("#d6dce8"),
+	SegmentedIndicator:    ui.Hex("#ffffff"),
+	SegmentedIndBorder:    ui.Hex("#d8dfe9"),
+	Scrim:                 ui.Hex("#0b1224"),
+	ToastBg:               ui.Hex("#111622"),
+	ToastBorder:           ui.Hex("#262e40"),
+	ToastFg:               ui.Hex("#ffffff"),
+	ProgressTrack:         ui.Hex("#e2e7f0"),
+	Shadow:                ui.Hex("#0f172a"),
+	ShadowElevated:        ui.Hex("#131c30"),
+	ShadowHighlight:       ui.Hex("#ffffff"),
+	ShadowSwitchThumb:     ui.Hex("#101828"),
+	PrimaryShadow:         ui.Hex("#2457d6"),
 }
 
 func paletteFor(c *ui.Context) palette {

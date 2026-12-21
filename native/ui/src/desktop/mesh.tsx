@@ -3,10 +3,10 @@ import { colorScheme, effect, Image, List, Scroll, signal, Text, View, windowSiz
 import type { PageProps } from './types';
 import { Action, Empty, Feedback, Field, Group, GroupRow, Heading, Icon, Label, Modal, Row, SearchField, StatusDot, Tabs, Toggle, elevation, fmtTime, tint, RADIUS } from './ui';
 import { Select } from './select';
-import { colors } from './theme';
+import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
-import { tr } from './i18n';
+import { tr } from '../i18n';
 import checkMark from '../../assets/icons/check.svg';
 
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);

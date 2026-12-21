@@ -1,7 +1,7 @@
 import { host } from "nsh";
 import { checkForUpdate, downloadUpdate, installOnQuit } from "nsh/updater";
 import { hasUnsavedDesktopDraft } from "./drafts";
-import { tr } from "./i18n";
+import { tr } from "../i18n";
 
 // Keep Gopurr's existing dialog. NSH owns the feed, trust, transfer and installation.
 export function desktopUpdater(publish: (state: any) => void) {

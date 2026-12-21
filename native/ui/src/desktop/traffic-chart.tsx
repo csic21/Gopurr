@@ -1,6 +1,6 @@
 import { cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, Text, View } from 'nsh';
-import { colors } from './theme';
-import { tr } from './i18n';
+import { colors } from '../theme';
+import { tr } from '../i18n';
 import { elevation, fmtRate, material, TrafficPlot } from './ui';
 import { trafficDomain, trafficScale, trafficSeries } from './traffic';
 import type { TrafficRow, TrafficSample } from './traffic';

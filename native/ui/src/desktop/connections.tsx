@@ -1,8 +1,8 @@
 import { PressableRow , tint } from "./ui";
 import { colorScheme, computed, List, Scroll, Text, View, signal, windowSize } from "nsh";
 
-import { colors } from "./theme";
-import { tr } from "./i18n";
+import { colors } from "../theme";
+import { tr } from "../i18n";
 import { nativeCall } from "./client";
 import { Action, Empty, Heading, Icon, IconButton, Label, Modal, Panel, Row, SearchField, TYPE, fmtBytes, fmtTime } from "./ui";
 import type { PageProps } from "./types";

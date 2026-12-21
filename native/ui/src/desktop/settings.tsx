@@ -3,8 +3,8 @@ import type { PageProps } from './types';
 import { Action, Column, Empty, Feedback, Field, Group, GroupRow, Heading, Label, Modal, Panel, RADIUS, Row, Section, Select as BaseSelect, Tag, Tabs, Toggle, elevation, fmtBytes, material } from './ui';
 import { setDesktopDraft, watchDesktopDraft } from './drafts';
 import { desktopPlatform, nativeCall } from './client';
-import { tr } from './i18n';
-import { colors } from './theme';
+import { tr } from '../i18n';
+import { colors } from '../theme';
 
 const clone = <T,>(v:T):T => JSON.parse(JSON.stringify(v));
 const errorText = (e:unknown) => e instanceof Error ? e.message : String(e);

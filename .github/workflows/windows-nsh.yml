@@ -271,7 +271,7 @@ jobs:
             $stepsList = @('desktop-editors','desktop-editors-dark','desktop-editors-large','desktop-editors-large-inspectors','desktop-editors-large-inspectors-dark','windows-states')
           }
           foreach ($steps in $stepsList) {
-            Get-Content "native/ui/$steps.steps.js" -Raw | & $nsh test native/ui/WindowsDesktopPreview.tsx --target windows --verbose
+            Get-Content "native/ui/steps/$steps.steps.js" -Raw | & $nsh test native/ui/previews/WindowsDesktopPreview.tsx --target windows --verbose
             if ($LASTEXITCODE) { throw "Windows UI render failed: $steps" }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

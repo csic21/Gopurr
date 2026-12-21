@@ -3,9 +3,9 @@
 
 Two rules, both from the 2026-12 foundation consolidation:
 
-1. Raw hex colors live only in the token definitions: the generated
-   src/theme.ts and src/ui/foundation.ts. Feature code resolves colors
-   through colors()/foundation helpers, never literals.
+1. Raw hex colors live only in the generated token snapshot src/theme.ts
+   (sourced from internal/app/theme.go -> theme.json). Feature code and
+   ui/foundation.ts resolve colors through colors()/foundation helpers.
 2. Feature code does not import nsh/base directly. It composes the
    app-owned ui layers (desktop/ui.tsx, mobile/ui.tsx, ui/foundation.ts).
    Exceptions, each documented where it lives:
@@ -27,7 +27,6 @@ SRC = ROOT / "native" / "ui" / "src"
 
 HEX_ALLOWED = {
     "theme.ts",  # generated palette snapshot
-    "ui/foundation.ts",  # the one hand-written token/chrome definition file
 }
 BASE_ALLOWED = {
     "ui/foundation.ts",

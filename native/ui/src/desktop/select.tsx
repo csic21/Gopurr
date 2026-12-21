@@ -2,7 +2,7 @@ import { cleanup, colorScheme, effect, Image, keymap, platform, signal, Text, Vi
 import type { ViewRef } from 'nsh';
 import { Command, Popover } from 'nsh/base';
 import type { CommandItem, CommandRef } from 'nsh/base';
-import { colors } from './theme';
+import { colors } from '../theme';
 import { elevation, material, tint } from './ui';
 import chevron from '../../assets/icons/chevron-down.svg';
 import check from '../../assets/icons/check.svg';

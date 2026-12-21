@@ -1,7 +1,7 @@
 import { batch, Canvas, cleanup, createAnimatedValue, effect, host, Image, keymap, lifecycle, locale, platform, Text, View, signal, windowSize, reduceMotion, colorScheme } from "nsh";
 import { Tabs as NativeTabs, Tab } from "nsh/base";
-import { colors } from "./theme";
-import { language, tr } from "./i18n";
+import { colors } from "../theme";
+import { language, tr } from "../i18n";
 import { busy, call, chromeHeight, chromeInset, clearTransientError, closeRequested, error, listenDesktopEvents, navigate, nativeCall, page, refresh, run, showDesktopFailure, sidebarCollapsed, state, transientError } from "./client";
 import { Action, Feedback, Icon, Label, material, Modal, Row, StatusDot, tint , PressableRow } from "./ui";
 import { OverviewPage } from "./overview";

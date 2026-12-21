@@ -23,6 +23,14 @@ FIELDS = {
     "CardBorder": "cardBorder", "InputBg": "inputBg",
     "PrimaryDark": "primaryDark", "PrimaryDarkHover": "primaryDarkHover",
     "PrimaryDarkPressed": "primaryDarkPressed", "PrimaryDarkForeground": "primaryDarkForeground",
+    "LiftedSurface": "liftedSurface", "LiftedSurfaceHover": "liftedSurfaceHover", "LiftedBorder": "liftedBorder",
+    "SwitchOff": "switchOff", "SwitchOffBorder": "switchOffBorder", "SwitchThumb": "switchThumb",
+    "SegmentedTrack": "segmentedTrack", "SegmentedTrackBorder": "segmentedTrackBorder",
+    "SegmentedIndicator": "segmentedIndicator", "SegmentedIndBorder": "segmentedIndicatorBorder",
+    "Scrim": "scrim", "ToastBg": "toastBg", "ToastBorder": "toastBorder", "ToastFg": "toastFg",
+    "ProgressTrack": "progressTrack",
+    "Shadow": "shadow", "ShadowElevated": "shadowElevated", "ShadowHighlight": "shadowHighlight",
+    "ShadowSwitchThumb": "shadowSwitchThumb", "PrimaryShadow": "primaryShadow",
 }
 
 # NSH token names in theme.json (cssVars): camelCase style keys become kebab-case.
@@ -35,6 +43,14 @@ TOKEN_NAMES = {
     "success": "success", "grid": "grid", "cardBorder": "card-border", "inputBg": "input-bg",
     "primaryDark": "primary-dark", "primaryDarkHover": "primary-dark-hover",
     "primaryDarkPressed": "primary-dark-pressed", "primaryDarkForeground": "primary-dark-foreground",
+    "liftedSurface": "lifted-surface", "liftedSurfaceHover": "lifted-surface-hover", "liftedBorder": "lifted-border",
+    "switchOff": "switch-off", "switchOffBorder": "switch-off-border", "switchThumb": "switch-thumb",
+    "segmentedTrack": "segmented-track", "segmentedTrackBorder": "segmented-track-border",
+    "segmentedIndicator": "segmented-indicator", "segmentedIndicatorBorder": "segmented-indicator-border",
+    "scrim": "scrim", "toastBg": "toast-bg", "toastBorder": "toast-border", "toastFg": "toast-fg",
+    "progressTrack": "progress-track",
+    "shadow": "shadow", "shadowElevated": "shadow-elevated", "shadowHighlight": "shadow-highlight",
+    "shadowSwitchThumb": "shadow-switch-thumb", "primaryShadow": "primary-shadow",
 }
 
 palettes = {}
