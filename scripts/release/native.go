@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 )
+
+const nativeManifest = "update-appkit-darwin-arm64.json"
 
 // The production macOS entry point ships the complete native AppKit Rust host
 // plus its desktop backend. Windows retains its existing packaging path.
@@ -69,19 +72,31 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 	if packErr != nil {
 		return packErr
 	}
-	if err = verifyUpdate(destination, version, "darwin-arm64", publicKey); err != nil {
+	if err = verifyManifest(destination, nativeManifest, version, "darwin-arm64", publicKey); err != nil {
 		return err
 	}
-	legacy, err := os.ReadFile(filepath.Join(destination, "update-darwin-arm64.json"))
+	native, err := os.ReadFile(filepath.Join(destination, nativeManifest))
 	if err != nil {
 		return err
 	}
-	native, err := os.ReadFile(filepath.Join(destination, "update-native-darwin-arm64.json"))
+	var nativeDoc struct {
+		MinOS string `json:"minOS"`
+	}
+	if err = json.Unmarshal(native, &nativeDoc); err != nil || nativeDoc.MinOS != "14.0" {
+		return errors.New("native macOS update manifest must declare minOS 14.0")
+	}
+	frozen, err := os.ReadFile("scripts/package-native-update/legacy-update-native-darwin-arm64.json")
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(legacy, native) {
-		return errors.New("legacy and native update feeds disagree")
+	for _, name := range []string{"update-darwin-arm64.json", "update-native-darwin-arm64.json"} {
+		legacy, readErr := os.ReadFile(filepath.Join(destination, name))
+		if readErr != nil {
+			return readErr
+		}
+		if !bytes.Equal(legacy, frozen) {
+			return fmt.Errorf("%s must stay frozen at the last macOS 12/13-compatible release", name)
+		}
 	}
 	if !skipDMG {
 		return copyFile(dmgPath, filepath.Join(destination, "gopurr-"+version+"-arm64.dmg"))
@@ -91,14 +106,14 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 
 func nativeFeed(updates map[string]any) string {
 	if base, _ := updates["url"].(string); base != "" {
-		return strings.TrimRight(base, "/") + "/update-native-darwin-arm64.json"
+		return strings.TrimRight(base, "/") + "/" + nativeManifest
 	}
 	repo, _ := updates["github"].(string)
 	prefix, _ := updates["tagPrefix"].(string)
 	if prefix != "" && prefix != "v" {
-		return "https://github.com/" + repo + "/releases/download/" + prefix + "{version}/update-native-darwin-arm64.json"
+		return "https://github.com/" + repo + "/releases/download/" + prefix + "{version}/" + nativeManifest
 	}
-	return "https://github.com/" + repo + "/releases/latest/download/update-native-darwin-arm64.json"
+	return "https://github.com/" + repo + "/releases/latest/download/" + nativeManifest
 }
 
 func nativeDMG(app, output string) error {

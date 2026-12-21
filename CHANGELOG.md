@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.139
+
+- 修复 macOS 静默启动：`open`/Finder 启动时 AppKit 会立即触发首次激活，之前会误将隐藏窗口重新显示；现在只忽略启动阶段的首次激活，保留后续 Cmd-Tab、Dock 重开和菜单栏点击唤起窗口的行为。
+- 修复自定义/预览目录二次启动无法唤醒已有实例：原生宿主向激活 helper 传递解析后的真实 `home`，Go 端优先读取 `--gopurr-home` 与 `GOPURR_NATIVE_HOME`。
+- 补齐启动失败界面提示：配置解析、目录校验、数据迁移和桌面后台启动失败时，通过标准 `NSApplication.run()` 流程显示持续停留的 `NSAlert`，并在后台失败时附带 stderr 尾部错误信息。
+- 修复 macOS 12/13 旧客户端升级兼容性：旧版 updater 不识别 `minOS`，因此将 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json` 冻结在最后兼容 macOS 12/13 的 0.6.135 清单；新 AppKit 包改用 `update-appkit-darwin-arm64.json` 并校验最低系统版本。0.6.136–0.6.138 需手动安装一次 0.6.139 DMG 切换到新通道。
 ## 0.6.138
 
 - 修复 macOS 程序坞出现两个 Gopurr 图标且其中一个点击无法弹出界面的问题：拆分前端单实例锁预检，确保原生 AppKit 宿主（`Contents/MacOS/Gopurr`）在派生 Go 桌面后台（`gopurr-desktop`）前先完成 LaunchServices 签到并认领启动身份（同时只读预判 `.relaunch-show` 标记，保留二次启动无程序坞弹跳）。

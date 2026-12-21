@@ -50,7 +50,19 @@ type manifest struct {
 	URL       string `json:"url"`
 	Size      int64  `json:"size"`
 	Signature string `json:"signature"`
+	MinOS     string `json:"minOS,omitempty"`
 }
+
+// UnsupportedOSError reports a signed release that requires a newer macOS.
+type UnsupportedOSError struct {
+	Version, Required, Current string
+}
+
+func (e *UnsupportedOSError) Error() string {
+	return fmt.Sprintf("Gopurr %s 需要 macOS %s 或更高版本（当前 %s）", e.Version, e.Required, e.Current)
+}
+
+var osVersion = platformVersion
 
 const maxArchiveSize = 1 << 30
 
@@ -89,6 +101,11 @@ func (Native) Check(ctx context.Context) (*Release, error) {
 	}
 	if Compare(m.Version, currentVersion()) <= 0 {
 		return nil, nil
+	}
+	if m.MinOS != "" {
+		if current, err := osVersion(); err == nil && current != "" && Compare(current, m.MinOS) < 0 {
+			return nil, &UnsupportedOSError{Version: m.Version, Required: m.MinOS, Current: current}
+		}
 	}
 	key := publicKey
 	return &Release{Version: m.Version, Notes: m.Notes, Install: func(ctx context.Context, progress func(int64, int64)) error {

@@ -207,6 +207,7 @@ jobs:
         shell: bash
         run: |
           test -s "gopurr-${RELEASE_TAG#v}-arm64.dmg"
+          test -s "gopurr-${RELEASE_TAG#v}-darwin-arm64.tar.gz"
           test -s "Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz"
           test -s "gopurr-setup-${RELEASE_TAG#v}-amd64.exe"
           test -s "gopurr-${RELEASE_TAG#v}-android-arm64-v8a.apk"
@@ -219,6 +220,7 @@ jobs:
           test -s update-windows-amd64.json
           test -s update-native-darwin-arm64.json
           test -s update-native-windows-amd64.json
+          test -s update-appkit-darwin-arm64.json
           python3 ../scripts/package-android-update.py \
             --tag "$RELEASE_TAG" \
             --version-code "$((1000000 + GITHUB_RUN_NUMBER))" \
@@ -227,7 +229,9 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --out update-android.json
           test -s update-android.json
+          jq -e --arg version "${RELEASE_TAG#v}" '.version == $version and .minOS == "14.0"' update-appkit-darwin-arm64.json
           cmp -s update-darwin-arm64.json update-native-darwin-arm64.json
+          cmp -s update-native-darwin-arm64.json ../scripts/package-native-update/legacy-update-native-darwin-arm64.json
           cmp -s update-windows-amd64.json update-native-windows-amd64.json
           sha256sum -- *.dmg *.exe *.apk *.tar.gz *.json latest.json.sig > SHA256SUMS
       - name: Publish after all platforms succeed

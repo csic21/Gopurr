@@ -120,9 +120,17 @@ func (c *Controller) Check(manual bool) {
 		c.cancel = nil
 		switch {
 		case err != nil:
-			c.state.Phase = Failed
-			if !errors.Is(err, context.Canceled) {
+			var unsupported *UnsupportedOSError
+			if errors.As(err, &unsupported) {
+				c.state.Phase, c.state.Version, c.state.Notes = Current, "", ""
+				c.release = nil
+				c.state.LastCheck = time.Now()
 				c.state.Error = err.Error()
+			} else {
+				c.state.Phase = Failed
+				if !errors.Is(err, context.Canceled) {
+					c.state.Error = err.Error()
+				}
 			}
 		case release == nil:
 			c.state.Phase, c.state.Version, c.state.Notes = Current, "", ""

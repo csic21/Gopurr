@@ -12,7 +12,7 @@ use dispatch2::DispatchQueue;
 use nsh_engine::{HostChannel, Policy, parse_capabilities};
 use nsh_platform_macos::{App, AppOptions, AppView, AssetBase, Bundle, Limits};
 use objc2::{
-    MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
 };
@@ -245,6 +245,38 @@ define_class!(
     }
 );
 
+struct FatalAlertContent {
+    title: String,
+    detail: String,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = FatalAlertContent]
+    #[name = "GopurrFatalAlertDelegate"]
+    struct GopurrFatalAlertDelegate;
+
+    unsafe impl NSObjectProtocol for GopurrFatalAlertDelegate {}
+
+    unsafe impl NSApplicationDelegate for GopurrFatalAlertDelegate {
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_finish_launching(&self, _notification: &NSNotification) {
+            let mtm = unsafe { MainThreadMarker::new_unchecked() };
+            let app = NSApplication::sharedApplication(mtm);
+            let content = self.ivars();
+            let alert = NSAlert::new(mtm);
+            alert.setAlertStyle(NSAlertStyle::Critical);
+            alert.setMessageText(&NSString::from_str(&content.title));
+            alert.setInformativeText(&NSString::from_str(&content.detail));
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+            alert.runModal();
+            stop_event_loop(&app);
+        }
+    }
+);
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -308,8 +340,9 @@ struct AppController {
     prefs: RefCell<Value>,
     last_page: RefCell<String>,
     window_visible: Cell<bool>,
+    launch_finished: Cell<bool>,
+    initial_activation_pending: Cell<bool>,
     has_unsaved_drafts: Cell<bool>,
-    applied_initial_prefs: Cell<bool>,
     termination: RefCell<TerminationState>,
     torn_down: Cell<bool>,
     tray_menu_pending: Cell<bool>,
@@ -381,10 +414,19 @@ impl AppController {
             self.apply_dock_policy();
             self.bridge.visible(true);
         }
-        self.applied_initial_prefs.set(true);
-
         if self.config.geometry_log {
             self.log_geometry();
+        }
+        self.launch_finished.set(true);
+        // `open`/Finder activate a regular app during launch and deliver
+        // applicationDidBecomeActive before this main-queue block runs. Ignore
+        // that launch activation so silentStart stays hidden; later user
+        // activations (Cmd-Tab, Dock reopen, menu bar) still reveal the window.
+        if start_hidden && self.app.isActive() {
+            self.initial_activation_pending.set(true);
+            run_on_main(|| {
+                with_controller(|c| c.initial_activation_pending.set(false));
+            });
         }
 
         // Start background backend event loop.
@@ -410,18 +452,24 @@ impl AppController {
         }
     }
 
-    fn on_did_become_active(&self) {
-        let quitting = self.termination.borrow().quitting;
-        if self.applied_initial_prefs.get() && !self.window_visible.get() && !quitting {
-            self.show_desktop();
-        }
-    }
-
     fn on_window_miniaturized(&self) {
         self.window_visible.set(false);
         self.bridge.visible(false);
         self.apply_dock_policy();
         self.schedule_light_release();
+    }
+
+    fn on_did_become_active(&self) {
+        if self.initial_activation_pending.replace(false) {
+            return;
+        }
+        if !self.launch_finished.get() {
+            return;
+        }
+        let quitting = self.termination.borrow().quitting;
+        if !self.window_visible.get() && !quitting {
+            self.show_desktop();
+        }
     }
 
     fn on_window_deminiaturized(&self) {
@@ -951,13 +999,16 @@ fn load_ui_bundle(resources_dir: &Path) -> Result<Bundle, String> {
 fn show_fatal_alert(mtm: MainThreadMarker, title: &str, detail: &str) {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-    let alert = NSAlert::new(mtm);
-    alert.setAlertStyle(NSAlertStyle::Critical);
-    alert.setMessageText(&NSString::from_str(title));
-    alert.setInformativeText(&NSString::from_str(detail));
-    #[allow(deprecated)]
-    app.activateIgnoringOtherApps(true);
-    alert.runModal();
+    let delegate = GopurrFatalAlertDelegate::alloc(mtm).set_ivars(FatalAlertContent {
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+    });
+    let delegate: Retained<GopurrFatalAlertDelegate> =
+        unsafe { msg_send![super(delegate), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    app.run();
+    app.setDelegate(None);
+    drop(delegate);
 }
 
 fn initial_activation_policy(
@@ -976,17 +1027,29 @@ fn initial_activation_policy(
 }
 
 pub fn run() -> Result<(), String> {
-    let config = resolve_launch_config()?;
+    let mtm =
+        MainThreadMarker::new().ok_or_else(|| "Gopurr must run on the main thread".to_owned())?;
+    let config = match resolve_launch_config() {
+        Ok(config) => config,
+        Err(err) => {
+            show_fatal_alert(mtm, "Cannot start Gopurr", &err);
+            return Err(err);
+        }
+    };
 
     // Preflight single-instance lock BEFORE initializing AppKit so a second-instance
     // launch forwards activation and exits immediately with zero Dock bounce.
-    if !NativeBridge::preflight(&config)? {
+    let preflight = match NativeBridge::preflight(&config) {
+        Ok(preflight) => preflight,
+        Err(err) => {
+            show_fatal_alert(mtm, "Cannot start Gopurr", &err);
+            return Err(err);
+        }
+    };
+    if !preflight {
         NativeBridge::activate_existing(&config);
         return Ok(());
     }
-
-    let mtm =
-        MainThreadMarker::new().ok_or_else(|| "Gopurr must run on the main thread".to_owned())?;
 
     // Ensure launchd/loginwindow always delivers `applicationShouldTerminate:`
     // instead of abrupt SIGKILL on logout/restart/shutdown.
@@ -1003,11 +1066,15 @@ pub fn run() -> Result<(), String> {
         prelaunch_show_window,
     ));
 
-    let bridge = match NativeBridge::open_after_preflight(config.clone())? {
-        OpenOutcome::Ready(bridge) => bridge,
-        OpenOutcome::AlreadyRunning => {
+    let bridge = match NativeBridge::open_after_preflight(config.clone()) {
+        Ok(OpenOutcome::Ready(bridge)) => bridge,
+        Ok(OpenOutcome::AlreadyRunning) => {
             NativeBridge::activate_existing(&config);
             return Ok(());
+        }
+        Err(err) => {
+            show_fatal_alert(mtm, "Cannot start Gopurr", &err);
+            return Err(err);
         }
     };
 
@@ -1087,8 +1154,9 @@ pub fn run() -> Result<(), String> {
         channel: RefCell::new(None),
         prefs: RefCell::new(initial_prefs),
         window_visible: Cell::new(!initial_silent),
+        launch_finished: Cell::new(false),
+        initial_activation_pending: Cell::new(false),
         has_unsaved_drafts: Cell::new(false),
-        applied_initial_prefs: Cell::new(false),
         termination: RefCell::new(TerminationState::default()),
         torn_down: Cell::new(false),
         tray_menu_pending: Cell::new(false),

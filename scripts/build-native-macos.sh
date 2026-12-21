@@ -35,10 +35,10 @@ if (
     or url.password
     or url.query
     or url.fragment
-    or not url.path.endswith('/update-native-darwin-arm64.json')
+    or not url.path.endswith('/update-appkit-darwin-arm64.json')
     or any(c.isspace() for c in sys.argv[1])
 ):
-    raise SystemExit('Native releases require a separate HTTPS update-native-darwin-arm64.json feed')
+    raise SystemExit('Native releases require a separate HTTPS update-appkit-darwin-arm64.json feed')
 PY
   update_public_key="$(python3 -c 'import json; print(json.load(open("mygo.json"))["updates"]["publicKey"])')"
 fi

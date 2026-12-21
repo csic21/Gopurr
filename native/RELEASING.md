@@ -116,13 +116,24 @@ rejecting retired Mac Catalyst and legacy Go hosts.
 
 `GOPURR_NATIVE_DISTRIBUTION=1` selects the production identity; the release
 driver also supplies the native update feed. Packaging requires `-production`,
-which checks the original identity and data location, then emits both
-`update-darwin-arm64.json` (existing clients) and
-`update-native-darwin-arm64.json` (NSH clients). These files are identical and
-point at `gopurr-VERSION-darwin-arm64.tar.gz`, containing the whole app. The
-DMG retains `gopurr-VERSION-arm64.dmg`. Publishing requires both manifests.
-Use a new tag above the latest public version; do not replace a public tag's
-assets to perform the migration.
+which checks the original identity and data location, then emits
+`update-appkit-darwin-arm64.json` pointing at
+`gopurr-VERSION-darwin-arm64.tar.gz` (the whole app) together with
+`minOS: "14.0"`. The AppKit updater refuses a release whose `minOS` is newer
+than the Mac and reports the required macOS version.
+
+Clients up to 0.6.135 read `update-native-darwin-arm64.json` (older Go builds
+also read `update-darwin-arm64.json`) and their updater ignores `minOS`.
+`-production` therefore keeps both legacy names frozen to
+`scripts/package-native-update/legacy-update-native-darwin-arm64.json`, the
+last macOS 12/13-compatible 0.6.135 release. Never point those legacy feeds at
+the macOS 14 AppKit package. Existing AppKit 0.6.136–0.6.138 installations also
+read the legacy feed, so they need a one-time manual install of 0.6.139 or a
+later DMG to adopt the appkit feed; macOS 12/13 installations remain safely on
+0.6.135.
+The DMG retains `gopurr-VERSION-arm64.dmg`. Publishing requires all three
+macOS manifests. Use a new tag above the latest public version; do not replace
+a public tag's assets to perform the migration.
 
 Before the desktop model loads existing data, it preserves a private atomic
 `migration-nsh-v1/` snapshot. Paths and schemas remain unchanged. The legacy
@@ -162,7 +173,7 @@ The repository's builder enables those settings only when an explicit native
 feed is supplied. It also writes the required bundle build marker:
 
 ```sh
-GOPURR_NATIVE_UPDATE_FEED=https://github.com/csic21/Gopurr/releases/latest/download/update-native-darwin-arm64.json \
+GOPURR_NATIVE_UPDATE_FEED=https://github.com/csic21/Gopurr/releases/latest/download/update-appkit-darwin-arm64.json \
   bash scripts/build-native-macos.sh
 ```
 
@@ -188,20 +199,21 @@ ever receives the private signing key.
 For this repository's current `tagPrefix: "v"`, the feed is:
 
 ```text
-https://github.com/csic21/Gopurr/releases/latest/download/update-native-darwin-arm64.json
+https://github.com/csic21/Gopurr/releases/latest/download/update-appkit-darwin-arm64.json
 ```
 
 A separate tagged channel can use, for example:
 
 ```text
-https://github.com/csic21/Gopurr/releases/download/native-v{version}/update-native-darwin-arm64.json
+https://github.com/csic21/Gopurr/releases/download/native-v{version}/update-appkit-darwin-arm64.json
 ```
 
 That is mygo's literal `{version}` placeholder, resolved through the GitHub
 releases API. An alternate channel needs a deliberately maintained config with
 `updates.tagPrefix: "native-v"`; pass it with `-config`. With `updates.url`, the
-feed is `<updates.url>/update-native-darwin-arm64.json`. Keep native and legacy
-manifests separate so a native app cannot download the old desktop UI.
+feed is `<updates.url>/update-appkit-darwin-arm64.json`. Keep the appkit feed
+separate from the frozen legacy manifests so old macOS clients cannot install
+the newer AppKit bundle and AppKit clients cannot install the retired UI.
 
 ## Validate and package
 
@@ -249,7 +261,7 @@ For version `0.6.20`, output is:
 ```text
 dist/native-darwin-arm64/
   gopurr-native-0.6.20-darwin-arm64.tar.gz
-  update-native-darwin-arm64.json
+  update-appkit-darwin-arm64.json
 ```
 
 The archive root contains exactly one `.app`, preserving executable modes,

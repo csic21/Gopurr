@@ -36,6 +36,9 @@ func run() error {
 		return err
 	}
 	manifestName := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	if runtime.GOOS == "darwin" {
+		manifestName = "update-appkit-darwin-arm64.json"
+	}
 	body, err := os.ReadFile(filepath.Join(dir, manifestName))
 	if err != nil {
 		return err

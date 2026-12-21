@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/macho"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -30,8 +31,12 @@ import (
 	"github.com/klauspost/compress/gzip"
 )
 
-const manifestName = "update-native-darwin-arm64.json"
+const manifestName = "update-appkit-darwin-arm64.json"
+const legacyManifestName = "update-native-darwin-arm64.json"
 const maxArchive = 1 << 30 // mygo internal/update.MaxArchiveSize
+
+//go:embed legacy-update-native-darwin-arm64.json
+var legacyManifest []byte
 
 type config struct {
 	Name, Slug, Version string
@@ -44,6 +49,7 @@ type manifest struct {
 	URL       string `json:"url"`
 	Size      int64  `json:"size"`
 	Signature string `json:"signature"`
+	MinOS     string `json:"minOS,omitempty"`
 }
 type nativeBuild struct {
 	Schema          int    `json:"schema"`
@@ -87,7 +93,7 @@ func run(args []string, getenv func(string) string, out io.Writer, inspect inspe
 	f.StringVar(&o.keyEnv, "key-env", "", "environment variable holding the base64 Ed25519 private key; required with -sign")
 	f.StringVar(&o.notes, "notes", "", "optional release notes text file")
 	f.BoolVar(&o.printFlags, "print-link-flags", false, "print release helper link flags and exit without reading any key")
-	f.BoolVar(&o.production, "production", false, "require the established desktop identity and data location; emit the legacy feed alias")
+	f.BoolVar(&o.production, "production", false, "require the established desktop identity and data location; emit frozen legacy feeds")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -516,6 +522,14 @@ func walkBundle(app string, visit func(string, fs.FileInfo, string) error) error
 }
 func packageBundle(o options, c config, key ed25519.PrivateKey) (manifest, string, string, error) {
 	var m manifest
+	plist, err := readPlist(filepath.Join(o.app, "Contents/Info.plist"))
+	if err != nil {
+		return m, "", "", err
+	}
+	minimumOS := plist["LSMinimumSystemVersion"]
+	if minimumOS == "" {
+		return m, "", "", errors.New("bundle Info.plist lacks LSMinimumSystemVersion")
+	}
 	out, err := destinationPath(o.out)
 	if err != nil {
 		return m, "", "", err
@@ -560,7 +574,7 @@ func packageBundle(o options, c config, key ed25519.PrivateKey) (manifest, strin
 	if counter.n > maxArchive {
 		return m, "", "", errors.New("archive exceeds mygo 1 GiB limit")
 	}
-	m = manifest{Version: c.Version, Date: time.Now().UTC().Format(time.RFC3339), URL: archiveURL(c, name), Size: counter.n, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, hash.Sum(nil)))}
+	m = manifest{Version: c.Version, Date: time.Now().UTC().Format(time.RFC3339), URL: archiveURL(c, name), Size: counter.n, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, hash.Sum(nil))), MinOS: minimumOS}
 	if o.notes != "" {
 		b, e := os.ReadFile(o.notes)
 		if e != nil {
@@ -592,12 +606,28 @@ func packageBundle(o options, c config, key ed25519.PrivateKey) (manifest, strin
 		return m, "", "", err
 	}
 	if o.production {
-		// Existing installed versions request this name. Both manifests point
-		// at the same complete NSH archive and retain the original public key.
-		if err = os.Link(filepath.Join(work, manifestName), filepath.Join(out, "update-darwin-arm64.json")); err != nil {
+		// Clients up to 0.6.135 request the legacy feed and cannot check MinOS.
+		// Keep both legacy names on the last macOS 12/13-compatible release so
+		// they install that release instead of the macOS 14 AppKit bundle.
+		// New AppKit builds use the appkit feed above.
+		legacyPath := filepath.Join(work, legacyManifestName)
+		if err = os.WriteFile(legacyPath, legacyManifest, 0o644); err != nil {
 			os.Remove(finalArchive)
 			os.Remove(finalManifest)
 			return m, "", "", err
+		}
+		var legacyOutputs []string
+		for _, legacyName := range []string{"update-darwin-arm64.json", legacyManifestName} {
+			legacyOutput := filepath.Join(out, legacyName)
+			if err = os.Link(legacyPath, legacyOutput); err != nil {
+				os.Remove(finalArchive)
+				os.Remove(finalManifest)
+				for _, created := range legacyOutputs {
+					os.Remove(created)
+				}
+				return m, "", "", err
+			}
+			legacyOutputs = append(legacyOutputs, legacyOutput)
 		}
 	}
 	return m, finalArchive, finalManifest, nil

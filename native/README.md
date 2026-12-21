@@ -89,7 +89,7 @@ Android 使用应用私有目录 `files/gopurr`；macOS 独立预览使用 `Appl
 
 手机源配置中的控制接口、额外入站、进程扫描、系统路由和后台地理数据更新由引擎剥离或覆盖。桌面保留原版完整配置能力和安全校验。对外只提供有版本号的窄接口；订阅摘要不返回 URL 凭据，失败导入或启用保留原配置。
 
-现有 `mygo.json` 更新公钥和 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 保持原样。macOS 正式发布生成 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json`，两者指向同一签名整包。旧版升级与新客户端后续更新均走整包验签和安装流程；NSH 模块签名不替代它。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
+现有 `mygo.json` 更新公钥和 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 保持原样。macOS 正式发布生成 `update-appkit-darwin-arm64.json`（含 `minOS: "14.0"`）指向新 AppKit 签名整包；`update-darwin-arm64.json` 与 `update-native-darwin-arm64.json` 冻结在最后兼容 macOS 12/13 的 0.6.135 Catalyst 清单，避免旧客户端自动升级到无法启动的版本。0.6.136–0.6.138 的 AppKit 客户端需一次性手动安装 0.6.139 或更新版本的 DMG 以切换到新更新通道。后续更新均走整包验签和安装流程；NSH 模块签名不替代它。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
 
 ## 原生接口
 

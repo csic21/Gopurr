@@ -130,6 +130,19 @@ func TestCheckFailureAndCurrentVersion(t *testing.T) {
 	}
 }
 
+func TestCheckUnsupportedOSIsCurrentWithExplanation(t *testing.T) {
+	b := &fakeBackend{check: func(context.Context) (*Release, error) {
+		return nil, &UnsupportedOSError{Version: "0.7.0", Required: "15.0", Current: "14.7.1"}
+	}}
+	c := New(b, nil)
+	defer c.Close()
+	c.Check(true)
+	s := await(t, c, Current)
+	if !strings.Contains(s.Error, "macOS 15.0") || !strings.Contains(s.Error, "14.7.1") {
+		t.Fatalf("unsupported OS explanation missing: %+v", s)
+	}
+}
+
 func TestCloseCancelsInFlightCheck(t *testing.T) {
 	done := make(chan struct{})
 	b := &fakeBackend{check: func(ctx context.Context) (*Release, error) { <-ctx.Done(); close(done); return nil, ctx.Err() }}

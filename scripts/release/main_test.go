@@ -44,3 +44,14 @@ func TestVerifyUpdateRejectsTamperedArchive(t *testing.T) {
 		t.Fatal("tampered archive accepted")
 	}
 }
+
+func TestNativeFeedUsesAppKitChannel(t *testing.T) {
+	updates := map[string]any{"github": "csic21/Gopurr", "tagPrefix": "v"}
+	if got := nativeFeed(updates); got != "https://github.com/csic21/Gopurr/releases/latest/download/update-appkit-darwin-arm64.json" {
+		t.Fatal(got)
+	}
+	updates["url"] = "https://downloads.example.com/gopurr/"
+	if got := nativeFeed(updates); got != "https://downloads.example.com/gopurr/update-appkit-darwin-arm64.json" {
+		t.Fatal(got)
+	}
+}

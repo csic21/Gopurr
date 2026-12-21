@@ -178,7 +178,7 @@ func TestNativeDesktopMigrationRoundtrip(t *testing.T) {
 	os.MkdirAll(filepath.Dir(binary), 0700)
 	fixtureSource := filepath.Join(work, "legacy.go")
 	os.WriteFile(fixtureSource, []byte(legacyRoundtripFixture), 0600)
-	flags := "-X github.com/egoist/mygo.production=1 -X gopurr/internal/update.feed=" + server.URL + "/update-darwin-arm64.json -X gopurr/internal/update.publicKey=" + base64.StdEncoding.EncodeToString(pub)
+	flags := "-X github.com/egoist/mygo.production=1 -X gopurr/internal/update.feed=" + server.URL + "/update-native-darwin-arm64.json -X gopurr/internal/update.publicKey=" + base64.StdEncoding.EncodeToString(pub)
 	runFixtureCommand(t, repo, "go", "build", "-ldflags", flags, "-o", binary, fixtureSource)
 	// A real app bundle is required by LaunchServices and the old installer.
 	os.WriteFile(filepath.Join(installed, "Contents/Info.plist"), []byte(`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>`+testBundleID+`</string><key>CFBundleExecutable</key><string>Gopurr</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.0.0</string></dict></plist>`), 0644)

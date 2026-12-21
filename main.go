@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"flag"
 
@@ -96,7 +97,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--native-activate" {
-		home, err := app.DataDirectory()
+		home, err := activationHome(os.Args[2:])
 		if err != nil {
 			log.Printf("native activate: %v", err)
 			os.Exit(1)
@@ -108,4 +109,16 @@ func main() {
 		return
 	}
 	log.Fatal("Gopurr's desktop is the native host. Launch the app bundle, or pass --native-backend from that host.")
+}
+
+func activationHome(args []string) (string, error) {
+	for i, arg := range args {
+		if arg == "--gopurr-home" && i+1 < len(args) && filepath.IsAbs(args[i+1]) {
+			return args[i+1], nil
+		}
+	}
+	if home := os.Getenv("GOPURR_NATIVE_HOME"); filepath.IsAbs(home) {
+		return home, nil
+	}
+	return app.DataDirectory()
 }

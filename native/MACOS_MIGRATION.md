@@ -27,11 +27,11 @@
 
 ## 更新链路
 
-保留 `mygo.json` 的公钥和既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的签名归档，同时输出内容完全相同的 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json`；旧客户端和 NSH 客户端因此获取同一归档。
+保留 `mygo.json` 的公钥和既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的签名归档和 `update-appkit-darwin-arm64.json`（声明 `minOS: "14.0"`）。0.6.135 及更早客户端读取的 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json` 不识别 `minOS`，因此冻结在 macOS 12/13 仍可运行的 0.6.135 清单，避免旧系统自动安装 macOS 14 的 AppKit 包；0.6.136–0.6.138 的 AppKit 客户端也读取旧清单，需要一次性安装 0.6.139 或更新版本的 DMG 才会接入新更新通道。
 
 Rust 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器随后替换完整应用并通过 LaunchServices 启动新宿主。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
 
-正式构建器验证应用身份、数据位置、版本、原公钥、更新入口、桌面字节码、原生 macOS 14.0 AppKit Rust 可执行文件及完整代码签名，拒绝把旧 Go 界面、已退役的 Catalyst 宿主、手机界面或独立预览当成迁移包。应用包每次在空的临时目录内构建，成功后替换构建产物，避免遗留旧可执行文件和资源。
+正式构建器验证应用身份、数据位置、版本、原公钥、更新入口、最低系统版本、桌面字节码、原生 macOS 14.0 AppKit Rust 可执行文件及完整代码签名，拒绝把旧 Go 界面、已退役的 Catalyst 宿主、手机界面或独立预览当成迁移包。应用包每次在空的临时目录内构建，成功后替换构建产物，避免遗留旧可执行文件和资源。
 
 ## 本地验证
 

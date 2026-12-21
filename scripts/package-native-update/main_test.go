@@ -51,7 +51,7 @@ func fixture(t *testing.T) testRelease {
 			t.Fatal(e)
 		}
 	}
-	write("Contents/Info.plist", []byte(`<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>io.github.gopurr.native</string><key>CFBundleExecutable</key><string>Gopurr Native</string><key>CFBundleShortVersionString</key><string>1.2.3</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleURLTypes</key><array><dict><key>nested</key><string>ignored</string></dict></array></dict></plist>`), 0o644)
+	write("Contents/Info.plist", []byte(`<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>io.github.gopurr.native</string><key>CFBundleExecutable</key><string>Gopurr Native</string><key>CFBundleShortVersionString</key><string>1.2.3</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleURLTypes</key><array><dict><key>nested</key><string>ignored</string></dict></array></dict></plist>`), 0o644)
 	write("Contents/MacOS/Gopurr Native", machO(1), 0o755)
 	write("Contents/Resources/gopurr-desktop", machO(1), 0o755)
 	write("Contents/Resources/nsh/app.json", []byte(`{"id":"io.github.gopurr.nsh.preview"}`), 0o644)
@@ -118,6 +118,20 @@ func TestDefaultValidatesWithoutReadingAnyKeyOrWritingArtifacts(t *testing.T) {
 	}
 }
 
+func TestLegacyFeedStaysOnMacOS12CompatibleRelease(t *testing.T) {
+	var legacy struct {
+		Version string `json:"version"`
+		URL     string `json:"url"`
+		MinOS   string `json:"minOS"`
+	}
+	if err := json.Unmarshal(legacyManifest, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Version != "0.6.135" || legacy.MinOS != "" || !strings.Contains(legacy.URL, "/v0.6.135/") {
+		t.Fatalf("legacy feed is not the macOS 12/13-compatible 0.6.135 manifest: %+v", legacy)
+	}
+}
+
 func TestProductionPackagePreservesDesktopTrustAndFeeds(t *testing.T) {
 	f := fixture(t)
 	plist := filepath.Join(f.options.app, "Contents/Info.plist")
@@ -127,7 +141,7 @@ func TestProductionPackagePreservesDesktopTrustAndFeeds(t *testing.T) {
 	}
 	b = bytes.ReplaceAll(b, []byte("io.github.gopurr.native"), []byte("io.github.gopurr.app"))
 	b = bytes.ReplaceAll(b, []byte("<string>Gopurr Native</string>"), []byte("<string>Gopurr</string>"))
-	b = bytes.Replace(b, []byte("</dict></plist>"), []byte("<key>GopurrDataDirectory</key><string>Gopurr</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>"), 1)
+	b = bytes.Replace(b, []byte("</dict></plist>"), []byte("<key>GopurrDataDirectory</key><string>Gopurr</string></dict></plist>"), 1)
 	os.WriteFile(plist, b, 0644)
 	os.Rename(filepath.Join(f.options.app, "Contents/MacOS/Gopurr Native"), filepath.Join(f.options.app, "Contents/MacOS/Gopurr"))
 	var marker nativeBuild
@@ -151,14 +165,24 @@ func TestProductionPackagePreservesDesktopTrustAndFeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	legacyNative, err := os.ReadFile(filepath.Join(f.options.out, "update-native-darwin-arm64.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	native, err := os.ReadFile(filepath.Join(f.options.out, manifestName))
-	if err != nil || !bytes.Equal(legacy, native) {
-		t.Fatal("migration feeds disagree", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(legacy, legacyManifest) || !bytes.Equal(legacyNative, legacyManifest) {
+		t.Fatal("legacy clients must stay on the frozen macOS 12/13-compatible manifest")
 	}
 	var m manifest
-	json.Unmarshal(legacy, &m)
+	json.Unmarshal(native, &m)
 	if !strings.HasSuffix(m.URL, "/gopurr-1.2.3-darwin-arm64.tar.gz") {
-		t.Fatal("legacy artifact URL changed", m.URL)
+		t.Fatal("native artifact URL changed", m.URL)
+	}
+	if m.Version != "1.2.3" || m.MinOS != "14.0" {
+		t.Fatal("native manifest lacks version or minOS", m.Version, m.MinOS)
 	}
 	marker.DataDirectory = "Gopurr Native"
 	b, _ = json.Marshal(marker)
@@ -199,7 +223,7 @@ func TestSignsCompleteBundleWithExistingTrustAndDoesNotChangeInput(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "1.2.3" || m.Size != int64(len(data)) || !ed25519.Verify(f.key.Public().(ed25519.PublicKey), hash[:], sig) {
+	if m.Version != "1.2.3" || m.MinOS != "14.0" || m.Size != int64(len(data)) || !ed25519.Verify(f.key.Public().(ed25519.PublicKey), hash[:], sig) {
 		t.Fatal("manifest does not authenticate the exact archive")
 	}
 	if m.URL != "https://github.com/csic21/Gopurr/releases/download/v1.2.3/gopurr-native-1.2.3-darwin-arm64.tar.gz" {
@@ -318,6 +342,16 @@ func TestRejectsLegacyHostMobileUIAndMissingHelper(t *testing.T) {
 				t.Fatal("invalid native update accepted")
 			}
 		})
+	}
+}
+func TestPackagingRequiresMinimumSystemVersion(t *testing.T) {
+	f := fixture(t)
+	plist := filepath.Join(f.options.app, "Contents/Info.plist")
+	if err := os.WriteFile(plist, []byte(`<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>io.github.gopurr.native</string><key>CFBundleExecutable</key><string>Gopurr Native</string><key>CFBundleShortVersionString</key><string>1.2.3</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := packageBundle(f.options, f.config, f.key); err == nil || !strings.Contains(err.Error(), "LSMinimumSystemVersion") {
+		t.Fatalf("bundle without minimum OS accepted: %v", err)
 	}
 }
 func TestRejectsHelperWithOldFeedWrongKeyOrDevelopmentMetadata(t *testing.T) {

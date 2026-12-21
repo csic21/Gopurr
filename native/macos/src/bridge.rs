@@ -175,13 +175,6 @@ impl NativeBridge {
         }
     }
 
-    pub fn open(config: LaunchConfig) -> Result<OpenOutcome, String> {
-        if !Self::preflight(&config)? {
-            return Ok(OpenOutcome::AlreadyRunning);
-        }
-        Self::open_after_preflight(config)
-    }
-
     pub fn activate_existing(config: &LaunchConfig) {
         let helper = config.resources_dir.join("gopurr-desktop");
         if !helper.is_file() {
@@ -190,6 +183,8 @@ impl NativeBridge {
         let mut cmd = Command::new(&helper);
         cmd.arg("--native-activate");
         cmd.args(&config.raw_args);
+        cmd.env("GOPURR_HOME", &config.home_dir);
+        cmd.env("GOPURR_NATIVE_HOME", &config.home_dir);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -516,10 +511,14 @@ impl NativeBridge {
                 if code == Some(ALREADY_RUNNING_EXIT_CODE) {
                     return Err(SpawnError::AlreadyRunning);
                 }
-                return Err(SpawnError::Failed(match code {
+                let message = match code {
                     Some(c) => format!("Desktop backend exited (code {c})"),
                     None => "Desktop backend exited".to_owned(),
-                }));
+                };
+                return Err(SpawnError::Failed(with_stderr_tail(
+                    &self.config.home_dir,
+                    message,
+                )));
             }
             if let Ok(envelope) = call_unix(
                 &conn.socket,
@@ -564,9 +563,10 @@ impl NativeBridge {
                 }
             }
         }
-        Err(SpawnError::Failed(
+        Err(SpawnError::Failed(with_stderr_tail(
+            &self.config.home_dir,
             "Timed out waiting for desktop backend".to_owned(),
-        ))
+        )))
     }
 }
 
@@ -939,6 +939,23 @@ fn open_stderr_log(home_dir: &Path) -> Result<File, String> {
         libc::fchmod(file.as_raw_fd(), 0o600);
     }
     Ok(file)
+}
+
+fn with_stderr_tail(home_dir: &Path, message: String) -> String {
+    let path = home_dir.join("backend-stderr.log");
+    let Ok(raw) = fs::read(path) else {
+        return message;
+    };
+    let text = String::from_utf8_lossy(&raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return message;
+    }
+    let mut start = trimmed.len().saturating_sub(1200);
+    while start < trimmed.len() && !trimmed.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("{message}: {}", &trimmed[start..])
 }
 
 fn random_hex(num_bytes: usize) -> Result<String, String> {

@@ -111,11 +111,15 @@ func run() error {
 }
 
 func verifyUpdate(dir, version, target, key string) error {
+	return verifyManifest(dir, "update-"+target+".json", version, target, key)
+}
+
+func verifyManifest(dir, manifestName, version, target, key string) error {
 	var manifest struct {
 		Version, URL, Signature string
 		Size                    int64
 	}
-	body, err := os.ReadFile(filepath.Join(dir, "update-"+target+".json"))
+	body, err := os.ReadFile(filepath.Join(dir, manifestName))
 	if err != nil {
 		return err
 	}
