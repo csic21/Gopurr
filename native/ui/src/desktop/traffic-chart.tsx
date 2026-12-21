@@ -2,19 +2,20 @@ import { cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, 
 import { colors } from '../theme';
 import { tr } from '../i18n';
 import { elevation, fmtRate, material, TrafficPlot } from './ui';
-import { trafficDomain, trafficScale, trafficSeries } from './traffic';
+import { TRAFFIC_WINDOW, trafficDomain, trafficScale, trafficSeries, trafficSmooth } from './traffic';
 import type { TrafficRow, TrafficSample } from './traffic';
 
 /**
- * The live traffic surface. Samples keep stable sequence numbers and the
- * plot's x domain slides over them, so the official Plot update motion
- * (400 ms, native animator) glides retained samples left and brings the new
- * one in from the right. Hovering turns the axis row into an inspector
- * without moving the layout; reduced motion and reset histories snap.
+ * The live traffic surface. Samples keep stable sequence numbers inside a
+ * fixed 72-sample window ending at the newest sample, so the official Plot
+ * update motion (400 ms, native animator) glides retained samples left and
+ * brings the new one in from the right from the very first sample. Hovering
+ * turns the axis row into an inspector without moving the layout; reduced
+ * motion and reset histories snap.
  */
 export function TrafficChart(p: { history: () => TrafficSample[]; compact?: boolean }) {
   let previous: TrafficRow[] = [], signature = '', scale = 1024;
-  const rows = signal<TrafficRow[]>([]), yMax = signal(scale), animate = signal(false), hover = signal<number | null>(null);
+  const rows = signal<TrafficRow[]>([]), smooth = signal<TrafficRow[]>([]), yMax = signal(scale), animate = signal(false), hover = signal<number | null>(null);
   effect(() => {
     const next = p.history();
     const key = JSON.stringify(next);
@@ -27,17 +28,20 @@ export function TrafficChart(p: { history: () => TrafficSample[]; compact?: bool
     animate.set(series.continuous && !paused);
     yMax.set(scale);
     rows.set(series.rows);
+    smooth.set(trafficSmooth(series.rows));
   });
   const hoveredIndex = () => { const value = hover(); return value !== null && value >= 0 && value < rows().length ? value : -1; };
   const hovered = () => (hoveredIndex() >= 0 ? rows()[hoveredIndex()] : undefined);
   const secondsAgo = () => Math.max(0, rows().length - 1 - Math.max(0, hoveredIndex()));
   const accessibilityText = () => { const row = hovered(); return row ? tr(`${secondsAgo()} 秒前，下行 ${fmtRate(row.down)}，上行 ${fmtRate(row.up)}`, `${secondsAgo()} s ago, download ${fmtRate(row.down)}, upload ${fmtRate(row.up)}`) : null; };
   const history = () => p.history();
+  const axisStart = () => history().length ? tr(`${TRAFFIC_WINDOW - 1} 秒前`, `${TRAFFIC_WINDOW - 1} s ago`) : "—";
   return <View style={{ flex: 1, minHeight: 0, gap: 5 }}>
     <View style={{ flex: 1, minHeight: 0 }}>
       <TrafficPlot
         testID="traffic-chart"
         data={rows()}
+        smoothRows={smooth()}
         xDomain={trafficDomain(rows())}
         yMax={yMax()}
         animate={animate()}
@@ -51,7 +55,7 @@ export function TrafficChart(p: { history: () => TrafficSample[]; compact?: bool
       />
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, height: 14 }}>
-      <Text style={{ fontSize: 10.5, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{history().length > 1 ? tr(`${Math.max(0, history().length - 1)} 秒前`, `${Math.max(0, history().length - 1)} s ago`) : "—"}</Text>
+      <Text style={{ fontSize: 10.5, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{axisStart()}</Text>
       <Text style={{ fontSize: 10.5, color: colors().faint, numberOfLines: 1 }}>{tr("现在", "Now")}</Text>
     </View>
   </View>;

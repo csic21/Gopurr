@@ -415,16 +415,19 @@ export function CheckboxControl(p: CheckboxProps) { return <Checkbox {...p} />; 
 
 /**
  * Live two-channel traffic surface on the official Plot marks. The caller
- * owns the rows, the sliding x domain and the stable y scale; this wrapper
- * owns the paint: quiet grid lines over a baseline, per-channel gradient
- * areas and strokes, the newest sample's dot, and the hover cross line with
- * per-series dots. The caller supplies the read-out tooltip and hears which
- * row the pointer (or the keys) is on. Segments are linear: the smooth
- * natural spline undershoots below zero beside isolated spikes, which would
- * invent traffic the samples never recorded.
+ * owns the rows, the fixed sliding x domain and the stable y scale; this
+ * wrapper owns the paint: quiet grid lines over a baseline, per-channel
+ * gradient areas and strokes, the newest sample's dot, and the hover cross
+ * line with per-series dots. The caller supplies the read-out tooltip and
+ * hears which row the pointer (or the keys) is on. Marks draw the dense
+ * monotone cubic resampling (`smoothRows`) with straight segments between
+ * its points: the official natural spline undershoots below zero beside
+ * isolated spikes, while monotone resampling stays inside the recorded
+ * samples and reads as a smooth curve at screen resolution.
  */
 export function TrafficPlot(p: {
   data: TrafficRow[];
+  smoothRows: TrafficRow[];
   xDomain: [number, number];
   yMax: number;
   animate: boolean;
@@ -461,10 +464,13 @@ export function TrafficPlot(p: {
     >
       <Grid y={[p.yMax / 4, p.yMax / 2, (p.yMax * 3) / 4]} style={{ stroke: tint(colors().grid, "b3") }} />
       <Grid y={[0]} style={{ stroke: colors().border }} />
-      <Area y1="down" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().down)} 0%, ${tint(colors().down, "00")} 100%)` }} hoverDotClass="hidden" />
-      <Area y1="up" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().up)} 0%, ${tint(colors().up, "00")} 100%)` }} hoverDotClass="hidden" />
-      <Line y="down" curve="linear" style={{ stroke: colors().down, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().down)} />
-      <Line y="up" curve="linear" style={{ stroke: colors().up, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().up)} />
+      {/* With fewer than three samples the area is a narrow column at the
+          right edge, which reads as a stray bar; show the wash once a real
+          segment spans time. */}
+      <Area data={p.data.length > 2 ? p.smoothRows : []} x="seq" y1="down" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().down)} 0%, ${tint(colors().down, "00")} 100%)` }} hoverDotClass="hidden" />
+      <Area data={p.data.length > 2 ? p.smoothRows : []} x="seq" y1="up" curve="linear" backgroundStyle={{ backgroundImage: `linear-gradient(180deg, ${fade(colors().up)} 0%, ${tint(colors().up, "00")} 100%)` }} hoverDotClass="hidden" />
+      <Line data={p.smoothRows} x="seq" y="down" curve="linear" style={{ stroke: colors().down, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().down)} />
+      <Line data={p.smoothRows} x="seq" y="up" curve="linear" style={{ stroke: colors().up, strokeWidth: 1.85 }} hoverDotStyle={hoverDot(colors().up)} />
     </Plot>
     {/* The newest sample's dots ride a second, non-interactive plot on the
         same sliding domain: Dot marks in the main plot would hijack its

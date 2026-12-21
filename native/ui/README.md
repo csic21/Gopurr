@@ -89,9 +89,12 @@ Finite opacity, transform and progress motion uses `createAnimatedValue` or CSS
 style transitions, so it runs on NSH's native animation clock. The traffic chart
 draws with the official NSH Plot marks (the `TrafficPlot` wrapper in
 `desktop/ui.tsx` over `nsh/base/plot`): retained samples keep stable sequence
-numbers and the x domain slides for at most 400 ms on the native animator after
-a sample arrives, without a JavaScript frame loop or layout animation. Segments
-are linear so the curve never invents values beyond the recorded samples.
+numbers inside a fixed 72-sample window ending at the newest sample, and its x
+domain slides for at most 400 ms on the native animator after a sample arrives,
+without a JavaScript frame loop or layout animation. Lines and areas draw a
+dense monotone cubic (Fritsch-Carlson) resampling of the recorded rows, so the
+curve stays smooth without overshooting or dipping below zero beside isolated
+spikes; the hover inspector still reads only the original samples.
 
 `DesktopPreview.tsx` and `DesktopMotionPreview.tsx` are separate visual fixtures.
 Run the real native AppKit renderer (one instance at a time):
@@ -162,8 +165,8 @@ light/dark captures with:
 ```
 
 `Traffic.test.tsx` covers sequence-stable sliding and growing histories,
-skipped samples, reset histories and stable scaling. Capture the hover
-inspector at both sizes with:
+skipped samples, reset histories, stable scaling, the fixed 72-sample window and
+monotone resampling. Capture the hover inspector at both sizes with:
 
 ```sh
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-traffic-hover.steps.js
@@ -173,6 +176,15 @@ inspector at both sizes with:
 `desktop-traffic.steps.js` records native intermediate frames in
 `.cache/traffic-frames/` and a zero-rate screenshot. Production data is never
 replaced with this fixture.
+
+`DesktopTrafficStartupPreview.tsx` and `DesktopTrafficSparsePreview.tsx` cover
+the first seconds inside the fixed window: two recorded samples and seven
+samples with an isolated spike. Refresh both sizes and themes with:
+
+```sh
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopTrafficStartupPreview.tsx --target macos < native/ui/steps/desktop-traffic-startup.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopTrafficSparsePreview.tsx --target macos < native/ui/steps/desktop-traffic-sparse.steps.js
+```
 
 ## Styling & token convention
 
