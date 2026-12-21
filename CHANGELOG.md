@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.137
+
+- 修复 macOS 注销、重启或关机时可能弹出「Gopurr 意外退出」或卡住退出流程的问题：原生 AppKit Rust 宿主与 Go 桌面后台均禁用系统 Sudden Termination 与窗口状态恢复（`setRestorable(false)`），改用标准的 `NSTerminateLater` + `replyToApplicationShouldTerminate:` 协议响应 `applicationShouldTerminate:` 并识别系统退出原因（`keyAEQuitReason`）。
+- 退出时在主线程有序停掉并释放 `AppView`、托盘图标与私有会话文件，移除直接调用 `exit(0)` 与 `[NSApplication terminate:nil]` 导致的运行循环撕裂和 `defer` 跳过；系统关机/重启期间若后台先于前端结束，前端不再弹窗或阻塞重启。
+
 ## 0.6.136
 
 - macOS 正式桌面从 Mac Catalyst（Swift/UIKit）迁移至 NSH 原生 AppKit Rust 宿主（`native/macos` + `nsh-platform-macos`），架构与 Windows、Linux 桌面端保持一致：移除前端内嵌的第二个 Go 运行时（`libgopurr.a`），改由 Rust 宿主通过私有认证 Unix socket 直接监管 `gopurr-desktop`；同步退役 Mac Catalyst 与本地 iOS Simulator 预览宿主。

@@ -11,3 +11,7 @@ var loopReadyCh = func() chan struct{} {
 func lockMainThread() {}
 
 func waitMainLoop(stopped <-chan struct{}) { <-stopped }
+
+func setTerminateHandler(func()) {}
+
+func cancelTerminate() {}

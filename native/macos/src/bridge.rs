@@ -32,6 +32,13 @@ pub enum OpenOutcome {
     AlreadyRunning,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShutdownOutcome {
+    Ok,
+    BackendGone,
+    Failed(String),
+}
+
 #[derive(Debug, Deserialize)]
 struct StaleSession {
     socket: String,
@@ -67,19 +74,59 @@ pub struct NativeBridge {
 
 enum CallFailure {
     BackendExited(String),
-    Transport(String),
+    Transport { message: String, disconnected: bool },
     Fatal(String),
 }
 
 impl CallFailure {
     fn is_retryable(&self) -> bool {
-        matches!(self, Self::BackendExited(_) | Self::Transport(_))
+        matches!(self, Self::BackendExited(_) | Self::Transport { .. })
+    }
+
+    fn is_backend_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::BackendExited(_) | Self::Transport { disconnected: true, .. }
+        )
     }
 
     fn into_message(self) -> String {
         match self {
-            Self::BackendExited(m) | Self::Transport(m) | Self::Fatal(m) => m,
+            Self::BackendExited(m) | Self::Transport { message: m, .. } | Self::Fatal(m) => m,
         }
+    }
+}
+
+fn is_disconnect_io_error(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+    )
+}
+
+fn classify_shutdown_call(
+    call_result: Result<Value, CallFailure>,
+    backend_exited: bool,
+) -> ShutdownOutcome {
+    match call_result {
+        Ok(envelope) => {
+            if let Some(msg) = envelope
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return ShutdownOutcome::Failed(msg.to_owned());
+            }
+            ShutdownOutcome::Ok
+        }
+        Err(err) if backend_exited || err.is_backend_gone() => ShutdownOutcome::BackendGone,
+        Err(err) => ShutdownOutcome::Failed(err.into_message()),
     }
 }
 
@@ -205,7 +252,7 @@ impl NativeBridge {
         });
     }
 
-    pub fn shutdown(&self) -> Result<(), String> {
+    pub fn shutdown(&self) -> ShutdownOutcome {
         let conn = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.shutting_down = true;
@@ -213,44 +260,31 @@ impl NativeBridge {
         };
         let Some(conn) = conn else {
             self.running.store(false, Ordering::Release);
-            return Ok(());
+            return ShutdownOutcome::BackendGone;
         };
         if conn.exited.load(Ordering::Acquire) {
             self.running.store(false, Ordering::Release);
-            return Ok(());
+            return ShutdownOutcome::BackendGone;
         }
-        match call_unix(
+        let call_result = call_unix(
             &conn.socket,
             &conn.token,
             "host.shutdown",
             &json!({}),
             Duration::from_secs(25),
             &conn.exited,
-        ) {
-            Ok(envelope) => {
-                if let Some(msg) = envelope
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    state.shutting_down = false;
-                    return Err(msg.to_owned());
-                }
+        );
+        let outcome = classify_shutdown_call(call_result, conn.exited.load(Ordering::Acquire));
+        match &outcome {
+            ShutdownOutcome::Ok | ShutdownOutcome::BackendGone => {
                 self.running.store(false, Ordering::Release);
-                Ok(())
             }
-            Err(CallFailure::BackendExited(_)) => {
-                self.running.store(false, Ordering::Release);
-                Ok(())
-            }
-            Err(err) => {
+            ShutdownOutcome::Failed(_) => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.shutting_down = false;
-                Err(err.into_message())
             }
         }
+        outcome
     }
 
     pub fn stop_events(&self) {
@@ -586,7 +620,10 @@ fn call_unix(
         if exited.load(Ordering::Acquire) {
             CallFailure::BackendExited("Desktop backend exited".to_owned())
         } else {
-            CallFailure::Transport(format!("transport: {err}"))
+            CallFailure::Transport {
+                disconnected: is_disconnect_io_error(err.kind()),
+                message: format!("transport: {err}"),
+            }
         }
     })?;
     let _ = stream.set_read_timeout(Some(timeout));
@@ -609,14 +646,20 @@ fn call_unix(
         if exited.load(Ordering::Acquire) {
             CallFailure::BackendExited("Desktop backend exited".to_owned())
         } else {
-            CallFailure::Transport(format!("transport: {err}"))
+            CallFailure::Transport {
+                disconnected: is_disconnect_io_error(err.kind()),
+                message: format!("transport: {err}"),
+            }
         }
     })?;
     stream.flush().map_err(|err| {
         if exited.load(Ordering::Acquire) {
             CallFailure::BackendExited("Desktop backend exited".to_owned())
         } else {
-            CallFailure::Transport(format!("transport: {err}"))
+            CallFailure::Transport {
+                disconnected: is_disconnect_io_error(err.kind()),
+                message: format!("transport: {err}"),
+            }
         }
     })?;
 
@@ -626,7 +669,10 @@ fn call_unix(
         if exited.load(Ordering::Acquire) {
             CallFailure::BackendExited("Desktop backend exited".to_owned())
         } else {
-            CallFailure::Transport(format!("transport: {err}"))
+            CallFailure::Transport {
+                disconnected: is_disconnect_io_error(err.kind()),
+                message: format!("transport: {err}"),
+            }
         }
     })?;
 
@@ -639,7 +685,10 @@ fn call_unix(
         return Err(if exited.load(Ordering::Acquire) {
             CallFailure::BackendExited("Desktop backend exited".to_owned())
         } else {
-            CallFailure::Transport("EOF".to_owned())
+            CallFailure::Transport {
+                message: "EOF".to_owned(),
+                disconnected: true,
+            }
         });
     }
 
@@ -1004,5 +1053,63 @@ mod tests {
         assert!(preflight_home_lock(&dir).unwrap());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_outcome_classifies_ok_gone_and_real_errors() {
+        assert_eq!(
+            classify_shutdown_call(Ok(json!({ "result": { "ok": true } })), false),
+            ShutdownOutcome::Ok
+        );
+        assert_eq!(
+            classify_shutdown_call(
+                Ok(json!({ "error": { "message": "failed to restore system proxy" } })),
+                false,
+            ),
+            ShutdownOutcome::Failed("failed to restore system proxy".to_owned())
+        );
+        assert_eq!(
+            classify_shutdown_call(
+                Err(CallFailure::BackendExited("Desktop backend exited".into())),
+                false,
+            ),
+            ShutdownOutcome::BackendGone
+        );
+        assert_eq!(
+            classify_shutdown_call(
+                Err(CallFailure::Transport {
+                    message: "EOF".into(),
+                    disconnected: true,
+                }),
+                false,
+            ),
+            ShutdownOutcome::BackendGone
+        );
+        assert_eq!(
+            classify_shutdown_call(
+                Err(CallFailure::Transport {
+                    message: "transport: timed out".into(),
+                    disconnected: false,
+                }),
+                false,
+            ),
+            ShutdownOutcome::Failed("transport: timed out".to_owned())
+        );
+        // Even a non-disconnect transport error becomes BackendGone if the
+        // backend process has already exited.
+        assert_eq!(
+            classify_shutdown_call(
+                Err(CallFailure::Transport {
+                    message: "transport: timed out".into(),
+                    disconnected: false,
+                }),
+                true,
+            ),
+            ShutdownOutcome::BackendGone
+        );
+        assert!(is_disconnect_io_error(std::io::ErrorKind::ConnectionRefused));
+        assert!(is_disconnect_io_error(std::io::ErrorKind::NotFound));
+        assert!(is_disconnect_io_error(std::io::ErrorKind::BrokenPipe));
+        assert!(!is_disconnect_io_error(std::io::ErrorKind::TimedOut));
     }
 }

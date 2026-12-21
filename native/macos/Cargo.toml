@@ -43,6 +43,8 @@ objc2-app-kit = { version = "0.3", features = [
   "NSWindow",
 ] }
 objc2-foundation = { version = "0.3", features = [
+  "NSAppleEventDescriptor",
+  "NSAppleEventManager",
   "NSArray",
   "NSBundle",
   "NSData",
@@ -50,6 +52,7 @@ objc2-foundation = { version = "0.3", features = [
   "NSGeometry",
   "NSNotification",
   "NSObject",
+  "NSProcessInfo",
   "NSPropertyList",
   "NSRunLoop",
   "NSString",

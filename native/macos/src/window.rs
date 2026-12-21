@@ -55,6 +55,7 @@ pub fn create_window(
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     unsafe { window.setReleasedWhenClosed(false) };
+    window.setRestorable(false);
     window.setContentMinSize(NSSize::new(MIN_WIDTH, MIN_HEIGHT));
     window.setContentMaxSize(NSSize::new(MAX_WIDTH, MAX_HEIGHT));
     window.center();

@@ -183,7 +183,26 @@ func runNativeBackend(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer stopInstance()
+	var (
+		serverMu    sync.Mutex
+		server      *nativehost.Server
+		cleanupOnce sync.Once
+	)
+	cleanupSession := func() {
+		cleanupOnce.Do(func() {
+			serverMu.Lock()
+			s := server
+			server = nil
+			serverMu.Unlock()
+			if s != nil {
+				_ = s.Close()
+				_ = nativehost.CleanupSession(*socket, *tokenFile, token)
+			}
+			stopInstance()
+			_ = homeLock.Close()
+		})
+	}
+	defer cleanupSession()
 	a.SetPrefsHook(func(p app.Prefs) {
 		app.ConfigureLanguages(p)
 		events.Add("prefs", p)
@@ -191,6 +210,7 @@ func runNativeBackend(args []string) error {
 	var quitOnce sync.Once
 	stopped := make(chan struct{})
 	stop := func() {
+		cleanupSession()
 		select {
 		case <-stopped:
 		default:
@@ -217,6 +237,7 @@ func runNativeBackend(args []string) error {
 				}
 				app.RunOnMain(func() {
 					log.Printf("native frontend exited; finishing shutdown (relaunch=%v)", relaunch)
+					cleanupSession()
 					if relaunch {
 						nativeRelaunch(*frontend, *home)
 					}
@@ -244,6 +265,7 @@ func runNativeBackend(args []string) error {
 				_ = homeLock.Close()
 				scheduleQuit()
 			} else {
+				mainloop.CancelTerminate()
 				events.Add("error", err.Error())
 			}
 			for _, waiter := range shutdownWaiters {
@@ -258,11 +280,14 @@ func runNativeBackend(args []string) error {
 			app.RunOnMain(func() { beginShutdown(done) })
 			if err := <-done; err != nil {
 				log.Printf("native quit canceled: %v", err)
+				mainloop.CancelTerminate()
 				events.Add("error", err.Error())
 				app.RunOnMain(show)
 			}
 		}()
 	}
+	mainloop.SetTerminateHandler(requestStop)
+	defer mainloop.SetTerminateHandler(nil)
 	a.SetQuitHandler(requestStop)
 	shutdown := func(ctx context.Context) error {
 		done := make(chan error, 1)
@@ -285,16 +310,8 @@ func runNativeBackend(args []string) error {
 			a.ConfigureShortcuts(hotkeys.New(), show)
 		}()
 	}
-	var server *nativehost.Server
-	defer func() {
-		if server != nil {
-			_ = server.Close()
-			_ = nativehost.CleanupSession(*socket, *tokenFile, token)
-		}
-	}()
 	a.StartBackground()
-	var listenErr error
-	server, listenErr = nativehost.Listen(*socket, token, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	srv, listenErr := nativehost.Listen(*socket, token, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		if a.ShuttingDown() && method != "host.ping" && method != "host.events" && method != "host.shutdown" {
 			return nil, errors.New("desktop application is shutting down")
 		}
@@ -414,6 +431,9 @@ func runNativeBackend(args []string) error {
 	if listenErr != nil {
 		return listenErr
 	}
+	serverMu.Lock()
+	server = srv
+	serverMu.Unlock()
 	// Backends up to 0.6.111 left a native-session.json record behind so a
 	// relaunched frontend could reattach after a lightweight exit. This
 	// backend never reattaches; the home lock above guarantees any record

@@ -25,3 +25,13 @@ func LoopReady() <-chan struct{} { return loopReadyCh }
 // stopped closes. On platforms without a loop it simply waits on the
 // channel.
 func WaitMainLoop(stopped <-chan struct{}) { waitMainLoop(stopped) }
+
+// SetTerminateHandler registers a callback invoked asynchronously when the
+// platform asks the backend process to terminate (for example macOS logout,
+// restart or shutdown). Passing nil clears the handler.
+func SetTerminateHandler(fn func()) { setTerminateHandler(fn) }
+
+// CancelTerminate declines an in-flight platform termination request after
+// graceful shutdown failed or was canceled (for example when restoring the
+// system proxy fails).
+func CancelTerminate() { cancelTerminate() }

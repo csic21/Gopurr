@@ -1,5 +1,5 @@
 use crate::{
-    bridge::{NativeBridge, OpenOutcome},
+    bridge::{NativeBridge, OpenOutcome, ShutdownOutcome},
     plist::{LaunchConfig, read_initial_prefs, resolve_launch_config},
     tray::{TrayCallbacks, TrayController},
     window::{
@@ -18,10 +18,12 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSApplicationTerminateReply, NSAutoresizingMaskOptions, NSWindow, NSWindowDelegate,
+    NSApplicationTerminateReply, NSAutoresizingMaskOptions, NSEvent, NSEventModifierFlags,
+    NSEventType, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSArray, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, NSURL,
+    NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSNotification, NSObject,
+    NSObjectProtocol, NSPoint, NSProcessInfo, NSString, NSTimer, NSURL,
 };
 use serde_json::{Value, json};
 use std::{
@@ -57,6 +59,119 @@ fn with_controller<R>(f: impl FnOnce(&Rc<AppController>) -> R) -> Option<R> {
 
 fn run_on_main(f: impl FnOnce() + Send + 'static) {
     DispatchQueue::main().exec_async(f);
+}
+
+/// Detects whether AppKit's current termination request originates from macOS
+/// logout, restart, or shutdown via `keyAEQuitReason` (`'why?'` = `0x7768793f`).
+fn is_system_quit() -> bool {
+    const KEY_AE_QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else {
+        return false;
+    };
+    // SAFETY: `attributeDescriptorForKeyword:` takes a 4-byte AEKeyword (`u32`)
+    // and returns a retained-or-nil `NSAppleEventDescriptor`.
+    let reason: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&*event, attributeDescriptorForKeyword: KEY_AE_QUIT_REASON] };
+    reason.is_some_and(|desc| desc.enumCodeValue() != 0 || desc.int32Value() != 0)
+}
+
+/// Stops `NSApplication::run()` immediately by calling `stop:` and posting a
+/// dummy `ApplicationDefined` event so `nextEventMatchingMask:` wakes up even
+/// when triggered from a dispatch block instead of user input.
+fn stop_event_loop(app: &NSApplication) {
+    if app.modalWindow().is_some() {
+        app.abortModal();
+    }
+    app.stop(None);
+    if let Some(event) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    ) {
+        app.postEvent_atStart(&event, true);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExitAction {
+    ReplyTerminate(bool),
+    StopEventLoop,
+    NoOp,
+}
+
+/// Pure main-thread state machine coordinating AppKit `NSTerminateLater`
+/// replies, system logout/restart/shutdown detection, and backend `quit` events.
+#[derive(Debug, Default)]
+struct TerminationState {
+    quitting: bool,
+    pending_appkit_terminate: bool,
+    system_shutdown: bool,
+    terminating_now: bool,
+}
+
+impl TerminationState {
+    /// Handles `applicationShouldTerminate:`. Returns `(reply, should_start_shutdown)`.
+    fn on_should_terminate(&mut self, is_system_quit: bool) -> (NSApplicationTerminateReply, bool) {
+        if self.terminating_now {
+            return (NSApplicationTerminateReply::TerminateNow, false);
+        }
+        self.pending_appkit_terminate = true;
+        if is_system_quit {
+            self.system_shutdown = true;
+        }
+        let start = !self.quitting;
+        self.quitting = true;
+        (NSApplicationTerminateReply::TerminateLater, start)
+    }
+
+    /// Starts a non-AppKit quit request (no-tray window close). Returns whether
+    /// to spawn `bridge.shutdown()`.
+    fn begin_manual_quit(&mut self) -> bool {
+        if self.terminating_now || self.quitting {
+            return false;
+        }
+        self.quitting = true;
+        true
+    }
+
+    /// Completes exit (either `bridge.shutdown()` succeeded/backend-gone or
+    /// backend sent a `quit` event).
+    fn finish_exit(&mut self) -> ExitAction {
+        if self.terminating_now {
+            return ExitAction::NoOp;
+        }
+        self.quitting = true;
+        self.terminating_now = true;
+        if self.pending_appkit_terminate {
+            self.pending_appkit_terminate = false;
+            ExitAction::ReplyTerminate(true)
+        } else {
+            ExitAction::StopEventLoop
+        }
+    }
+
+    /// Handles a failed `bridge.shutdown()` from a live backend (e.g. proxy
+    /// restore error). Returns the AppKit action if a termination reply was
+    /// pending.
+    fn on_shutdown_failed(&mut self) -> ExitAction {
+        if self.terminating_now {
+            return ExitAction::NoOp;
+        }
+        self.quitting = false;
+        self.system_shutdown = false;
+        if self.pending_appkit_terminate {
+            self.pending_appkit_terminate = false;
+            ExitAction::ReplyTerminate(false)
+        } else {
+            ExitAction::NoOp
+        }
+    }
 }
 
 define_class!(
@@ -111,8 +226,14 @@ define_class!(
 
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _sender: &NSApplication) -> NSApplicationTerminateReply {
-            with_controller(|c| c.request_quit());
-            NSApplicationTerminateReply::TerminateCancel
+            let sys = is_system_quit();
+            with_controller(|c| c.on_should_terminate(sys))
+                .unwrap_or(NSApplicationTerminateReply::TerminateNow)
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            with_controller(|c| c.teardown_for_exit());
         }
     }
 
@@ -189,7 +310,8 @@ struct AppController {
     window_visible: Cell<bool>,
     has_unsaved_drafts: Cell<bool>,
     applied_initial_prefs: Cell<bool>,
-    quitting: Cell<bool>,
+    termination: RefCell<TerminationState>,
+    torn_down: Cell<bool>,
     tray_menu_pending: Cell<bool>,
     titlebar_inset: Cell<f64>,
     light_timer: RefCell<Option<Retained<NSTimer>>>,
@@ -289,10 +411,8 @@ impl AppController {
     }
 
     fn on_did_become_active(&self) {
-        if self.applied_initial_prefs.get()
-            && !self.window_visible.get()
-            && !self.quitting.get()
-        {
+        let quitting = self.termination.borrow().quitting;
+        if self.applied_initial_prefs.get() && !self.window_visible.get() && !quitting {
             self.show_desktop();
         }
     }
@@ -694,35 +814,84 @@ impl AppController {
         });
     }
 
-    fn request_quit(&self) {
-        if self.quitting.replace(true) {
-            return;
+    fn on_should_terminate(&self, sys_quit: bool) -> NSApplicationTerminateReply {
+        let (reply, should_start) = self
+            .termination
+            .borrow_mut()
+            .on_should_terminate(sys_quit);
+        if should_start {
+            self.spawn_shutdown();
         }
+        reply
+    }
+
+    fn request_quit(&self) {
+        if self.termination.borrow_mut().begin_manual_quit() {
+            self.spawn_shutdown();
+        }
+    }
+
+    fn spawn_shutdown(&self) {
         let bridge = Arc::clone(&self.bridge);
-        thread::spawn(move || match bridge.shutdown() {
-            Ok(()) => {
-                std::process::exit(0);
-            }
-            Err(err) => {
-                run_on_main(move || {
-                    with_controller(|c| {
-                        c.quitting.set(false);
+        thread::spawn(move || {
+            let outcome = bridge.shutdown();
+            run_on_main(move || {
+                with_controller(|c| match outcome {
+                    ShutdownOutcome::Ok | ShutdownOutcome::BackendGone => {
+                        c.finish_exit();
+                    }
+                    ShutdownOutcome::Failed(err) => {
+                        let action = c.termination.borrow_mut().on_shutdown_failed();
+                        if let ExitAction::ReplyTerminate(false) = action {
+                            c.app.replyToApplicationShouldTerminate(false);
+                        }
                         c.show_desktop();
                         c.send_ui_event(json!({ "kind": "error", "value": err }));
-                    });
+                    }
                 });
-            }
+            });
         });
+    }
+
+    fn teardown_for_exit(&self) {
+        if self.torn_down.replace(true) {
+            return;
+        }
+        self.cancel_light_release();
+        self.bridge.stop_events();
+        if let Some(view) = self.view.borrow_mut().take() {
+            view.stop();
+            let ns_view = view.view();
+            ns_view.removeFromSuperview();
+            self.window.setContentView(None);
+        }
+        self.channel.borrow_mut().take();
+        self.tray.borrow_mut().take();
+        self.window.setDelegate(None);
+        self.window.orderOut(None);
+    }
+
+    fn finish_exit(&self) {
+        self.teardown_for_exit();
+        match self.termination.borrow_mut().finish_exit() {
+            ExitAction::ReplyTerminate(approved) => {
+                self.app.replyToApplicationShouldTerminate(approved);
+            }
+            ExitAction::StopEventLoop => {
+                stop_event_loop(&self.app);
+            }
+            ExitAction::NoOp => {}
+        }
     }
 
     fn handle_backend_event(&self, event: Value) {
         match event.get("kind").and_then(|v| v.as_str()).unwrap_or("") {
             "quit" => {
-                self.quitting.set(true);
-                self.bridge.stop_events();
-                // Exit promptly so `gopurr-desktop --wait-for-frontend-exit`
-                // can complete update relaunches cleanly.
-                std::process::exit(0);
+                // Exit cleanly via AppKit run loop / termination reply so
+                // `gopurr-desktop --wait-for-frontend-exit` unblocks cleanly
+                // without tearing down C++/Metal/QuickJS statics via exit(0).
+                self.finish_exit();
+                return;
             }
             "show" => {
                 if let Some(page) = event
@@ -846,6 +1015,10 @@ pub fn run() -> Result<(), String> {
 
     nsh_platform_macos::set_ui_sets(vec![nsh_base::registry()]);
 
+    // Ensure launchd/loginwindow always delivers `applicationShouldTerminate:`
+    // instead of abrupt SIGKILL on logout/restart/shutdown.
+    NSProcessInfo::processInfo().disableSuddenTermination();
+
     let app = NSApplication::sharedApplication(mtm);
 
     // Set initial activation policy BEFORE app.run() to prevent Dock flash on
@@ -892,7 +1065,8 @@ pub fn run() -> Result<(), String> {
         window_visible: Cell::new(!initial_silent),
         has_unsaved_drafts: Cell::new(false),
         applied_initial_prefs: Cell::new(false),
-        quitting: Cell::new(false),
+        termination: RefCell::new(TerminationState::default()),
+        torn_down: Cell::new(false),
         tray_menu_pending: Cell::new(false),
         titlebar_inset: Cell::new(TITLEBAR_INSET),
         light_timer: RefCell::new(None),
@@ -902,7 +1076,93 @@ pub fn run() -> Result<(), String> {
 
     app.run();
 
-    // Keep delegates alive for the entire NSApplication::run lifetime.
-    let _ = app_delegate;
+    // Tear down and release all controller/AppKit resources cleanly before
+    // returning from main().
+    controller.teardown_for_exit();
+    CONTROLLER.with(|slot| *slot.borrow_mut() = None);
+    drop(controller);
+    app.setDelegate(None);
+    drop(app_delegate);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn termination_state_handles_normal_appkit_quit_and_reentry() {
+        let mut state = TerminationState::default();
+        assert_eq!(
+            state.on_should_terminate(false),
+            (NSApplicationTerminateReply::TerminateLater, true)
+        );
+        assert!(!state.system_shutdown);
+        assert!(state.pending_appkit_terminate);
+
+        // Second Cmd+Q while shutdown is in flight does not spawn a duplicate shutdown.
+        assert_eq!(
+            state.on_should_terminate(false),
+            (NSApplicationTerminateReply::TerminateLater, false)
+        );
+
+        // Once shutdown finishes, reply approved and mark terminating_now.
+        assert_eq!(state.finish_exit(), ExitAction::ReplyTerminate(true));
+        assert!(state.terminating_now);
+
+        // Any subsequent re-entry from AppKit returns TerminateNow.
+        assert_eq!(
+            state.on_should_terminate(false),
+            (NSApplicationTerminateReply::TerminateNow, false)
+        );
+        // Duplicate finish_exit (e.g. concurrent backend quit event) is a no-op.
+        assert_eq!(state.finish_exit(), ExitAction::NoOp);
+    }
+
+    #[test]
+    fn termination_state_cancels_cleanly_on_shutdown_failure() {
+        let mut state = TerminationState::default();
+        assert_eq!(
+            state.on_should_terminate(true),
+            (NSApplicationTerminateReply::TerminateLater, true)
+        );
+        assert!(state.system_shutdown);
+
+        assert_eq!(state.on_shutdown_failed(), ExitAction::ReplyTerminate(false));
+        assert!(!state.quitting);
+        assert!(!state.system_shutdown);
+        assert!(!state.pending_appkit_terminate);
+        assert!(!state.terminating_now);
+
+        // User can retry Quit after fixing the issue.
+        assert_eq!(
+            state.on_should_terminate(false),
+            (NSApplicationTerminateReply::TerminateLater, true)
+        );
+        assert_eq!(state.finish_exit(), ExitAction::ReplyTerminate(true));
+    }
+
+    #[test]
+    fn termination_state_stops_event_loop_on_backend_quit_without_appkit_request() {
+        let mut state = TerminationState::default();
+        assert_eq!(state.finish_exit(), ExitAction::StopEventLoop);
+        assert!(state.terminating_now);
+        assert_eq!(state.finish_exit(), ExitAction::NoOp);
+    }
+
+    #[test]
+    fn termination_state_manual_quit_deduplicates_with_appkit_terminate() {
+        let mut state = TerminationState::default();
+        assert!(state.begin_manual_quit());
+        assert!(!state.begin_manual_quit());
+
+        // If macOS logout arrives while manual quit is already running, attach
+        // pending_appkit_terminate without starting a second shutdown.
+        assert_eq!(
+            state.on_should_terminate(true),
+            (NSApplicationTerminateReply::TerminateLater, false)
+        );
+        assert!(state.system_shutdown);
+        assert_eq!(state.finish_exit(), ExitAction::ReplyTerminate(true));
+    }
 }
