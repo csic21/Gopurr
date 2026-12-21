@@ -10,7 +10,6 @@ UI = Path(__file__).resolve().parent
 ROOT = UI.parents[1]
 manifest_path = UI / "nsh.json"
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-manifest["version"] = json.loads((ROOT / "mygo.json").read_text(encoding="utf-8"))["version"]
 manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 SOURCE = (ROOT / "internal/app/theme.go").read_text(encoding="utf-8")
 FIELDS = {
@@ -100,7 +99,7 @@ lines.append("")
 (UI / "src/theme.ts").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 # NSH theme file (cssVars): "theme" in nsh.json points here. Generated from the
-# same Go palettes so the token values can never drift from the mygo palette.
+# same Go palettes so the token values can never drift from the Go palette.
 theme_json = {
     "name": "gopurr",
     "cssVars": {

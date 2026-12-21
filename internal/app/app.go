@@ -29,7 +29,6 @@ import (
 	"gopurr/internal/service"
 	"gopurr/internal/shell"
 	"gopurr/internal/sysproxy"
-	"gopurr/internal/update"
 )
 
 const (
@@ -61,11 +60,9 @@ var navItems = []navItem{
 // App is the whole UI state. Every field is read on the UI goroutine and
 // written on it or under mu by the sampler.
 type App struct {
-	windowClose         windowCloseState
-	shutdown            shutdownState
-	shutdownPending     atomic.Bool
-	softwareUpdates     *update.Controller
-	stopSoftwareUpdates context.CancelFunc
+	windowClose     windowCloseState
+	shutdown        shutdownState
+	shutdownPending atomic.Bool
 	proxyState
 	overviewState
 	settingsState
@@ -458,7 +455,6 @@ func (a *App) View(c *ui.Context) {
 	if a.shutdownPending.Load() || a.shutdown.err != "" {
 		a.shutdownModal(c)
 	} else {
-		a.softwareUpdateModal(c)
 		a.restoreDialog(c)
 		a.shortcutDialog(c)
 		a.aggregationDialog(c)
@@ -509,7 +505,6 @@ func (a *App) StartBackground() {
 		}
 		a.k.WatchLogs()
 		go a.autoUpdateLoop(bgCtx)
-		a.startSoftwareUpdates()
 		if err := sysproxy.Recover(a.proxyController()); err != nil {
 			a.setSysErr(err.Error())
 		}

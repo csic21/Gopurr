@@ -35,6 +35,8 @@ func (a *App) RelaunchRequested() bool { return a.shutdown.relaunch }
 
 func (a *App) SetQuitHandler(fn func()) { a.shutdown.quit = fn }
 
+func (a *App) SetRelaunchIntent(relaunch bool) { a.shutdown.relaunch = relaunch }
+
 func (a *App) requestQuit(relaunch bool) {
 	if a.ShuttingDown() {
 		return
@@ -105,7 +107,7 @@ func (a *App) shutdownWork() func() shutdownResult {
 		copy := *previous
 		previous = &copy
 	}
-	kernel, updates, stopUpdates := a.k, a.softwareUpdates, a.stopSoftwareUpdates
+	kernel := a.k
 	meshClient := a.meshClient
 	clip := a.clipboard
 	return func() (result shutdownResult) {
@@ -120,12 +122,6 @@ func (a *App) shutdownWork() func() shutdownResult {
 					result.err = fmt.Errorf(tr("无法关闭组网入站访问，应用保持运行: %w"), err)
 					return
 				}
-			}
-			if stopUpdates != nil {
-				stopUpdates()
-			}
-			if updates != nil {
-				updates.Close()
 			}
 			if err := sysproxy.Handoff(proxy, time.Now().Add(30*time.Second)); err == nil {
 				result.handedOff = true
@@ -167,12 +163,6 @@ func (a *App) shutdownWork() func() shutdownResult {
 			}
 		}
 		// Failure above must keep the kernel and recovery records available.
-		if stopUpdates != nil {
-			stopUpdates()
-		}
-		if updates != nil {
-			updates.Close()
-		}
 		if kernel != nil {
 			if relaunch {
 				kernel.ShutdownForRelaunch()
@@ -206,9 +196,6 @@ func (a *App) applyShutdownResult(result shutdownResult) {
 
 func (a *App) dismissShutdownError() {
 	a.shutdown.err, a.shutdown.relaunch = "", false
-	if a.softwareUpdates != nil {
-		a.softwareUpdates.Hide()
-	}
 }
 
 func (a *App) shutdownModal(c *ui.Context) {

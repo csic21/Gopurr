@@ -189,7 +189,6 @@ func (a *App) trayItems(running bool, groups []core.Group, openWindow func()) []
 				}
 			},
 		},
-		a.checkUpdatesMenuItem(openWindow),
 		Separator(),
 		&MenuItem{ID: "quit", Label: tr("退出 Gopurr"), Click: func(*MenuItem, *Window) { a.requestQuit(false) }},
 	)

@@ -7,7 +7,7 @@ Windows host run. Treat the linked run as evidence for the earlier DLL bridge
 only until the checks in [Performance checks](#performance-checks) and the
 Windows workflow have been repeated on the new payload.
 
-The Win32 frontend (`native/windows`) embeds NSH 0.10.0 at upstream commit `138a434c038b0d7604eb8eaf82719aeb882629b2`, with `nsh-platform-windows` slimmed to `default-features = false, features = ["js", "svg"]` (reducing the locked Windows crate graph from 480 to 318 packages). It runs the shared eight-page desktop (`native/ui/Windows.tsx` hosting `Desktop.tsx`). A Rust bridge (`native/windows/src/bridge.rs`) starts the existing Go `gopurr-desktop.exe` backend in its own process and speaks its private authenticated Unix-socket JSON protocol; the UI process does not load a Go DLL or run a second Go runtime. The host, backend, UI assets and graceful NSH uninstaller ship in the same installation directory so the existing updater replaces the complete payload. NSIS emits the replacement uninstaller without installing files or writing registry entries on the builder.
+The Win32 frontend (`native/windows`) embeds NSH 0.10.0 at upstream commit `138a434c038b0d7604eb8eaf82719aeb882629b2`, with `nsh-platform-windows` using `default-features = false, features = ["js", "svg", "net", "updater"]`. It runs the shared eight-page desktop (`native/ui/Windows.tsx` hosting `Desktop.tsx`). A Rust bridge (`native/windows/src/bridge.rs`) starts the existing Go `gopurr-desktop.exe` backend in its own process and speaks its private authenticated Unix-socket JSON protocol; the UI process does not load a Go DLL or run a second Go runtime. The host, backend, UI assets and graceful NSH uninstaller ship in the same installation directory so the official NSH updater replaces the complete payload. NSIS emits the replacement uninstaller without installing files or writing registry entries on the builder.
 
 NSH 0.7+ uses `AppOptions::data_dir` as given, while 0.4 appended the app id.
 The host names `.../nsh/io.github.gopurr.nsh.preview` explicitly so an update
@@ -18,10 +18,10 @@ keeps reading the existing `storage.json`; the UI bundle also grants
 
 - Executable `Gopurr.exe`, default installation `%LOCALAPPDATA%\Programs\Gopurr`, application identifier `io.github.gopurr.app`, existing shortcuts and protocol schemes.
 - Data `%APPDATA%\Gopurr`. Profiles, cached subscriptions, credentials, overrides, preferences, remote access and mesh identity remain in place. Before opening the model, the first NSH start creates a private atomic `migration-nsh-v1` snapshot. Invalid JSON or linked data stops migration without overwriting the original files. Directory identity checks preserve singleton locking for case aliases.
-- The existing Ed25519 public key in `mygo.json`. `update-windows-amd64.json` and `update-native-windows-amd64.json` contain identical archive URLs, sizes and signatures. Production signing requires the explicitly named environment variable; no fallback key file or key rotation is accepted.
+- The existing Ed25519 public key in `native/ui/nsh.json`'s `updater` block. Production release builds ship `nsh/assets/nsh-updater.json` and the whole-app archive `Gopurr-<version>-windows-x86_64.tar.gz` with one top-level `Gopurr/` directory. The Release publish job signs the unified `latest.json` with the existing release secret; no fallback key file or key rotation is accepted.
 - Existing core, service, Wintun, proxy recovery and shortcut implementations. Privileged operations use the Go helper and its protected service executable. Since the legacy toolkit was retired, the Win32 frontend owns the notification-area icon; it keeps the historical `main` icon number, light/dark 16/20/24/32 px ICO assets, left-click activation, right-click state menu and `TaskbarCreated` recovery.
 - First-close confirmation, tray activation, silent launch and light-mode view release. Unsaved drafts prevent releasing the view. RPC replies are complete JSON values; event polling retries with sequenced IDs and a bounded transport timeout, without waiting for connection teardown.
-- Update restart starts the new `Gopurr.exe`, waits for the old helper to exit, then opens the new helper over the private socket and takes the data lock. It never relaunches the helper as the frontend.
+- NSH updater owns download, manifest trust, staging and replacement. On `desktop.window.restart` the host gracefully shuts down the backend, calls `nsh_core::restart::run_at_exit()` to swap in the staged update, and `spawn_after_exit()` starts the new `Gopurr.exe`; the new host waits for `NSH_RESTART_AFTER` and retries the data lock before opening the new backend.
 - The complete update includes `Uninstall.exe`, replacing the legacy force-stop uninstaller. The NSH uninstaller requests graceful network/core shutdown and preserves user data, migration snapshots and the managed service.
 
 The NSH Windows runtime requires Windows 10 1809 or later. This minimum must appear in release notes before production selection. Validation runs on disposable Windows x64 GitHub runners, independently of macOS.
@@ -31,9 +31,10 @@ The NSH Windows runtime requires Windows 10 1809 or later. This minimum must app
 ```powershell
 ./scripts/build-native-windows.ps1
 ./scripts/package-native-windows.ps1
-# Explicit production signing of the complete validated payload:
+# Release build enables NSH updates and writes the official update archive:
+./scripts/build-native-windows.ps1 -Updates
 ./scripts/package-native-windows.ps1 -Release
-# The default Windows release builder uses the accepted NSH package:
+# The release driver runs both and stages dist/windows-amd64:
 go run ./scripts/release -platform windows/amd64 -release
 ```
 
@@ -41,7 +42,7 @@ The build verifies the pinned NSH SDK archive SHA-256, uses Rust 1.99.1 and the 
 
 ## Acceptance evidence
 
-[Run 42488199190](https://github.com/csic21/Gopurr/actions/runs/42488199190) passed the real Win32 host, DLL bridge, backend and core. Its production-key check installs the signed archive through the old mygo updater. A separate disposable-key integration fixture drove `mygo 0.0.0 → NSH 0.0.1 → NSH 0.0.2` through real checks, downloads, verification, replacement and process restart. It retains seeded credentials/profiles/preferences, verifies real HTTP through the migrated mixed proxy after both upgrades, refuses an invalid signature without changing the frontend, and tests login registration, silent launch and activation. The same lifecycle and module checks are required again for the Rust bridge.
+Historical [run 42488199190](https://github.com/csic21/Gopurr/actions/runs/42488199190) covered the old DLL-bridge payload and old mygo updater; it is not evidence for the current NSH updater migration. The current `TestWindowsNativeMigrationRoundtrip` builds isolated NSH 0.0.1/0.0.2 fixtures, installs the 0.0.2 NSH archive into a disposable 0.0.1 installation with the real `nsh-updater` crate (`cargo run --example verify_update`), launches the updated host, and retains seeded credentials/profiles/preferences while exercising the migrated mixed proxy, login registration, silent launch and native UI. A fresh Windows workflow run is required before publication.
 
 Native window navigation is verified through Windows UI Automation before every screenshot. The 32 actual-host images, Windows SDK page renders, collapsed navigation, editors and dialogs were reviewed at 1060×720 and 840×560, light and dark. The minimum overview keeps system proxy, TUN, DNS and sniffing controls visible. Screenshots alone do not replace the real core/update checks.
 
@@ -57,8 +58,9 @@ NSH 0.8.0 brings Win32 partial redraw (`Damage` / `Present1` dirty rects,
 reported as `drawn X% whole Y` in `nsh::fps`), automatic GPU/swap-chain
 trimming and idle timer pausing when hidden or minimized to the tray
 (`gfx::trim`), RichEdit D2D command-list caching with offscreen `<Input>`
-culling, and O(n) keyed list reconciliation; `nsh-platform-windows` is also
-slimmed to `features = ["js", "svg"]` (480 → 318 locked crates).
+culling, and O(n) keyed list reconciliation. The updater-enabled Windows host
+now uses `nsh-platform-windows` features `["js", "svg", "net", "updater"]`
+so NSH's official updater has HTTP access and manifest/install support.
 
 For a same-machine A/B run, keep a disposable session and set both
 `GOPURR_NATIVE_PERF=1` and `GOPURR_NATIVE_SESSION_OUTPUT`. The host writes

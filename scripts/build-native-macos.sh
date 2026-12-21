@@ -7,7 +7,7 @@ cd "$project_dir"
 
 python3 native/ui/sync-assets.py
 
-app_version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+app_version="$(python3 -c 'import json; print(json.load(open("native/ui/nsh.json"))["version"])')"
 distribution="${GOPURR_NATIVE_DISTRIBUTION:-0}"
 bundle_id="io.github.gopurr.native"
 app_name="Gopurr"
@@ -21,26 +21,15 @@ if [[ "$distribution" == 1 ]]; then
   app_path="${GOPURR_NATIVE_APP_PATH:-$project_dir/bin/darwin-arm64/Gopurr.app}"
 fi
 
-update_feed="${GOPURR_NATIVE_UPDATE_FEED:-}"
-update_public_key=""
-if [[ -n "$update_feed" ]]; then
-  python3 - "$update_feed" <<'PY'
-import sys
-from urllib.parse import urlparse
-url = urlparse(sys.argv[1])
-if (
-    url.scheme != 'https'
-    or not url.hostname
-    or url.username
-    or url.password
-    or url.query
-    or url.fragment
-    or not url.path.endswith('/update-appkit-darwin-arm64.json')
-    or any(c.isspace() for c in sys.argv[1])
-):
-    raise SystemExit('Native releases require a separate HTTPS update-appkit-darwin-arm64.json feed')
+updates_enabled=0
+if [[ "$distribution" == 1 && "${GOPURR_NATIVE_UPDATES:-0}" == 1 ]]; then
+  updates_enabled=1
+  python3 - <<'PY'
+import json
+updater = json.load(open("native/ui/nsh.json")).get("updater", {})
+if not updater.get("github") or not updater.get("publicKey"):
+    raise SystemExit("native/ui/nsh.json must declare updater.github and updater.publicKey")
 PY
-  update_public_key="$(python3 -c 'import json; print(json.load(open("mygo.json"))["updates"]["publicKey"])')"
 fi
 
 sdk_root="$project_dir/.cache/nsh/nsh"
@@ -70,15 +59,6 @@ staged_app_path="$bundle_work/$app_name.app"
 rm -rf "$build_dir/ui"
 
 helper_ldflags="-X gopurr/internal/buildinfo.Version=$app_version"
-if [[ -n "$update_feed" ]]; then
-  helper_ldflags+=" -X github.com/egoist/mygo.production=1"
-  helper_ldflags+=" -X github.com/egoist/mygo.packageName=Gopurr"
-  helper_ldflags+=" -X github.com/egoist/mygo.packageIdentifier=$bundle_id"
-  helper_ldflags+=" -X github.com/egoist/mygo.packageURLSchemes=gopurr,clash"
-  helper_ldflags+=" -X github.com/egoist/mygo.packageVersion=$app_version"
-  helper_ldflags+=" -X gopurr/internal/update.feed=$update_feed"
-  helper_ldflags+=" -X gopurr/internal/update.publicKey=$update_public_key"
-fi
 
 # Build independent components concurrently: NSH UI bundle, Go backend helper,
 # native AppKit Rust host, and macOS AppIcon.icns.
@@ -129,6 +109,28 @@ chmod +x "$executable_dir/$app_name"
 cp -R "$build_dir/ui/." "$resource_dir/nsh/"
 cp "$build_dir/gopurr-desktop" "$resource_dir/gopurr-desktop"
 chmod +x "$resource_dir/gopurr-desktop"
+if [[ "$updates_enabled" == 1 ]]; then
+  python3 - "$resource_dir/nsh/app.json" "$app_version" "$resource_dir/nsh/assets/nsh-updater.json" <<'PY'
+import json, pathlib, sys
+app_path, version, out = sys.argv[1:]
+app = json.loads(pathlib.Path(app_path).read_text())
+updater = json.loads(pathlib.Path("native/ui/nsh.json").read_text())["updater"]
+pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
+pathlib.Path(out).write_text(
+    json.dumps(
+        {
+            "id": app["id"],
+            "version": version,
+            "name": "Gopurr",
+            "github": updater["github"],
+            "publicKey": updater["publicKey"],
+        },
+        indent=2,
+    )
+    + "\n"
+)
+PY
+fi
 cp "$build_dir/AppIcon.icns" "$resource_dir/AppIcon.icns"
 cp internal/brand/tray.png "$resource_dir/TrayTemplate.png"
 cp LICENSE THIRD_PARTY_NOTICES.md "$resource_dir/"
@@ -145,9 +147,9 @@ python3 "$project_dir/scripts/cargo-notices.py" \
   --out "$resource_dir/licenses/rust" \
   --target-label macOS
 
-python3 - "$resource_dir/native-build.json" "$app_version" "$update_feed" "$update_public_key" "$data_directory" <<'PY'
+python3 - "$resource_dir/native-build.json" "$app_version" "$data_directory" <<'PY'
 import json, pathlib, sys
-path, version, feed, key, home = sys.argv[1:]
+path, version, home = sys.argv[1:]
 pathlib.Path(path).write_text(
     json.dumps(
         dict(
@@ -155,9 +157,6 @@ pathlib.Path(path).write_text(
             ui='nsh-desktop',
             backend='desktop-v2',
             version=version,
-            updateFeed=feed,
-            updatePublicKey=key,
-            updateEnabled=bool(feed),
             dataDirectory=home,
         ),
         indent=2,

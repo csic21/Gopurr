@@ -27,9 +27,9 @@
 
 ## 更新链路
 
-保留 `mygo.json` 的公钥和既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的签名归档和 `update-appkit-darwin-arm64.json`（声明 `minOS: "14.0"`）。0.6.135 及更早客户端读取的 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json` 不识别 `minOS`，因此冻结在 macOS 12/13 仍可运行的 0.6.135 清单，避免旧系统自动安装 macOS 14 的 AppKit 包；0.6.136–0.6.138 的 AppKit 客户端也读取旧清单，需要一次性安装 0.6.139 或更新版本的 DMG 才会接入新更新通道。
+更新信任位于 `native/ui/nsh.json` 的 `updater`，私钥继续使用既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的 NSH 归档 `Gopurr-<version>-macos-aarch64.tar.gz` 和内嵌的 `nsh/assets/nsh-updater.json`；Release 发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧 mygo 清单和 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装新版本才能接入；macOS 12/13 客户端不能运行要求 macOS 14 的新包，应停留在 0.6.135。
 
-Rust 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器随后替换完整应用并通过 LaunchServices 启动新宿主。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
+Rust 宿主在正常退出或收到 `desktop.window.restart` 后先通过 `host.shutdown` 让 Go 后台恢复系统代理并释放资源，随后在进程退出前调用 `nsh_core::restart::run_at_exit()`，由 NSH 官方 `nsh-updater` 替换完整应用并通过 `spawn_after_exit()` 经 LaunchServices 启动新宿主；`.relaunch-show` 保证更新重启后窗口可见。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
 
 正式构建器验证应用身份、数据位置、版本、原公钥、更新入口、最低系统版本、桌面字节码、原生 macOS 14.0 AppKit Rust 可执行文件及完整代码签名，拒绝把旧 Go 界面、已退役的 Catalyst 宿主、手机界面或独立预览当成迁移包。应用包每次在空的临时目录内构建，成功后替换构建产物，避免遗留旧可执行文件和资源。
 
@@ -47,16 +47,16 @@ Rust 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器�
 - 迁移失败后没有半成品快照，修复数据后可重试；正式包双清单与旧归档命名验证通过。
 - 八页明暗截图重新渲染，覆盖 1060×720 与 840×560；最小窗口系统代理、TUN、DNS 和嗅探控制可见。
 
-完整升级测试使用临时生成的 Ed25519 密钥、本地 HTTP、唯一测试应用身份和合成数据目录；首次更新器使用与旧版一致的真实 mygo 更新模块，后两次运行实际 Rust AppKit / NSH 窗口与生产 Go 后台。它不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
+当前发布验收不再使用旧 mygo 更新器。macOS 构建任务用 `scripts/package-native-update -production` 校验正式身份、NSH 能力、`nsh-updater.json` 和完整代码签名，然后通过 `cargo run --example verify_update` 调用真实 `nsh-updater` 把发布归档安装到一次性应用副本，验证替换后的版本与代码签名。Windows 的 `TestWindowsNativeMigrationRoundtrip` 也用同一官方安装路径验证归档布局、宿主重启与旧数据保留。它们不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
 
 ```sh
-GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/mod" \
-GOCACHE="$PWD/.cache/build" GOTOOLCHAIN=go1.27.5 GOFLAGS=-tags=with_gvisor \
-GOPURR_NATIVE_PACKAGE_TEST_APP="$PWD/bin/darwin-arm64/Gopurr.app" \
-go test -v ./scripts/package-native-update \
-  -run '^TestNativeDesktopMigrationRoundtrip$' -count=1 -timeout=12m
+work="$(mktemp -d)"
+ditto bin/darwin-arm64/Gopurr.app "$work/Gopurr.app"
+CARGO_TARGET_DIR="$PWD/.cache/cargo-target-macos" cargo run --locked --release \
+  --manifest-path native/macos/Cargo.toml --example verify_update -- \
+  "$work/Gopurr.app" dist/darwin-arm64/Gopurr-<version>-macos-aarch64.tar.gz
 ```
 
-Release 工作流在发布前运行此测试，并用原生产公钥通过 `scripts/verify-update` 安装当次正式签名归档；任一检查失败即不发布。新的线上切换必须使用高于既有正式版的新 tag，现有公开版本不会被覆盖。本地测试没有使用生产私钥完成签名或运行远程发布任务。
+Release 工作流在构建任务运行上述官方 updater 安装检查；发布任务用 NSH CLI 生成并签名 `latest.json` 后，由 `scripts/verify-update` 校验签名、平台条目、URL、大小和 SHA-256；任一检查失败即不发布。新的线上切换必须使用高于既有正式版的新 tag，现有公开版本不会被覆盖。本地测试没有使用生产私钥完成签名或运行远程发布任务。
 
 Apple Developer ID / 公证仍沿用项目现状，未由本次迁移新增；Ad hoc 代码签名校验与 Ed25519 更新验签均不能替代 Apple 公证。macOS 14.0 的部署目标已检查；真实管理员授权、外部账号登录仍需按对应平台操作验收。

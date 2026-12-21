@@ -1,13 +1,15 @@
-param([string]$Output = 'bin/native/windows-amd64', [string]$Version = '', [string]$UpdateFeed = '', [switch]$SkipRust)
+param([string]$Output = 'bin/native/windows-amd64', [string]$Version = '', [switch]$Updates, [switch]$SkipRust)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 if (-not $IsWindows) { throw 'Build the NSH Windows host on Windows x64.' }
-$config = Get-Content mygo.json -Raw | ConvertFrom-Json
+$config = Get-Content native/ui/nsh.json -Raw | ConvertFrom-Json
 if (-not $Version) { $Version = $config.version }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw 'Invalid application version' }
-if (-not $UpdateFeed) { $UpdateFeed = "https://github.com/$($config.updates.github)/releases/latest/download/update-native-windows-amd64.json" }
+if ($Updates -and (-not $config.updater.github -or -not $config.updater.publicKey)) {
+    throw 'native/ui/nsh.json must declare updater.github and updater.publicKey'
+}
 $stage = [IO.Path]::GetFullPath($Output)
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item $stage -ItemType Directory -Force | Out-Null
@@ -75,9 +77,9 @@ function Start-ParallelStep([string]$Name, [string]$Exe, [string[]]$ArgList) {
 $jobs = @()
 $jobs += Start-ParallelStep 'nsh-ui' $nsh @('build', 'native/ui/Windows.tsx', '--release', '--out', "$stage/nsh")
 
-$flags = "-s -w -H=windowsgui -X gopurr/internal/buildinfo.Version=$Version -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=Gopurr -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X github.com/egoist/mygo.packageURLSchemes=gopurr,clash -X github.com/egoist/mygo.packageVersion=$Version -X gopurr/internal/update.feed=$UpdateFeed -X gopurr/internal/update.publicKey=$($config.updates.publicKey)"
+$flags = "-s -w -H=windowsgui -X gopurr/internal/buildinfo.Version=$Version"
 # Preserve Go linker provenance: -trimpath omits -ldflags from build info,
-# which prevents the packager from verifying the embedded updater feed/key.
+# which prevents the packager from verifying the embedded helper version.
 $env:CGO_ENABLED = '0'
 try {
     $jobs += Start-ParallelStep 'go-backend' 'go' @('build', '-ldflags', $flags, '-o', "$stage/gopurr-desktop.exe", '.')
@@ -118,5 +120,10 @@ if ($LASTEXITCODE) { throw 'Collect bundled Rust license notices failed' }
 Copy-Item "$env:CARGO_TARGET_DIR/release/Gopurr.exe" "$stage/Gopurr.exe"
 Copy-Item LICENSE,THIRD_PARTY_NOTICES.md $stage
 Copy-Item licenses/* "$stage/licenses" -Recurse -Force
-@{schema=1;ui='nsh-desktop';backend='desktop-v2';platform='windows-amd64';version=$Version;updateFeed=$UpdateFeed;updatePublicKey=$config.updates.publicKey;updateEnabled=$true;dataDirectory='Gopurr'} | ConvertTo-Json | Set-Content "$stage/native-build.json" -Encoding utf8NoBOM
+if ($Updates) {
+    $app = Get-Content "$stage/nsh/app.json" -Raw | ConvertFrom-Json
+    New-Item "$stage/nsh/assets" -ItemType Directory -Force | Out-Null
+    @{id=$app.id;version=$Version;name='Gopurr';github=$config.updater.github;publicKey=$config.updater.publicKey} | ConvertTo-Json | Set-Content "$stage/nsh/assets/nsh-updater.json" -Encoding utf8NoBOM
+}
+@{schema=1;ui='nsh-desktop';backend='desktop-v2';platform='windows-amd64';version=$Version;dataDirectory='Gopurr'} | ConvertTo-Json | Set-Content "$stage/native-build.json" -Encoding utf8NoBOM
 Write-Host "Built NSH Windows application: $stage"

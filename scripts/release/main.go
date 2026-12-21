@@ -1,19 +1,13 @@
-// Command release builds the supported installers and signed update archives.
-// It uses mygo.json as the single version source for the UI, core and package.
+// Command release builds the supported installers and NSH update archives.
+// native/ui/nsh.json is the single version source for the UI, core and package.
 package main
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -31,21 +25,29 @@ func main() {
 func run() error {
 	platform := flag.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "darwin/arm64 or windows/amd64")
 	version := flag.String("version", "", "release version, with or without v")
-	release := flag.Bool("release", false, "require a signing key and stage release artifacts in dist")
+	release := flag.Bool("release", false, "stage update-enabled release artifacts in dist")
 	output := flag.String("out", "bin", "build output directory")
-	nativeWindows := flag.Bool("native-windows", true, "use the validated NSH Windows desktop; false is for local legacy comparison only")
 	skipDMG := flag.Bool("skip-dmg", false, "build the local macOS app bundle only")
 	flag.Parse()
 	if *platform != "darwin/arm64" && *platform != "windows/amd64" {
 		return fmt.Errorf("unsupported release platform %q", *platform)
 	}
-	original, err := os.ReadFile("mygo.json")
+	original, err := os.ReadFile("native/ui/nsh.json")
 	if err != nil {
 		return err
 	}
 	var config map[string]any
 	if err := json.Unmarshal(original, &config); err != nil {
 		return err
+	}
+	if *release {
+		updater, _ := config["updater"].(map[string]any)
+		if github, _ := updater["github"].(string); github == "" {
+			return errors.New("native/ui/nsh.json must declare updater.github")
+		}
+		if publicKey, _ := updater["publicKey"].(string); publicKey == "" {
+			return errors.New("native/ui/nsh.json must declare updater.publicKey")
+		}
 	}
 	current, _ := config["version"].(string)
 	if *version != "" {
@@ -59,12 +61,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile("mygo.json", append(encoded, '\n'), 0o644); err != nil {
+	if err := os.WriteFile("native/ui/nsh.json", append(encoded, '\n'), 0o644); err != nil {
 		return err
 	}
 	defer func() {
-		if err := os.WriteFile("mygo.json", original, 0o644); err != nil {
-			fmt.Fprintln(os.Stderr, "restore mygo.json:", err)
+		if err := os.WriteFile("native/ui/nsh.json", original, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "restore native/ui/nsh.json:", err)
 		}
 	}()
 	env := os.Environ()
@@ -85,94 +87,5 @@ func run() error {
 	if *platform == "darwin/arm64" {
 		return buildNativeMac(config, current, *output, *release, *skipDMG, env)
 	}
-	if *nativeWindows {
-		return buildNativeWindows(config, current, *output, *release, env)
-	}
-	if *release {
-		return errors.New("Windows releases require the validated NSH desktop; legacy builds are local comparison only")
-	}
-	if os.Getenv("MYGO_UPDATER_PRIVATE_KEY") == "" {
-		if key, err := os.ReadFile(".secrets/gopurr-update.key"); err == nil {
-			env = append(env, "MYGO_UPDATER_PRIVATE_KEY="+strings.TrimSpace(string(key)))
-		} else if *release {
-			return errors.New("release needs the MYGO_UPDATER_PRIVATE_KEY GitHub Actions secret")
-		}
-	}
-	if *release {
-		// Every published installer carries a current offline baseline. Runtime
-		// updates remain independent of application releases.
-		refresh := exec.Command("go", "run", "./scripts/update-geodata")
-		refresh.Env, refresh.Stdout, refresh.Stderr = env, os.Stdout, os.Stderr
-		if err := refresh.Run(); err != nil {
-			return fmt.Errorf("refresh bundled geodata: %w", err)
-		}
-	}
-	return errors.New("the legacy desktop toolkit build was removed; use the native macOS or Windows host")
-}
-
-func verifyUpdate(dir, version, target, key string) error {
-	return verifyManifest(dir, "update-"+target+".json", version, target, key)
-}
-
-func verifyManifest(dir, manifestName, version, target, key string) error {
-	var manifest struct {
-		Version, URL, Signature string
-		Size                    int64
-	}
-	body, err := os.ReadFile(filepath.Join(dir, manifestName))
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		return err
-	}
-	name := "gopurr-" + version + "-" + target + ".tar.gz"
-	if manifest.Version != version || !strings.HasSuffix(manifest.URL, "/releases/download/v"+version+"/"+name) {
-		return errors.New("update manifest version or download URL does not match release")
-	}
-	archive, err := os.Open(filepath.Join(dir, name))
-	if err != nil {
-		return err
-	}
-	defer archive.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, archive)
-	if err != nil {
-		return err
-	}
-	public, err := base64.StdEncoding.DecodeString(key)
-	if err != nil || len(public) != ed25519.PublicKeySize {
-		return errors.New("invalid update public key")
-	}
-	signature, err := base64.StdEncoding.DecodeString(manifest.Signature)
-	if err != nil || size != manifest.Size || !ed25519.Verify(ed25519.PublicKey(public), hash.Sum(nil), signature) {
-		return errors.New("release update archive failed size or Ed25519 signature verification")
-	}
-	fmt.Printf("Verified %s update signature (%d bytes).\n", target, size)
-	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	if info.Size() == 0 {
-		return errors.New("empty artifact")
-	}
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	closeErr := out.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return buildNativeWindows(config, current, *output, *release, env)
 }

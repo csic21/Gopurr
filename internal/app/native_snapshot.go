@@ -417,9 +417,6 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 		if a.mgr != nil {
 			out["service"].(map[string]any)["needsUpdate"] = a.mgr.ServiceNeedsUpdate() || a.mgr.ServiceVersionSkew()
 		}
-		if a.softwareUpdates != nil {
-			out["update"] = nativeJSON(a.softwareUpdates.Snapshot())
-		}
 		active = ""
 		profilesRev := "profiles:nil"
 		if a.store == nil {

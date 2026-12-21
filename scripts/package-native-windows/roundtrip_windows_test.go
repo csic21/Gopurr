@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,8 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,9 +27,9 @@ import (
 	"gopurr/internal/securefs"
 )
 
-// Actual Win32 host + Rust bridge + backend. Every installation/data directory and
-// key is disposable; updates travel over loopback only. No OS proxy/TUN change
-// or user profile is permitted by the fixture.
+// Actual Win32 host + Rust bridge + backend. Every installation/data directory
+// and key is disposable; updates travel over loopback only. No OS proxy/TUN
+// change or user profile is permitted by the fixture.
 func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	source := os.Getenv("GOPURR_NATIVE_WINDOWS_TEST_APP")
 	if source == "" {
@@ -68,44 +65,11 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var offer atomic.Int32
-	var corrupt atomic.Bool
-	artifacts := filepath.Join(work, "artifacts")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name := filepath.Base(r.URL.Path)
-		if strings.HasPrefix(name, "update-") {
-			version := "0.0.1"
-			if name == nativeManifest && offer.Load() == 2 {
-				version = "0.0.2"
-			}
-			body, err := os.ReadFile(filepath.Join(artifacts, version, nativeManifest))
-			if err != nil {
-				http.Error(w, err.Error(), 500)
-				return
-			}
-			if corrupt.Load() {
-				var m manifest
-				_ = json.Unmarshal(body, &m)
-				m.Signature = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
-				body, _ = json.Marshal(m)
-			}
-			_, _ = w.Write(body)
-			return
-		}
-		for _, version := range []string{"0.0.1", "0.0.2"} {
-			path := filepath.Join(artifacts, version, name)
-			if _, err := os.Stat(path); err == nil {
-				http.ServeFile(w, r, path)
-				return
-			}
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
+	publicKey := base64.StdEncoding.EncodeToString(pub)
 	type fixtureConfig struct {
 		version string
 		app     string
@@ -116,54 +80,20 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		app := filepath.Join(work, "build-"+version)
 		copyFixtureTree(t, source, app)
 		var c config
-		c.Name, c.Slug, c.Version = "Gopurr", "gopurr", version
-		c.Updates.URL = server.URL
-		c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
+		c.Name, c.Version = "Gopurr", version
+		c.Updater.GitHub = "csic21/Gopurr"
+		c.Updater.PublicKey = publicKey
 		fixtures[i] = fixtureConfig{version: version, app: app, cfg: c}
 	}
-	installed := filepath.Join(work, "installed")
-	if err := os.MkdirAll(installed, 0700); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(installed, "Gopurr.exe")
-	if err := os.WriteFile(filepath.Join(installed, "Uninstall.exe"), []byte("legacy uninstaller to replace"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	sourcePath := filepath.Join(work, "legacy.go")
-	if err := os.WriteFile(sourcePath, []byte(windowsLegacyFixture), 0600); err != nil {
-		t.Fatal(err)
-	}
-	legacyFlags := "-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X gopurr/internal/update.feed=" + server.URL + "/update-windows-amd64.json -X gopurr/internal/update.publicKey=" + base64.StdEncoding.EncodeToString(pub)
-
-	goErrCh := make([]chan error, 2)
-	for i, fx := range fixtures {
-		ch := make(chan error, 1)
-		goErrCh[i] = ch
-		go func(f fixtureConfig, outCh chan<- error) {
-			flags := "-H=windowsgui -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageName=Gopurr -X github.com/egoist/mygo.packageIdentifier=io.github.gopurr.app -X github.com/egoist/mygo.packageVersion=" + f.version + " -X gopurr/internal/buildinfo.Version=" + f.version + " -X gopurr/internal/update.feed=" + feed(f.cfg) + " -X gopurr/internal/update.publicKey=" + f.cfg.Updates.PublicKey
-			outCh <- fixtureCommandErr(repo, nil, "go", "build", "-ldflags", flags, "-o", filepath.Join(f.app, "gopurr-desktop.exe"), ".")
-		}(fx, ch)
-	}
-	legacyErrCh := make(chan error, 1)
-	go func() {
-		legacyErrCh <- fixtureCommandErr(repo, nil, "go", "build", "-ldflags", legacyFlags, "-o", binary, sourcePath)
-	}()
 
 	cargoTarget := os.Getenv("CARGO_TARGET_DIR")
 	if cargoTarget == "" {
 		t.Fatal("CARGO_TARGET_DIR must use the workspace cache")
 	}
-	pkgErrCh := make([]chan error, 2)
-	for i, fx := range fixtures {
+	artifacts := filepath.Join(work, "artifacts")
+	for _, fx := range fixtures {
 		t.Logf("Building isolated Windows update fixture %s", fx.version)
-		if err := os.WriteFile(filepath.Join(fx.app, "tray-windows-light.ico"), []byte("tray light fixture"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(fx.app, "tray-windows-dark.ico"), []byte("tray dark fixture"), 0644); err != nil {
-			t.Fatal(err)
-		}
 		env := append(os.Environ(), "GOPURR_VERSION="+fx.version, "GOPURR_WINDOWS_ICON="+filepath.Join(fx.app, "Gopurr.ico"), "RUSTFLAGS=-C target-feature=+crt-static", "LIBCLANG_PATH=C:/Program Files/LLVM/bin")
-		// Reuse cached release dependency crates and skip optimization for fast fixture host binaries.
 		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "rustc", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--bin", "Gopurr", "--", "-C", "opt-level=0")
 		body, err := os.ReadFile(filepath.Join(cargoTarget, "release/Gopurr.exe"))
 		if err != nil {
@@ -172,91 +102,83 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(fx.app, "Gopurr.exe"), body, 0755); err != nil {
 			t.Fatal(err)
 		}
-		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: fx.version, UpdateFeed: feed(fx.cfg), UpdatePublicKey: fx.cfg.Updates.PublicKey, UpdateEnabled: true, DataDirectory: "Gopurr"}
+		flags := "-H=windowsgui -X gopurr/internal/buildinfo.Version=" + fx.version
+		fixtureCommand(t, repo, env, "go", "build", "-ldflags", flags, "-o", filepath.Join(fx.app, "gopurr-desktop.exe"), ".")
+		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: fx.version, DataDirectory: "Gopurr"}
 		body, _ = json.Marshal(m)
 		if err = os.WriteFile(filepath.Join(fx.app, "native-build.json"), body, 0644); err != nil {
 			t.Fatal(err)
 		}
-		ch := make(chan error, 1)
-		pkgErrCh[i] = ch
-		go func(f fixtureConfig, goCh <-chan error, outCh chan<- error) {
-			if err := <-goCh; err != nil {
-				outCh <- err
-				return
-			}
-			// Only the in-memory test config permits loopback. Production config
-			// parsing still requires HTTPS and the established production key.
-			if err := validate(f.app, f.cfg); err != nil {
-				outCh <- err
-				return
-			}
-			outCh <- packageDirectoryWithLevel(f.app, filepath.Join(artifacts, f.version), f.cfg, key, "", gzip.BestSpeed)
-		}(fx, goErrCh[i], ch)
-	}
-	var buildWG sync.WaitGroup
-	errs := make([]error, 3)
-	buildWG.Add(3)
-	go func() { defer buildWG.Done(); errs[0] = <-pkgErrCh[0] }()
-	go func() { defer buildWG.Done(); errs[1] = <-pkgErrCh[1] }()
-	go func() { defer buildWG.Done(); errs[2] = <-legacyErrCh }()
-	buildWG.Wait()
-	for _, err := range errs {
-		if err != nil {
+		var appID struct {
+			ID string `json:"id"`
+		}
+		if err = readJSON(filepath.Join(fx.app, "nsh/app.json"), &appID); err != nil {
 			t.Fatal(err)
 		}
+		update, _ := json.Marshal(updaterConfig{ID: appID.ID, Version: fx.version, Name: "Gopurr", GitHub: fx.cfg.Updater.GitHub, PublicKey: publicKey})
+		if err = os.MkdirAll(filepath.Join(fx.app, "nsh/assets"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(fx.app, "nsh/assets/nsh-updater.json"), update, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err = validate(fx.app, fx.cfg, true); err != nil {
+			t.Fatal(err)
+		}
+		if fx.version == "0.0.2" {
+			if err = packageDirectoryWithLevel(fx.app, filepath.Join(artifacts, fx.version), fx.cfg, gzip.BestSpeed); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+
+	installed := filepath.Join(work, "installed")
+	copyFixtureTree(t, fixtures[0].app, installed)
+	binary := filepath.Join(installed, "Gopurr.exe")
 	sessionPath := filepath.Join(work, "session.json")
-	old := exec.Command(binary, "--gopurr-home", home)
-	old.Env = append(os.Environ(), "PATH="+filepath.Join(os.Getenv("SystemRoot"), "System32"), "APPDATA="+fixtureAppData, "GOPURR_NATIVE_SESSION_OUTPUT="+sessionPath, "GOPURR_AUTOSTART=1", "GOPURR_TUN=0")
-	logFile, err := os.Create(filepath.Join(work, "host.log"))
+	env := append(os.Environ(), "PATH="+filepath.Join(os.Getenv("SystemRoot"), "System32"), "APPDATA="+fixtureAppData, "GOPURR_NATIVE_SESSION_OUTPUT="+sessionPath, "GOPURR_AUTOSTART=1", "GOPURR_TUN=0")
+	logPath := filepath.Join(work, "host.log")
+	logFile, err := os.Create(logPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
-	old.Stdout, old.Stderr = logFile, logFile
-	if err := old.Start(); err != nil {
-		t.Fatal(err)
+	startHost := func() *exec.Cmd {
+		cmd := exec.Command(binary, "--gopurr-home", home)
+		cmd.Env = env
+		cmd.Stdout, cmd.Stderr = logFile, logFile
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd
 	}
+	stopHost := func(cmd *exec.Cmd, session windowsSession) {
+		t.Helper()
+		if session.Socket != "" {
+			_, _ = session.request("host.shutdown", nil)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("NSH host exit: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			t.Fatal("NSH host did not exit after graceful shutdown")
+		}
+	}
+
+	old := startHost()
 	defer old.Process.Kill()
 	var session windowsSession
 	defer func() {
 		if latest, err := readWindowsSession(sessionPath); err == nil {
 			session = latest
-		}
-		if session.Socket != "" {
 			_, _ = session.request("host.shutdown", nil)
 		}
 	}()
-	defer func() {
-		if t.Failed() {
-			body, _ := os.ReadFile(filepath.Join(work, "host.log"))
-			t.Logf("updater log: %s", body)
-			failure, _ := os.ReadFile(filepath.Join(work, "session.error.log"))
-			t.Logf("native startup: %s", failure)
-			for _, name := range []string{"session.host.log", "session.backend.log"} {
-				body, _ := os.ReadFile(filepath.Join(work, name))
-				t.Logf("%s: %s", name, body)
-			}
-			body, _ = os.ReadFile(sessionPath)
-			t.Logf("last session: %s", body)
-			diagnostic, _ := session.request("host.events", nil)
-			t.Logf("last backend events: %s", diagnostic)
-			output, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq Gopurr.exe").CombinedOutput()
-			t.Logf("remaining frontends: %s", output)
-			output, _ = exec.Command("tasklist", "/FI", "IMAGENAME eq gopurr-desktop.exe").CombinedOutput()
-			t.Logf("remaining backends: %s", output)
-		}
-	}()
-	done := make(chan error, 1)
-	go func() { done <- old.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Minute):
-		t.Fatal("legacy updater did not exit")
-	}
 	waitWindows(t, 90*time.Second, func() bool {
 		s, err := readWindowsSession(sessionPath)
 		if err != nil {
@@ -270,44 +192,28 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		return false
 	})
 	assertWindowsData(t, session, home, seed)
-	installedUninstaller, err := os.ReadFile(filepath.Join(installed, "Uninstall.exe"))
-	expectedUninstaller, expectedErr := os.ReadFile(filepath.Join(source, "Uninstall.exe"))
-	if err != nil || expectedErr != nil || !bytes.Equal(installedUninstaller, expectedUninstaller) {
-		t.Fatal("old updater did not replace the legacy uninstaller with the graceful NSH uninstaller", err, expectedErr)
-	}
 	verifyWindowsAutoLaunch(t, session, binary)
 	verifyWindowsHostUI(t, session, repo)
-	t.Log("Old mygo updater installed the actual NSH host; private old-data snapshot and original credentials retained")
-	hostBefore, err := os.ReadFile(binary)
-	if err != nil {
-		t.Fatal(err)
+	assertFrontendModules(t, session.FrontendPID)
+	t.Log("Installed NSH 0.0.1 host retained legacy data and passed native UI checks")
+	stopHost(old, session)
+	session = windowsSession{}
+
+	archive := filepath.Join(artifacts, "0.0.2", "Gopurr-0.0.2-windows-x86_64.tar.gz")
+	fixtureCommand(t, repo, os.Environ(), "cargo", "+1.99.1", "run", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--example", "verify_update", "--", installed, archive)
+	output, err := exec.Command(binary, "--version").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(output)) != "Gopurr 0.0.2" {
+		t.Fatalf("official NSH updater did not install 0.0.2: %s %v", output, err)
 	}
-	beforeHash := sha256.Sum256(hostBefore)
-	offer.Store(2)
-	corrupt.Store(true)
-	windowsMust(t, session, "desktop.update.check", nil)
-	waitWindowsPhase(t, session, "available")
-	windowsMust(t, session, "desktop.update.install", nil)
-	waitWindows(t, 45*time.Second, func() bool {
-		body, err := session.request("desktop.snapshot", map[string]any{"page": "settings"})
-		var s struct{ Update struct{ Phase, Error string } }
-		_ = json.Unmarshal(body, &s)
-		return err == nil && s.Update.Phase == "available" && s.Update.Error != ""
-	})
-	unchanged, err := os.ReadFile(binary)
-	if err != nil || sha256.Sum256(unchanged) != beforeHash {
-		t.Fatal("bad signature changed installed frontend", err)
+	if _, err := os.Stat(filepath.Join(installed, "Uninstall.exe")); err != nil {
+		t.Fatal("updated installation lost its uninstaller")
 	}
-	corrupt.Store(false)
-	windowsMust(t, session, "desktop.update.check", nil)
-	waitWindowsPhase(t, session, "available")
-	windowsMust(t, session, "desktop.update.install", nil)
-	waitWindowsPhase(t, session, "ready")
-	previousPID := session.BackendPID
-	windowsMust(t, session, "desktop.update.restart", nil)
+
+	next := startHost()
+	defer next.Process.Kill()
 	waitWindows(t, 90*time.Second, func() bool {
 		s, err := readWindowsSession(sessionPath)
-		if err != nil || s.BackendPID == previousPID {
+		if err != nil {
 			return false
 		}
 		body, err := s.request("host.ping", nil)
@@ -319,67 +225,10 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	})
 	assertWindowsData(t, session, home, seed)
 	waitWindows(t, 20*time.Second, func() bool { return windowsHostVisible(session.FrontendPID) })
-	output, err := exec.Command(binary, "--version").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(output)) != "Gopurr 0.0.2" {
-		t.Fatalf("new Rust frontend was not installed: %s %v", output, err)
-	}
 	assertFrontendModules(t, session.FrontendPID)
-	windowsMust(t, session, "desktop.prefs.save", map[string]any{"prefs": map[string]any{"silentStart": true}})
-	windowsMust(t, session, "host.shutdown", nil)
-	waitWindows(t, 20*time.Second, func() bool { _, err := session.request("host.ping", nil); return err != nil })
-	previousPID = session.BackendPID
-	quiet := exec.Command(binary, "--autostart")
-	quiet.Env, quiet.Stdout, quiet.Stderr = old.Env, logFile, logFile
-	if err := quiet.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer quiet.Process.Kill()
-	waitWindows(t, 45*time.Second, func() bool {
-		s, err := readWindowsSession(sessionPath)
-		if err != nil || s.BackendPID == previousPID {
-			return false
-		}
-		if _, err = s.request("host.ping", nil); err != nil {
-			return false
-		}
-		session = s
-		return true
-	})
-	time.Sleep(time.Second)
-	if visible := appWindows(session.FrontendPID); len(visible) != 0 {
-		t.Fatalf("silent login launch displayed windows: %v", visible)
-	}
-	windowsMust(t, session, "host.activate", nil)
-	waitWindows(t, 10*time.Second, func() bool { return windowsHostVisible(session.FrontendPID) })
-	// Exercise the uninstaller delivered by the in-app update while the
-	// actual frontend/backend/core are alive, rather than a fresh install.
-	uninstallContext, uninstallCancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer uninstallCancel()
-	uninstall := exec.CommandContext(uninstallContext, filepath.Join(installed, "Uninstall.exe"), "/S")
-	uninstall.Env = old.Env
-	if output, err := uninstall.CombinedOutput(); err != nil {
-		t.Fatalf("updated NSH uninstaller: %s %v", output, err)
-	}
-	quietDone := make(chan error, 1)
-	go func() { quietDone <- quiet.Wait() }()
-	select {
-	case err := <-quietDone:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("silent-launch frontend did not exit gracefully")
-	}
-	waitWindows(t, 30*time.Second, func() bool { _, err := os.Stat(installed); return os.IsNotExist(err) })
-	for name, body := range seed {
-		preserved, err := os.ReadFile(filepath.Join(home, nativehost.DesktopMigration, name))
-		if err != nil || string(preserved) != body {
-			t.Fatalf("updated uninstaller changed original data snapshot: %s %v", name, err)
-		}
-	}
-	t.Log("Frontend login entry, silent launch, activation and updated graceful uninstaller passed; old data retained")
+	stopHost(next, session)
 	session = windowsSession{}
-	t.Log("NSH -> NSH passed: invalid signature refused, mapped EXE replaced, new Rust frontend relaunched and old data retained")
+	t.Log("NSH 0.0.1 -> 0.0.2 passed: archive installed by official nsh-updater, new host launched, old data retained")
 }
 
 type windowsSession struct {
@@ -442,15 +291,6 @@ func waitWindows(t *testing.T, timeout time.Duration, check func() bool) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatal("Windows NSH acceptance timed out")
-}
-func waitWindowsPhase(t *testing.T, s windowsSession, phase string) {
-	t.Helper()
-	waitWindows(t, 90*time.Second, func() bool {
-		body, err := s.request("desktop.snapshot", map[string]any{"page": "settings"})
-		var v struct{ Update struct{ Phase string } }
-		_ = json.Unmarshal(body, &v)
-		return err == nil && v.Update.Phase == phase
-	})
 }
 func assertWindowsData(t *testing.T, s windowsSession, home string, seed map[string]string) {
 	verifyWindowsCoreTraffic(t, s)
@@ -525,17 +365,6 @@ func copyFixtureTree(t *testing.T, source, dest string) {
 		t.Fatal(err)
 	}
 }
-
-const windowsLegacyFixture = `package main
-import("context";"fmt";"os";"time";"gopurr/internal/update")
-func main(){
- ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
- release,err:= (update.Native{}).Check(ctx)
- if err!=nil||release==nil{fmt.Fprintln(os.Stderr,"check",err);os.Exit(1)}
- if err=release.Install(ctx,nil);err!=nil{fmt.Fprintln(os.Stderr,"install",err);os.Exit(1)}
- if err:=update.Relaunch();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
-}`
-
 func fixtureMixedPort(t *testing.T) int {
 	t.Helper()
 	for i := 0; i < 128; i++ {

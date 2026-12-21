@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("manifest", ROOT / "scripts/prepare-android-manifest.py")
 manifest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(manifest)
-VERSION = json.loads((ROOT / "mygo.json").read_text())["version"]
+VERSION = json.loads((ROOT / "native/ui/nsh.json").read_text())["version"]
 SOURCE = ROOT / "native/android/AndroidManifest.xml"
 DEBUGGABLE = f"{{{manifest.ANDROID}}}debuggable"
 

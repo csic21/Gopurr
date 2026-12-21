@@ -14,15 +14,12 @@ if assets.exists():
     shutil.rmtree(assets)
 shutil.copytree(source / "assets", assets)
 # Only release builders with a pinned public key opt into self-update.
+app = json.loads(Path("native/ui/nsh.json").read_text())
+updater = app.get("updater", {})
 key = os.getenv("GOPURR_NSH_PUBLIC_KEY", "").strip()
 if key:
-    app = json.loads(Path("native/ui/nsh.json").read_text())
+    if key != updater.get("publicKey") or not updater.get("github"):
+        raise SystemExit("GOPURR_NSH_PUBLIC_KEY must match native/ui/nsh.json updater.publicKey")
     config = dict(id=app["id"], version=app["version"], name=app["name"],
-                  github="csic21/Gopurr", publicKey=key)
+                  github=updater["github"], publicKey=key)
     (assets / "nsh-updater.json").write_text(json.dumps(config))
-    # update-manifest reads the signing configuration beside its entry.
-    release = Path("bin/native/linux-release")
-    release.mkdir(parents=True, exist_ok=True)
-    app["updater"] = {"github": config["github"], "publicKey": key}
-    (release / "nsh.json").write_text(json.dumps(app))
-    shutil.copyfile("native/ui/Desktop.tsx", release / "Desktop.tsx")

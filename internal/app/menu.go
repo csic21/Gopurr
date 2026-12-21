@@ -116,13 +116,11 @@ func (it *MenuItem) siblings() []*MenuItem {
 }
 
 // ApplicationMenu is the macOS menu-bar description. The NSH host owns the
-// real menus; this remains the model for update placement tests.
+// real menus; this remains the model for menu placement tests.
 func (a *App) ApplicationMenu(openWindow func()) *Menu {
-	checkUpdates := a.checkUpdatesMenuItem(openWindow)
 	return NewMenu([]*MenuItem{
 		{Role: RoleAppMenu, Submenu: []*MenuItem{
 			{Role: RoleAbout},
-			checkUpdates,
 			Separator(),
 			{Role: RoleServices},
 			Separator(),
@@ -137,13 +135,4 @@ func (a *App) ApplicationMenu(openWindow func()) *Menu {
 		{Role: RoleViewMenu},
 		{Role: RoleWindowMenu},
 	})
-}
-
-func (a *App) checkUpdatesMenuItem(openWindow func()) *MenuItem {
-	return &MenuItem{ID: "check-updates", Label: tr("检查软件更新…"), Click: func(*MenuItem, *Window) {
-		a.initSoftwareUpdates()
-		a.page, a.settingsTab = "settings", 3
-		openWindow()
-		a.softwareUpdates.Check(true)
-	}}
 }

@@ -1,8 +1,0 @@
-{
-  "version": "0.6.135",
-  "notes": "Gopurr 0.6.135 在订阅更新后自动去掉策略组里已经不存在的节点。\n\n- 机场删除或改名节点后，策略组里残留的成员不再让整份配置无法应用。更新订阅或重新应用时会跳过这个成员，并清掉本地策略组修改中保存的同名引用。\n- 清掉之后策略组一个成员都没有时，仍会提示至少需要一个成员。\n- 在编辑器里新填入、当前配置中不存在的成员名称仍会拒绝保存。\n- 规则、链式代理和入站出口里的同名引用不会被改写，需要自行修改。\n",
-  "date": "2026-12-19T16:32:05Z",
-  "url": "https://github.com/csic21/Gopurr/releases/download/v0.6.135/gopurr-0.6.135-darwin-arm64.tar.gz",
-  "size": 71038670,
-  "signature": "EykSnDuKYJVL0Q/cAGU8gS7PrwYwly/sP/ZHff9toeSa++bZZ5WyqO6JGWALl8i4DNw6R1/t0J4rgNdfqPUAAg=="
-}

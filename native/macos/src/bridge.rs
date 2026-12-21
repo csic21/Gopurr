@@ -261,7 +261,7 @@ impl NativeBridge {
         });
     }
 
-    pub fn shutdown(&self) -> ShutdownOutcome {
+    pub fn shutdown(&self, relaunch: bool) -> ShutdownOutcome {
         let conn = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.shutting_down = true;
@@ -279,7 +279,7 @@ impl NativeBridge {
             &conn.socket,
             &conn.token,
             "host.shutdown",
-            &json!({}),
+            &json!({ "relaunch": relaunch }),
             Duration::from_secs(25),
             &conn.exited,
         );

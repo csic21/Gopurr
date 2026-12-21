@@ -89,7 +89,7 @@ Android 使用应用私有目录 `files/gopurr`；macOS 独立预览使用 `Appl
 
 手机源配置中的控制接口、额外入站、进程扫描、系统路由和后台地理数据更新由引擎剥离或覆盖。桌面保留原版完整配置能力和安全校验。对外只提供有版本号的窄接口；订阅摘要不返回 URL 凭据，失败导入或启用保留原配置。
 
-现有 `mygo.json` 更新公钥和 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 保持原样。macOS 正式发布生成 `update-appkit-darwin-arm64.json`（含 `minOS: "14.0"`）指向新 AppKit 签名整包；`update-darwin-arm64.json` 与 `update-native-darwin-arm64.json` 冻结在最后兼容 macOS 12/13 的 0.6.135 Catalyst 清单，避免旧客户端自动升级到无法启动的版本。0.6.136–0.6.138 的 AppKit 客户端需一次性手动安装 0.6.139 或更新版本的 DMG 以切换到新更新通道。后续更新均走整包验签和安装流程；NSH 模块签名不替代它。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
+更新公钥和仓库位于 `native/ui/nsh.json` 的 `updater`，私钥仍由 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 提供（发布任务映射为 `GOPURR_UPDATER_PRIVATE_KEY`）。三端正式包都内嵌 `nsh/assets/nsh-updater.json`，由 NSH 官方 `nsh/updater` 检查、下载、验签、替换并重启；发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧 mygo 更新清单与 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装 0.6.141 或更新的包才能接入新通道；macOS 12/13 上仍停留在 0.6.135 的用户不要手动安装要求 macOS 14 的新包。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
 
 ## 原生接口
 
@@ -152,12 +152,12 @@ Android 应用更新使用独立宿主方法 `android.update`、`android.update.
 
 Windows 10 1809 及以上 x64 使用 `Gopurr.exe` NSH 宿主与 `gopurr-desktop.exe` 后台。宿主内的 Rust bridge 直接启动后台并访问其私有认证 Unix socket；UI 进程不再加载 Go DLL。正式构建默认选择 NSH，并在发布前验收生产更新签名、实际宿主连续升级、旧数据、安装/卸载、核心流量、Wintun 和系统服务。
 
-原 `%APPDATA%\Gopurr` 数据原位保留，首次接管保存私有 `migration-nsh-v1` 快照。`update-windows-amd64.json` 与 `update-native-windows-amd64.json` 指向同一签名整包；包内同时提供新卸载器。现有正式版可直接应用内更新，程序身份、安装路径、协议和快捷方式沿用原值。
+原 `%APPDATA%\Gopurr` 数据原位保留，首次接管保存私有 `migration-nsh-v1` 快照。NSH 更新归档使用单一顶层 `Gopurr/` 目录，包内同时提供新卸载器；程序身份、安装路径、协议和快捷方式沿用原值。
 
 ```powershell
 go run ./scripts/release -platform windows/amd64
-# 正式签名由 MYGO_UPDATER_PRIVATE_KEY 显式提供：
+# 正式包启用 NSH updater 并输出 dist 归档（清单签名在 Release publish 任务）：
 go run ./scripts/release -platform windows/amd64 -release
 ```
 
-单独构建宿主可运行 `scripts/build-native-windows.ps1`，随后用 `scripts/package-native-windows.ps1` 生成完整安装与更新负载。`-native-windows=false` 只保留本地旧桌面对照构建，正式发布拒绝选择旧桌面。
+单独构建宿主可运行 `scripts/build-native-windows.ps1`，随后用 `scripts/package-native-windows.ps1` 生成完整安装与更新负载。

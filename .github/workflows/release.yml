@@ -22,16 +22,12 @@ jobs:
     uses: ./.github/workflows/linux.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
-    secrets:
-      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
 
   windows-nsh:
     uses: ./.github/workflows/windows-nsh.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       release: true
-    secrets:
-      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
 
   android:
     uses: ./.github/workflows/android.yml
@@ -153,23 +149,24 @@ jobs:
             GOBIN="$PWD/.cache/go/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           fi
           "$exe" ./...
-      - name: Build installer and signed update
+      - name: Build app, DMG and NSH update archive
         env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           PLATFORM: ${{ matrix.platform }}
         shell: bash
         run: go run ./scripts/release -release -version "$RELEASE_TAG" -platform "$PLATFORM"
-      - name: Verify native macOS migration and subsequent update
+      - name: Verify official NSH updater installs the release archive
         if: runner.os == 'macOS'
-        env:
-          CGO_ENABLED: '1'
-          GOPURR_NATIVE_PACKAGE_TEST_APP: ${{ github.workspace }}/bin/darwin-arm64/Gopurr.app
-        run: go test -v ./scripts/package-native-update -run '^TestNativeDesktopMigrationRoundtrip$' -count=1 -timeout=12m
-      - name: Verify signed update from a disposable old app
-        env:
-          TARGET: ${{ matrix.target }}
         shell: bash
-        run: go run ./scripts/verify-update -artifacts "dist/$TARGET"
+        run: |
+          version="${RELEASE_TAG#v}"
+          work="$(mktemp -d)"
+          ditto "bin/darwin-arm64/Gopurr.app" "$work/Gopurr.app"
+          CARGO_TARGET_DIR="$CARGO_TARGET_DIR" cargo run --locked --release \
+            --manifest-path native/macos/Cargo.toml --example verify_update -- \
+            "$work/Gopurr.app" "dist/darwin-arm64/Gopurr-${version}-macos-aarch64.tar.gz"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Gopurr.app/Contents/Info.plist")" = "$version"
+          grep -q "\"version\": \"${version}\"" "$work/Gopurr.app/Contents/Resources/nsh/assets/nsh-updater.json"
+          /usr/bin/codesign --verify --deep --strict "$work/Gopurr.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ matrix.target }}
@@ -187,6 +184,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      GOPURR_UPDATER_PRIVATE_KEY: ${{ secrets.GOPURR_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -197,30 +195,31 @@ jobs:
             /*
             !/docs/*.png
             !/native/ui/screenshots/
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - name: Bootstrap pinned NSH CLI for manifest signing
+        env:
+          NSH_BOOTSTRAP_EMBEDS: none
+        run: bash scripts/bootstrap-nsh.sh
       - name: Assemble complete release
         working-directory: dist
         shell: bash
         run: |
-          test -s "gopurr-${RELEASE_TAG#v}-arm64.dmg"
-          test -s "gopurr-${RELEASE_TAG#v}-darwin-arm64.tar.gz"
-          test -s "Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz"
-          test -s "gopurr-setup-${RELEASE_TAG#v}-amd64.exe"
-          test -s "gopurr-${RELEASE_TAG#v}-android-arm64-v8a.apk"
-          test -s latest.json
-          test -s latest.json.sig
-          jq -e --arg version "${RELEASE_TAG#v}" '.version == $version' latest.json
-          digest=$(jq -er '.platforms["linux-x86_64"].sha256' latest.json)
-          echo "$digest  Gopurr-${RELEASE_TAG#v}-linux-x86_64.tar.gz" | sha256sum --check
-          test -s update-darwin-arm64.json
-          test -s update-windows-amd64.json
-          test -s update-native-darwin-arm64.json
-          test -s update-native-windows-amd64.json
-          test -s update-appkit-darwin-arm64.json
+          version="${RELEASE_TAG#v}"
+          test -s "gopurr-${version}-arm64.dmg"
+          test -s "Gopurr-${version}-macos-aarch64.tar.gz"
+          test -s "Gopurr-${version}-windows-x86_64.tar.gz"
+          test -s "Gopurr-${version}-linux-x86_64.tar.gz"
+          test -s "gopurr-setup-${version}-amd64.exe"
+          test -s "gopurr-${version}-android-arm64-v8a.apk"
+          jq -e --arg version "$version" '.version == $version' ../native/ui/nsh.json
           python3 ../scripts/package-android-update.py \
             --tag "$RELEASE_TAG" \
             --version-code "$((1000000 + GITHUB_RUN_NUMBER))" \
@@ -229,10 +228,29 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --out update-android.json
           test -s update-android.json
-          jq -e --arg version "${RELEASE_TAG#v}" '.version == $version and .minOS == "14.0"' update-appkit-darwin-arm64.json
-          cmp -s update-darwin-arm64.json update-native-darwin-arm64.json
-          cmp -s update-native-darwin-arm64.json ../scripts/package-native-update/legacy-update-native-darwin-arm64.json
-          cmp -s update-windows-amd64.json update-native-windows-amd64.json
+          python3 - <<'PY' > "$RUNNER_TEMP/update.seed"
+          import base64, json, os
+          nsh = json.load(open("../native/ui/nsh.json"))
+          public = base64.b64decode(nsh["updater"]["publicKey"])
+          raw = base64.b64decode(os.environ["GOPURR_UPDATER_PRIVATE_KEY"].strip())
+          if len(raw) != 64 or raw[32:] != public:
+              raise SystemExit("GOPURR_UPDATER_PRIVATE_KEY does not match native/ui/nsh.json updater.publicKey")
+          print(base64.b64encode(raw[:32]).decode())
+          PY
+          trap 'rm -f "$RUNNER_TEMP/update.seed"' EXIT
+          ../.cache/nsh/nsh/bin/nsh update-manifest \
+            --entry ../native/ui/Desktop.tsx \
+            --notes ../docs/release-notes.md \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}" \
+            --key "$RUNNER_TEMP/update.seed" \
+            --out . \
+            "Gopurr-${version}-macos-aarch64.tar.gz" \
+            "Gopurr-${version}-windows-x86_64.tar.gz" \
+            "Gopurr-${version}-linux-x86_64.tar.gz"
+          rm -f "$RUNNER_TEMP/update.seed"
+          test -s latest.json
+          test -s latest.json.sig
+          (cd .. && go run ./scripts/verify-update -manifest dist/latest.json -sig dist/latest.json.sig -dir dist -config native/ui/nsh.json -version "${RELEASE_TAG#v}")
           sha256sum -- *.dmg *.exe *.apk *.tar.gz *.json latest.json.sig > SHA256SUMS
       - name: Publish after all platforms succeed
         shell: bash

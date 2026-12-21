@@ -257,7 +257,6 @@ func (a *App) settingsPage(c *ui.Context) {
 					})
 				})
 				a.backupSettings(c)
-				a.softwareUpdateSettings(c)
 				settingsGroup(c, tr("配置与维护"), func() {
 					settingsRow(c, tr("当前配置"), a.configSource(), func() {
 						softButton(c, tr("查看运行配置…")).OnClick(a.openRawConfig)

@@ -119,6 +119,26 @@ pub fn has_fresh_relaunch_show(home_dir: &Path) -> bool {
     age <= RELAUNCH_SHOW_TTL
 }
 
+/// Records that the next host launch belongs to an explicit update restart.
+/// The Go backend consumes this marker to show the window even under silent
+/// start, matching `internal/nativehost.MarkRelaunchShow`.
+pub fn mark_relaunch_show(home_dir: &Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let path = home_dir.join(RELAUNCH_SHOW_FILE);
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
+    file.write_all(b"1\n")
+}
+
 pub fn resolve_launch_config() -> Result<LaunchConfig, String> {
     let exe_path = env::current_exe()
         .and_then(|p| p.canonicalize().or(Ok(p)))

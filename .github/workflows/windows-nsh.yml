@@ -9,9 +9,6 @@ on:
       release:
         type: boolean
         default: false
-    secrets:
-      MYGO_UPDATER_PRIVATE_KEY:
-        required: true
   pull_request:
     paths:
       - 'native/**'
@@ -103,15 +100,14 @@ jobs:
         run: |
           go run ./scripts/release -platform windows/amd64 -out bin/native
           if ($LASTEXITCODE) { throw 'Default Windows release builder failed' }
-      - name: Build the signed production Windows release package
+      - name: Build the production Windows release package
         if: ${{ inputs.release }}
         shell: pwsh
         env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           WINDOWS_RELEASE_TAG: ${{ inputs.tag }}
         run: |
           go run ./scripts/release -release -version "$env:WINDOWS_RELEASE_TAG" -platform windows/amd64 -out bin/native
-          if ($LASTEXITCODE) { throw 'Signed Windows release builder failed' }
+          if ($LASTEXITCODE) { throw 'Windows release builder failed' }
       - name: Verify the native Windows bridge payload
         shell: pwsh
         run: |
@@ -324,7 +320,7 @@ jobs:
       - name: Verify installed migration, protocols and graceful uninstall
         shell: pwsh
         run: |
-          $config = Get-Content mygo.json -Raw | ConvertFrom-Json
+          $config = Get-Content native/ui/nsh.json -Raw | ConvertFrom-Json
           ./scripts/test-native-windows-installer.ps1 -Installer "dist/windows-amd64/gopurr-setup-$($config.version)-amd64.exe"
       - name: Verify real core, Wintun, service and proxy recovery
         env:
@@ -335,27 +331,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native backend real-core smoke failed' }
           go run ./scripts/smoke-windows -binary bin/native/windows-amd64/gopurr-desktop.exe
           if ($LASTEXITCODE) { throw 'Native backend service/Wintun/proxy smoke failed' }
-      - name: Verify production-signed legacy to NSH update (release)
-        if: ${{ inputs.release }}
-        env:
-          CGO_ENABLED: '0'
-        shell: pwsh
-        run: |
-          go run ./scripts/verify-update -artifacts dist/windows-amd64
-          if ($LASTEXITCODE) { throw 'Production-key legacy update verification failed' }
-      - name: Verify production-signed legacy to NSH update (PR/dispatch)
-        if: ${{ !inputs.release }}
-        env:
-          CGO_ENABLED: '0'
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        shell: pwsh
-        run: |
-          if (-not $env:MYGO_UPDATER_PRIVATE_KEY) { throw 'Production signing secret is required for Windows acceptance' }
-          go run ./scripts/package-native-windows -app bin/native/windows-amd64 -out dist/native-windows-amd64 -sign -key-env MYGO_UPDATER_PRIVATE_KEY -notes docs/release-notes.md
-          if ($LASTEXITCODE) { throw 'Production signing failed' }
-          go run ./scripts/verify-update -artifacts dist/native-windows-amd64
-          if ($LASTEXITCODE) { throw 'Production-key legacy update verification failed' }
-
   verify-roundtrip:
     needs: [build]
     runs-on: windows-latest

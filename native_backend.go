@@ -35,7 +35,6 @@ import (
 	"gopurr/internal/securefs"
 	"gopurr/internal/shell"
 	"gopurr/internal/shortcuts"
-	"gopurr/internal/update"
 )
 
 // applyBackendMemoryLimit bounds the Go heap so long-running backends return
@@ -134,7 +133,6 @@ func runNativeBackend(args []string) error {
 	a.SetNativeShowWindowOnLaunch(showWindowOnLaunch)
 	a.NativeSetAutoLaunchHandler(func(enabled bool) error { return autostart.SetExecutable(enabled, *frontend) })
 	app.ConfigureLanguages(a.Prefs())
-	update.ConfigureHTTPClient(a.UpdateProxyURL)
 	events := &nativehost.Events{}
 	// The frontend process lives for the whole session and owns the window
 	// and the menu-bar tray; lightweight mode only releases its view. The
@@ -238,9 +236,6 @@ func runNativeBackend(args []string) error {
 				app.RunOnMain(func() {
 					log.Printf("native frontend exited; finishing shutdown (relaunch=%v)", relaunch)
 					cleanupSession()
-					if relaunch {
-						nativeRelaunch(*frontend, *home)
-					}
 					stop()
 				})
 			}()
@@ -363,6 +358,15 @@ func runNativeBackend(args []string) error {
 			}
 			return events.Since(p.After), nil
 		case "host.shutdown":
+			var p struct {
+				Relaunch bool `json:"relaunch"`
+			}
+			if len(params) > 0 && string(params) != "null" {
+				if err := json.Unmarshal(params, &p); err != nil {
+					return nil, err
+				}
+			}
+			a.SetRelaunchIntent(p.Relaunch)
 			if err := shutdown(ctx); err != nil {
 				return nil, err
 			}

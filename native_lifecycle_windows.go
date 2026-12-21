@@ -3,12 +3,9 @@
 package main
 
 import (
-	"log"
 	"os"
-	"strconv"
 
 	"golang.org/x/sys/windows"
-	"gopurr/internal/update"
 )
 
 func nativeParentAlive(pid int) bool {
@@ -22,12 +19,4 @@ func nativeParentAlive(pid int) bool {
 	defer windows.CloseHandle(h)
 	state, err := windows.WaitForSingleObject(h, 0)
 	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
-}
-
-// Windows replaces files in the installation directory while they are mapped.
-// Start the new frontend and let it wait until this helper exits.
-func nativeRelaunch(frontend, home string) {
-	if err := update.ActivateRelaunch(frontend, "--gopurr-home", home, "--wait-for-process", strconv.Itoa(os.Getpid())); err != nil {
-		log.Printf("native relaunch: %v", err)
-	}
 }

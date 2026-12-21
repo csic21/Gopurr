@@ -1,25 +1,18 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 )
-
-const nativeManifest = "update-appkit-darwin-arm64.json"
 
 // The production macOS entry point ships the complete native AppKit Rust host
 // plus its desktop backend. Windows retains its existing packaging path.
 func buildNativeMac(config map[string]any, version, output string, release, skipDMG bool, env []string) error {
-	if release && os.Getenv("MYGO_UPDATER_PRIVATE_KEY") == "" {
-		return errors.New("native macOS release requires MYGO_UPDATER_PRIVATE_KEY")
-	}
 	if release {
 		refresh := exec.Command("go", "run", "./scripts/update-geodata")
 		refresh.Env, refresh.Stdout, refresh.Stderr = env, os.Stdout, os.Stderr
@@ -27,16 +20,16 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 			return fmt.Errorf("refresh bundled geodata: %w", err)
 		}
 	}
-	updates, _ := config["updates"].(map[string]any)
-	publicKey, _ := updates["publicKey"].(string)
-	feed := nativeFeed(updates)
 	stage, err := filepath.Abs(filepath.Join(output, "darwin-arm64"))
 	if err != nil {
 		return err
 	}
 	app := filepath.Join(stage, "Gopurr.app")
 	build := exec.Command("bash", "scripts/build-native-macos.sh")
-	build.Env = append(env, "GOPURR_NATIVE_DISTRIBUTION=1", "GOPURR_NATIVE_APP_PATH="+app, "GOPURR_NATIVE_UPDATE_FEED="+feed)
+	build.Env = append(env, "GOPURR_NATIVE_DISTRIBUTION=1", "GOPURR_NATIVE_APP_PATH="+app)
+	if release {
+		build.Env = append(build.Env, "GOPURR_NATIVE_UPDATES=1")
+	}
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err = build.Run(); err != nil {
 		return err
@@ -49,7 +42,7 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 	}
 	destination := filepath.Join("dist", "darwin-arm64")
 	dmgPath := filepath.Join(stage, "gopurr-"+version+"-arm64.dmg")
-	pack := exec.Command("go", "run", "./scripts/package-native-update", "-production", "-app", app, "-out", destination, "-sign", "-key-env", "MYGO_UPDATER_PRIVATE_KEY", "-notes", "docs/release-notes.md")
+	pack := exec.Command("go", "run", "./scripts/package-native-update", "-production", "-app", app, "-out", destination)
 	pack.Env, pack.Stdout, pack.Stderr = env, os.Stdout, os.Stderr
 	var dmgErr, packErr error
 	var wg sync.WaitGroup
@@ -72,31 +65,9 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 	if packErr != nil {
 		return packErr
 	}
-	if err = verifyManifest(destination, nativeManifest, version, "darwin-arm64", publicKey); err != nil {
-		return err
-	}
-	native, err := os.ReadFile(filepath.Join(destination, nativeManifest))
-	if err != nil {
-		return err
-	}
-	var nativeDoc struct {
-		MinOS string `json:"minOS"`
-	}
-	if err = json.Unmarshal(native, &nativeDoc); err != nil || nativeDoc.MinOS != "14.0" {
-		return errors.New("native macOS update manifest must declare minOS 14.0")
-	}
-	frozen, err := os.ReadFile("scripts/package-native-update/legacy-update-native-darwin-arm64.json")
-	if err != nil {
-		return err
-	}
-	for _, name := range []string{"update-darwin-arm64.json", "update-native-darwin-arm64.json"} {
-		legacy, readErr := os.ReadFile(filepath.Join(destination, name))
-		if readErr != nil {
-			return readErr
-		}
-		if !bytes.Equal(legacy, frozen) {
-			return fmt.Errorf("%s must stay frozen at the last macOS 12/13-compatible release", name)
-		}
+	archive := filepath.Join(destination, "Gopurr-"+version+"-macos-aarch64.tar.gz")
+	if info, statErr := os.Stat(archive); statErr != nil || info.Size() == 0 {
+		return errors.New("macOS NSH update archive was not created")
 	}
 	if !skipDMG {
 		return copyFile(dmgPath, filepath.Join(destination, "gopurr-"+version+"-arm64.dmg"))
@@ -104,16 +75,29 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 	return nil
 }
 
-func nativeFeed(updates map[string]any) string {
-	if base, _ := updates["url"].(string); base != "" {
-		return strings.TrimRight(base, "/") + "/" + nativeManifest
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	repo, _ := updates["github"].(string)
-	prefix, _ := updates["tagPrefix"].(string)
-	if prefix != "" && prefix != "v" {
-		return "https://github.com/" + repo + "/releases/download/" + prefix + "{version}/" + nativeManifest
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
 	}
-	return "https://github.com/" + repo + "/releases/latest/download/" + nativeManifest
+	if info.Size() == 0 {
+		return errors.New("empty artifact")
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
 }
 
 func nativeDMG(app, output string) error {

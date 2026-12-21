@@ -1,16 +1,13 @@
-// package-native-windows validates an existing NSH installation and signs the
-// complete directory with the existing Ed25519 updater trust. No key files,
-// installation, release uploads or production feed changes are performed.
+// package-native-windows validates an existing NSH Windows installation and
+// builds the official NSH whole-app update archive. No key files, installation,
+// release uploads or production feed changes are performed.
 package main
 
 import (
 	"archive/tar"
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/pe"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -18,37 +15,33 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"github.com/klauspost/compress/gzip"
 )
 
 const target = "windows-amd64"
-const nativeManifest = "update-native-" + target + ".json"
+const updatePlatform = "windows-x86_64"
 
 type config struct {
-	Name, Slug, Version string
-	Updates             struct{ PublicKey, GitHub, URL, TagPrefix string }
+	Name, Version string
+	Updater       struct{ GitHub, PublicKey string }
 }
 type marker struct {
-	Schema                                                                     int
-	UI, Backend, Platform, Version, UpdateFeed, UpdatePublicKey, DataDirectory string
-	UpdateEnabled                                                              bool
+	Schema                                        int
+	UI, Backend, Platform, Version, DataDirectory string
 }
-type manifest struct {
+type updaterConfig struct {
+	ID        string `json:"id"`
 	Version   string `json:"version"`
-	Notes     string `json:"notes,omitempty"`
-	Date      string `json:"date"`
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	Signature string `json:"signature"`
+	Name      string `json:"name"`
+	GitHub    string `json:"github"`
+	PublicKey string `json:"publicKey"`
 }
 
 func main() {
@@ -60,11 +53,9 @@ func main() {
 func run(args []string) error {
 	flags := flag.NewFlagSet("package-native-windows", flag.ContinueOnError)
 	app := flags.String("app", "", "existing NSH Windows installation directory")
-	out := flags.String("out", "dist/native-windows-amd64", "new artifact directory")
-	configPath := flags.String("config", "mygo.json", "existing version and update trust")
-	sign := flags.Bool("sign", false, "explicitly sign a complete update")
-	keyEnv := flags.String("key-env", "", "explicit Ed25519 private-key environment variable")
-	notes := flags.String("notes", "", "optional release notes file")
+	out := flags.String("out", "dist/windows-amd64", "new artifact directory")
+	configPath := flags.String("config", "native/ui/nsh.json", "release version and updater trust")
+	release := flags.Bool("release", false, "write the complete NSH update archive")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -72,30 +63,11 @@ func run(args []string) error {
 	if err := readJSON(*configPath, &c); err != nil {
 		return err
 	}
-	if !regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`).MatchString(c.Version) {
-		return errors.New("invalid release version")
-	}
-	if c.Name != "Gopurr" || c.Slug != "gopurr" {
+	if c.Name != "Gopurr" {
 		return errors.New("preserve the established desktop identity")
 	}
-	if c.Updates.TagPrefix == "" {
-		c.Updates.TagPrefix = "v"
-	}
-	if (c.Updates.GitHub == "") == (c.Updates.URL == "") {
-		return errors.New("exactly one update source is required")
-	}
-	if c.Updates.GitHub != "" && !regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(c.Updates.GitHub) {
-		return errors.New("invalid update repository")
-	}
-	if c.Updates.URL != "" {
-		u, err := url.Parse(c.Updates.URL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("update directory must use HTTPS")
-		}
-	}
-	public, err := base64.StdEncoding.DecodeString(c.Updates.PublicKey)
-	if err != nil || len(public) != ed25519.PublicKeySize {
-		return errors.New("invalid existing update public key")
+	if !regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`).MatchString(c.Version) {
+		return errors.New("invalid release version")
 	}
 	if *app == "" {
 		return errors.New("an existing NSH installation is required")
@@ -104,26 +76,12 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err = validate(root, c); err != nil {
+	if err = validate(root, c, *release); err != nil {
 		return err
 	}
-	if !*sign {
+	if !*release {
 		fmt.Println("Validated NSH Windows host, backend, data identity and update trust.")
 		return nil
-	}
-	if *keyEnv == "" {
-		return errors.New("signing requires an explicit -key-env")
-	}
-	key, err := signingKey(os.Getenv(*keyEnv), c.Updates.PublicKey)
-	if err != nil {
-		return err
-	}
-	var releaseNotes []byte
-	if *notes != "" {
-		releaseNotes, err = os.ReadFile(*notes)
-		if err != nil {
-			return err
-		}
 	}
 	destination, err := filepath.Abs(*out)
 	if err != nil {
@@ -133,7 +91,7 @@ func run(args []string) error {
 	if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return errors.New("output cannot be inside the installation")
 	}
-	return packageDirectory(root, destination, c, key, string(releaseNotes))
+	return packageDirectory(root, destination, c)
 }
 func readJSON(path string, value any) error {
 	b, err := os.ReadFile(path)
@@ -142,28 +100,10 @@ func readJSON(path string, value any) error {
 	}
 	return json.Unmarshal(b, value)
 }
-func feed(c config) string {
-	if c.Updates.URL != "" {
-		return strings.TrimRight(c.Updates.URL, "/") + "/" + nativeManifest
-	}
-	base := "https://github.com/" + c.Updates.GitHub + "/releases/"
-	if c.Updates.TagPrefix != "v" {
-		return base + "download/" + url.PathEscape(c.Updates.TagPrefix) + "{version}/" + nativeManifest
-	}
-	return base + "latest/download/" + nativeManifest
+func archiveName(version string) string {
+	return "Gopurr-" + version + "-" + updatePlatform + ".tar.gz"
 }
-func signingKey(value, public string) (ed25519.PrivateKey, error) {
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
-	if err != nil || len(b) != ed25519.PrivateKeySize {
-		return nil, errors.New("explicit environment must contain a base64 64-byte Ed25519 private key")
-	}
-	key := ed25519.PrivateKey(b)
-	if !key.Equal(ed25519.NewKeyFromSeed(key.Seed())) || base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) != public {
-		return nil, errors.New("signing key does not match existing update trust")
-	}
-	return key, nil
-}
-func validate(root string, c config) error {
+func validate(root string, c config, release bool) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -225,8 +165,8 @@ func validate(root string, c config) error {
 	if err := readJSON(filepath.Join(root, "native-build.json"), &m); err != nil {
 		return err
 	}
-	if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" || !m.UpdateEnabled || m.UpdateFeed != feed(c) || m.UpdatePublicKey != c.Updates.PublicKey {
-		return errors.New("NSH build marker does not preserve release identity and trust")
+	if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" {
+		return errors.New("NSH build marker does not preserve release identity")
 	}
 	var app struct {
 		ID string `json:"id"`
@@ -236,6 +176,16 @@ func validate(root string, c config) error {
 	}
 	if app.ID != "io.github.gopurr.nsh.preview" {
 		return errors.New("unexpected desktop NSH bundle identity")
+	}
+	if release {
+		var update updaterConfig
+		if err := readJSON(filepath.Join(root, "nsh/assets/nsh-updater.json"), &update); err != nil {
+			return fmt.Errorf("read signed NSH updater configuration: %w", err)
+		}
+		if update.ID != app.ID || update.Version != c.Version || update.Name != "Gopurr" ||
+			update.GitHub != c.Updater.GitHub || update.PublicKey != c.Updater.PublicKey || update.PublicKey == "" {
+			return errors.New("NSH updater configuration does not match the release identity and trust")
+		}
 	}
 	bi, err := buildinfo.ReadFile(filepath.Join(root, "gopurr-desktop.exe"))
 	if err != nil {
@@ -252,10 +202,8 @@ func validate(root string, c config) error {
 	if err != nil {
 		return err
 	}
-	for _, pair := range [][2]string{{"github.com/egoist/mygo.production", "1"}, {"gopurr/internal/update.feed", feed(c)}, {"gopurr/internal/update.publicKey", c.Updates.PublicKey}, {"github.com/egoist/mygo.packageIdentifier", "io.github.gopurr.app"}, {"github.com/egoist/mygo.packageVersion", c.Version}, {"gopurr/internal/buildinfo.Version", c.Version}} {
-		if symbols[pair[0]] != pair[1] {
-			return fmt.Errorf("missing trusted helper linker setting %s", pair[0])
-		}
+	if symbols["gopurr/internal/buildinfo.Version"] != c.Version {
+		return errors.New("missing trusted helper version linker setting")
 	}
 	return nil
 }
@@ -300,34 +248,45 @@ func linkSymbols(input string) (map[string]string, error) {
 	}
 	return symbols, nil
 }
-func packageDirectory(root, out string, c config, key ed25519.PrivateKey, notes string) error {
-	return packageDirectoryWithLevel(root, out, c, key, notes, gzip.DefaultCompression)
+func packageDirectory(root, out string, c config) error {
+	return packageDirectoryWithLevel(root, out, c, gzip.DefaultCompression)
 }
-func packageDirectoryWithLevel(root, out string, c config, key ed25519.PrivateKey, notes string, level int) error {
+func packageDirectoryWithLevel(root, out string, c config, level int) error {
 	if level == 0 {
 		level = gzip.DefaultCompression
 	}
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
 	}
-	name := "gopurr-" + c.Version + "-" + target + ".tar.gz"
-	for _, name := range []string{name, nativeManifest, "update-" + target + ".json"} {
-		if _, err := os.Lstat(filepath.Join(out, name)); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("refusing to overwrite %s", name)
-		}
+	name := archiveName(c.Version)
+	if _, err := os.Lstat(filepath.Join(out, name)); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("refusing to overwrite %s", name)
 	}
 	file, err := os.CreateTemp(out, ".native-windows-*.tar.gz")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	hash := sha256.New()
-	gzipWriter, err := gzip.NewWriterLevel(io.MultiWriter(file, hash), level)
+	gzipWriter, err := gzip.NewWriterLevel(file, level)
 	if err != nil {
 		_ = file.Close()
 		return err
 	}
 	tw := tar.NewWriter(gzipWriter)
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	rootHeader, err := tar.FileInfoHeader(rootInfo, "")
+	if err != nil {
+		return err
+	}
+	rootHeader.Name = "Gopurr/"
+	rootHeader.Uid, rootHeader.Gid = 0, 0
+	rootHeader.Uname, rootHeader.Gname = "", ""
+	if err = tw.WriteHeader(rootHeader); err != nil {
+		return err
+	}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -350,7 +309,10 @@ func packageDirectoryWithLevel(root, out string, c config, key ed25519.PrivateKe
 		if err != nil {
 			return err
 		}
-		header.Name = filepath.ToSlash(relative)
+		header.Name = "Gopurr/" + filepath.ToSlash(relative)
+		if info.IsDir() {
+			header.Name += "/"
+		}
 		header.Uid, header.Gid = 0, 0
 		header.Uname, header.Gname = "", ""
 		if err = tw.WriteHeader(header); err != nil {
@@ -385,25 +347,10 @@ func packageDirectoryWithLevel(root, out string, c config, key ed25519.PrivateKe
 	if info.Size() <= 0 || info.Size() > 1<<30 {
 		return errors.New("invalid update archive size")
 	}
-	archiveURL := strings.TrimRight(c.Updates.URL, "/") + "/" + name
-	if c.Updates.GitHub != "" {
-		archiveURL = "https://github.com/" + c.Updates.GitHub + "/releases/download/" + url.PathEscape(c.Updates.TagPrefix+c.Version) + "/" + name
-	}
-	m := manifest{Version: c.Version, Notes: notes, Date: time.Now().UTC().Format(time.RFC3339), URL: archiveURL, Size: info.Size(), Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, hash.Sum(nil)))}
-	encoded, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	encoded = append(encoded, '\n')
 	if err = os.Rename(file.Name(), filepath.Join(out, name)); err != nil {
 		return err
 	}
-	for _, name := range []string{nativeManifest, "update-" + target + ".json"} {
-		if err = os.WriteFile(filepath.Join(out, name), encoded, 0644); err != nil {
-			return err
-		}
-	}
-	fmt.Printf("Signed complete NSH Windows update (%d bytes); legacy and native feeds are identical.\n", info.Size())
+	fmt.Printf("Wrote NSH Windows update archive (%d bytes): %s\n", info.Size(), name)
 	return nil
 }
 

@@ -1,14 +1,13 @@
-// Command package-native-update validates and optionally signs an existing NSH
-// desktop bundle. It never builds, installs, uploads, or reads a key file.
+// Command package-native-update validates an NSH macOS application bundle and
+// writes the complete archive consumed by the official NSH updater. It never
+// builds, installs, uploads, or reads a signing key.
 package main
 
 import (
 	"archive/tar"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/macho"
-	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -17,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,46 +24,38 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/klauspost/compress/gzip"
 )
 
-const manifestName = "update-appkit-darwin-arm64.json"
-const legacyManifestName = "update-native-darwin-arm64.json"
-const maxArchive = 1 << 30 // mygo internal/update.MaxArchiveSize
-
-//go:embed legacy-update-native-darwin-arm64.json
-var legacyManifest []byte
+const updatePlatform = "macos-aarch64"
+const maxArchive = 1 << 30
 
 type config struct {
-	Name, Slug, Version string
-	Updates             struct{ PublicKey, GitHub, TagPrefix, URL string }
-}
-type manifest struct {
-	Version   string `json:"version"`
-	Notes     string `json:"notes,omitempty"`
-	Date      string `json:"date,omitempty"`
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	Signature string `json:"signature"`
-	MinOS     string `json:"minOS,omitempty"`
+	Name, Version string
+	Updater       struct {
+		GitHub    string `json:"github"`
+		PublicKey string `json:"publicKey"`
+	} `json:"updater"`
 }
 type nativeBuild struct {
-	Schema          int    `json:"schema"`
-	UI              string `json:"ui"`
-	Backend         string `json:"backend"`
-	Version         string `json:"version"`
-	UpdateFeed      string `json:"updateFeed"`
-	UpdatePublicKey string `json:"updatePublicKey"`
-	UpdateEnabled   bool   `json:"updateEnabled"`
-	DataDirectory   string `json:"dataDirectory,omitempty"`
+	Schema        int    `json:"schema"`
+	UI            string `json:"ui"`
+	Backend       string `json:"backend"`
+	Version       string `json:"version"`
+	DataDirectory string `json:"dataDirectory,omitempty"`
+}
+type updaterConfig struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Name      string `json:"name"`
+	GitHub    string `json:"github"`
+	PublicKey string `json:"publicKey"`
 }
 type options struct {
-	app, out, configPath, bundleID, nshID, keyEnv, notes string
-	sign, printFlags                                     bool
-	production                                           bool
-	compressionLevel                                     int
+	app, out, configPath, bundleID, nshID string
+	production                            bool
+	compressionLevel                      int
 }
 type inspectors struct {
 	buildInfo func(string) (*debug.BuildInfo, error)
@@ -76,24 +66,21 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 func main() {
-	if err := run(os.Args[1:], os.Getenv, os.Stdout, inspectors{buildinfo.ReadFile, verifyCodeSign}); err != nil {
+	if err := run(os.Args[1:], os.Stdout, inspectors{buildinfo.ReadFile, verifyCodeSign}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
-func run(args []string, getenv func(string) string, out io.Writer, inspect inspectors) error {
+func run(args []string, out io.Writer, inspect inspectors) error {
 	f := flag.NewFlagSet("package-native-update", flag.ContinueOnError)
 	var o options
 	f.StringVar(&o.app, "app", "", "existing NSH .app to validate; never modified")
-	f.StringVar(&o.out, "out", "dist/native-darwin-arm64", "directory for new artifacts")
-	f.StringVar(&o.configPath, "config", "mygo.json", "version and existing public update key")
+	f.StringVar(&o.out, "out", "dist/native-darwin-arm64", "directory for the new archive")
+	f.StringVar(&o.configPath, "config", "native/ui/nsh.json", "release version and updater trust")
 	f.StringVar(&o.bundleID, "bundle-id", "io.github.gopurr.native", "required NSH host bundle identifier")
 	f.StringVar(&o.nshID, "nsh-id", "io.github.gopurr.nsh.preview", "required embedded NSH app identifier")
-	f.BoolVar(&o.sign, "sign", false, "explicitly sign and write the complete update archive and manifest")
-	f.StringVar(&o.keyEnv, "key-env", "", "environment variable holding the base64 Ed25519 private key; required with -sign")
-	f.StringVar(&o.notes, "notes", "", "optional release notes text file")
-	f.BoolVar(&o.printFlags, "print-link-flags", false, "print release helper link flags and exit without reading any key")
-	f.BoolVar(&o.production, "production", false, "require the established desktop identity and data location; emit frozen legacy feeds")
+	f.BoolVar(&o.production, "production", false, "require the established desktop identity, data location and updater configuration")
+	f.IntVar(&o.compressionLevel, "compression-level", gzip.DefaultCompression, "gzip compression level")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -107,15 +94,8 @@ func run(args []string, getenv func(string) string, out io.Writer, inspect inspe
 	if o.production {
 		o.bundleID = "io.github.gopurr.app"
 	}
-	if o.printFlags {
-		fmt.Fprintln(out, linkFlags(c, o.bundleID))
-		return nil
-	}
 	if o.app == "" {
-		return errors.New("-app is required; default operation only validates the bundle")
-	}
-	if o.sign != (o.keyEnv != "") {
-		return errors.New("signing requires both -sign and an explicit -key-env; no key files are read")
+		return errors.New("-app is required")
 	}
 	app, err := filepath.Abs(o.app)
 	if err != nil {
@@ -125,19 +105,11 @@ func run(args []string, getenv func(string) string, out io.Writer, inspect inspe
 	if err := validateBundle(o, c, inspect); err != nil {
 		return err
 	}
-	if !o.sign {
-		fmt.Fprintln(out, "Validated NSH bundle and existing update trust; no artifacts written.")
-		return nil
-	}
-	key, err := privateKey(getenv(o.keyEnv), c.Updates.PublicKey)
+	archive, size, err := packageBundle(o, c)
 	if err != nil {
 		return err
 	}
-	m, archivePath, manifestPath, err := packageBundle(o, c, key)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Verified signed native update (%d bytes):\n%s\n%s\n", m.Size, archivePath, manifestPath)
+	fmt.Fprintf(out, "Wrote NSH macOS update archive (%d bytes):\n%s\n", size, archive)
 	return nil
 }
 func readConfig(path string) (config, error) {
@@ -149,73 +121,18 @@ func readConfig(path string) (config, error) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
-	if !versionPattern.MatchString(c.Version) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`).MatchString(c.Slug) {
-		return c, errors.New("invalid version or slug in config")
+	if c.Name != "Gopurr" || !versionPattern.MatchString(c.Version) {
+		return c, errors.New("invalid release name or version in config")
 	}
-	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(c.Updates.PublicKey))
+	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(c.Updater.PublicKey))
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return c, errors.New("invalid updates.publicKey")
+		return c, errors.New("invalid updater.publicKey")
 	}
-	c.Updates.PublicKey = strings.TrimSpace(c.Updates.PublicKey)
-	if c.Updates.TagPrefix == "" {
-		c.Updates.TagPrefix = "v"
-	}
-	if (c.Updates.GitHub == "") == (c.Updates.URL == "") {
-		return c, errors.New("config must have exactly one of updates.github and updates.url")
-	}
-	if c.Updates.GitHub != "" && !repoPattern.MatchString(c.Updates.GitHub) {
-		return c, errors.New("invalid updates.github")
-	}
-	if c.Updates.URL != "" {
-		u, e := url.Parse(c.Updates.URL)
-		if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return c, errors.New("updates.url must be an HTTPS directory URL")
-		}
+	c.Updater.PublicKey = strings.TrimSpace(c.Updater.PublicKey)
+	if !repoPattern.MatchString(c.Updater.GitHub) {
+		return c, errors.New("invalid updater.github")
 	}
 	return c, nil
-}
-func feed(c config) string {
-	if c.Updates.URL != "" {
-		return strings.TrimRight(c.Updates.URL, "/") + "/" + manifestName
-	}
-	base := "https://github.com/" + c.Updates.GitHub + "/releases/"
-	if c.Updates.TagPrefix != "v" {
-		return base + "download/" + url.PathEscape(c.Updates.TagPrefix) + "{version}/" + manifestName
-	}
-	return base + "latest/download/" + manifestName
-}
-func archiveURL(c config, name string) string {
-	if c.Updates.URL != "" {
-		return strings.TrimRight(c.Updates.URL, "/") + "/" + url.PathEscape(name)
-	}
-	return "https://github.com/" + c.Updates.GitHub + "/releases/download/" + url.PathEscape(c.Updates.TagPrefix+c.Version) + "/" + url.PathEscape(name)
-}
-func linkFlags(c config, id string) string {
-	values := [][2]string{{"github.com/egoist/mygo.production", "1"}, {"gopurr/internal/update.feed", feed(c)}, {"gopurr/internal/update.publicKey", c.Updates.PublicKey}, {"github.com/egoist/mygo.packageName", c.Name}, {"github.com/egoist/mygo.packageVersion", c.Version}, {"github.com/egoist/mygo.packageIdentifier", id}, {"github.com/egoist/mygo.packageURLSchemes", "gopurr,clash"}, {"gopurr/internal/buildinfo.Version", c.Version}}
-	var parts []string
-	for _, p := range values {
-		v := p[0] + "=" + p[1]
-		if strings.ContainsAny(v, " \t\r\n\"'") {
-			v = strconv.Quote(v)
-		}
-		parts = append(parts, "-X", v)
-	}
-	return strings.Join(parts, " ")
-}
-func privateKey(value, public string) (ed25519.PrivateKey, error) {
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
-	if err != nil || len(b) != ed25519.PrivateKeySize {
-		return nil, errors.New("explicit key environment variable must contain a base64 64-byte Ed25519 private key")
-	}
-	k := ed25519.PrivateKey(b)
-	canonical := ed25519.NewKeyFromSeed(k.Seed())
-	if !k.Equal(canonical) {
-		return nil, errors.New("invalid Ed25519 private key")
-	}
-	if base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey)) != public {
-		return nil, errors.New("signing key does not match the existing updates.publicKey")
-	}
-	return k, nil
 }
 func validateBundle(o options, c config, inspect inspectors) error {
 	info, err := os.Lstat(o.app)
@@ -232,18 +149,23 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if plist["CFBundleIdentifier"] != o.bundleID || plist["CFBundleShortVersionString"] != c.Version || plist["CFBundlePackageType"] != "APPL" {
 		return errors.New("bundle identifier, version or package type does not match the native release")
 	}
+	if plist["LSMinimumSystemVersion"] == "" {
+		return errors.New("bundle Info.plist lacks LSMinimumSystemVersion")
+	}
+	if o.production && plist["LSMinimumSystemVersion"] != "14.0" {
+		return errors.New("production migration must retain the macOS 14 deployment floor")
+	}
 	var marker nativeBuild
 	if err := readJSON(filepath.Join(o.app, "Contents/Resources/native-build.json"), &marker); err != nil {
 		return fmt.Errorf("read native build marker: %w", err)
 	}
-	if marker.Schema != 1 || marker.UI != "nsh-desktop" || marker.Backend != "desktop-v2" || marker.Version != c.Version || !marker.UpdateEnabled || marker.UpdateFeed != feed(c) || marker.UpdatePublicKey != c.Updates.PublicKey {
-		return errors.New("native build marker does not match the enabled native release and existing update trust")
+	if marker.Schema != 1 || marker.UI != "nsh-desktop" || marker.Backend != "desktop-v2" || marker.Version != c.Version {
+		return errors.New("native build marker does not match the native release")
 	}
-	if o.production && (marker.DataDirectory != "Gopurr" || plist["GopurrDataDirectory"] != "Gopurr" || plist["CFBundleExecutable"] != "Gopurr") {
-		return errors.New("production NSH must preserve the desktop executable and data directory")
-	}
-	if o.production && plist["LSMinimumSystemVersion"] != "14.0" {
-		return errors.New("production migration must retain the macOS 14 deployment floor")
+	if o.production {
+		if marker.DataDirectory != "Gopurr" || plist["GopurrDataDirectory"] != "Gopurr" || plist["CFBundleExecutable"] != "Gopurr" {
+			return errors.New("production NSH must preserve the desktop executable and data directory")
+		}
 	}
 	exe := plist["CFBundleExecutable"]
 	if exe == "" || filepath.Base(exe) != exe {
@@ -264,7 +186,7 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if err != nil {
 		return fmt.Errorf("read desktop helper build metadata: %w", err)
 	}
-	if err := validateHelper(bi, c, o.bundleID); err != nil {
+	if err := validateHelper(bi, c); err != nil {
 		return err
 	}
 	resources := filepath.Join(o.app, "Contents/Resources/nsh")
@@ -303,12 +225,23 @@ func validateBundle(o options, c config, inspect inspectors) error {
 			return fmt.Errorf("missing native release resource: %s", name)
 		}
 	}
+	updatePath := filepath.Join(resources, "assets/nsh-updater.json")
+	if o.production {
+		var update updaterConfig
+		if err := readJSON(updatePath, &update); err != nil {
+			return fmt.Errorf("read signed NSH updater configuration: %w", err)
+		}
+		if update.ID != app.ID || update.Version != c.Version || update.Name != "Gopurr" ||
+			update.GitHub != c.Updater.GitHub || update.PublicKey != c.Updater.PublicKey || update.PublicKey == "" {
+			return errors.New("NSH updater configuration does not match the release identity and trust")
+		}
+	}
 	if err := walkBundle(o.app, func(string, fs.FileInfo, string) error { return nil }); err != nil {
 		return err
 	}
 	return inspect.codeSign(o.app)
 }
-func validateHelper(bi *debug.BuildInfo, c config, id string) error {
+func validateHelper(bi *debug.BuildInfo, c config) error {
 	if bi.Path != "gopurr" {
 		return errors.New("desktop helper is not the Gopurr backend")
 	}
@@ -319,7 +252,6 @@ func validateHelper(bi *debug.BuildInfo, c config, id string) error {
 	if settings["GOOS"] != "darwin" || settings["GOARCH"] != "arm64" {
 		return errors.New("desktop helper is not darwin/arm64")
 	}
-	// Go records the complete linker invocation in build metadata even in stripped binaries.
 	tokens, err := splitFlags(settings["-ldflags"])
 	if err != nil {
 		return err
@@ -333,9 +265,12 @@ func validateHelper(bi *debug.BuildInfo, c config, id string) error {
 			}
 		}
 	}
-	for _, pair := range [][2]string{{"github.com/egoist/mygo.production", "1"}, {"gopurr/internal/update.feed", feed(c)}, {"gopurr/internal/update.publicKey", c.Updates.PublicKey}, {"github.com/egoist/mygo.packageVersion", c.Version}, {"github.com/egoist/mygo.packageIdentifier", id}, {"gopurr/internal/buildinfo.Version", c.Version}} {
-		if symbols[pair[0]] != pair[1] {
-			return fmt.Errorf("desktop helper is missing the trusted release linker setting %s", pair[0])
+	if symbols["gopurr/internal/buildinfo.Version"] != c.Version {
+		return errors.New("desktop helper is missing the trusted release version")
+	}
+	for _, legacy := range []string{"gopurr/internal/update.feed", "gopurr/internal/update.publicKey"} {
+		if _, ok := symbols[legacy]; ok {
+			return fmt.Errorf("desktop helper still carries legacy updater setting %s", legacy)
 		}
 	}
 	return nil
@@ -520,117 +455,55 @@ func walkBundle(app string, visit func(string, fs.FileInfo, string) error) error
 		return visit(path, info, link)
 	})
 }
-func packageBundle(o options, c config, key ed25519.PrivateKey) (manifest, string, string, error) {
-	var m manifest
-	plist, err := readPlist(filepath.Join(o.app, "Contents/Info.plist"))
-	if err != nil {
-		return m, "", "", err
-	}
-	minimumOS := plist["LSMinimumSystemVersion"]
-	if minimumOS == "" {
-		return m, "", "", errors.New("bundle Info.plist lacks LSMinimumSystemVersion")
-	}
+func packageBundle(o options, c config) (string, int64, error) {
 	out, err := destinationPath(o.out)
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
 	realApp, err := filepath.EvalSymlinks(o.app)
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
 	rel, err := filepath.Rel(realApp, out)
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
 	if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return m, "", "", errors.New("output directory must be outside the input bundle")
+		return "", 0, errors.New("output directory must be outside the input bundle")
 	}
 	if err = os.MkdirAll(out, 0o755); err != nil {
-		return m, "", "", err
+		return "", 0, err
+	}
+	name := "Gopurr-" + c.Version + "-" + updatePlatform + ".tar.gz"
+	destination := filepath.Join(out, name)
+	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
+		return "", 0, fmt.Errorf("refusing to overwrite %s", destination)
 	}
 	work, err := os.MkdirTemp(out, ".native-update-")
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
 	defer os.RemoveAll(work)
-	name := c.Slug + "-native-" + c.Version + "-darwin-arm64.tar.gz"
-	if o.production {
-		name = c.Slug + "-" + c.Version + "-darwin-arm64.tar.gz"
-	}
 	archive := filepath.Join(work, name)
 	f, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
-	hash := sha256.New()
-	counter := &countWriter{w: io.MultiWriter(f, hash)}
+	counter := &countWriter{w: f}
 	err = writeArchive(counter, o.app, o.compressionLevel)
 	if e := f.Close(); err == nil {
 		err = e
 	}
 	if err != nil {
-		return m, "", "", err
+		return "", 0, err
 	}
 	if counter.n > maxArchive {
-		return m, "", "", errors.New("archive exceeds mygo 1 GiB limit")
+		return "", 0, errors.New("archive exceeds the 1 GiB update limit")
 	}
-	m = manifest{Version: c.Version, Date: time.Now().UTC().Format(time.RFC3339), URL: archiveURL(c, name), Size: counter.n, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, hash.Sum(nil))), MinOS: minimumOS}
-	if o.notes != "" {
-		b, e := os.ReadFile(o.notes)
-		if e != nil {
-			return m, "", "", e
-		}
-		if len(b) > 512<<10 {
-			return m, "", "", errors.New("release notes exceed 512 KiB")
-		}
-		m.Notes = string(b)
+	if err = os.Link(archive, destination); err != nil {
+		return "", 0, err
 	}
-	pub, _ := base64.StdEncoding.DecodeString(c.Updates.PublicKey)
-	signature, _ := base64.StdEncoding.DecodeString(m.Signature)
-	if !ed25519.Verify(pub, hash.Sum(nil), signature) {
-		return m, "", "", errors.New("generated archive signature failed verification")
-	}
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return m, "", "", err
-	}
-	if err = os.WriteFile(filepath.Join(work, manifestName), append(data, '\n'), 0o644); err != nil {
-		return m, "", "", err
-	}
-	finalArchive, finalManifest := filepath.Join(out, name), filepath.Join(out, manifestName)
-	if err = os.Link(archive, finalArchive); err != nil {
-		return m, "", "", err
-	}
-	if err = os.Link(filepath.Join(work, manifestName), finalManifest); err != nil {
-		os.Remove(finalArchive)
-		return m, "", "", err
-	}
-	if o.production {
-		// Clients up to 0.6.135 request the legacy feed and cannot check MinOS.
-		// Keep both legacy names on the last macOS 12/13-compatible release so
-		// they install that release instead of the macOS 14 AppKit bundle.
-		// New AppKit builds use the appkit feed above.
-		legacyPath := filepath.Join(work, legacyManifestName)
-		if err = os.WriteFile(legacyPath, legacyManifest, 0o644); err != nil {
-			os.Remove(finalArchive)
-			os.Remove(finalManifest)
-			return m, "", "", err
-		}
-		var legacyOutputs []string
-		for _, legacyName := range []string{"update-darwin-arm64.json", legacyManifestName} {
-			legacyOutput := filepath.Join(out, legacyName)
-			if err = os.Link(legacyPath, legacyOutput); err != nil {
-				os.Remove(finalArchive)
-				os.Remove(finalManifest)
-				for _, created := range legacyOutputs {
-					os.Remove(created)
-				}
-				return m, "", "", err
-			}
-			legacyOutputs = append(legacyOutputs, legacyOutput)
-		}
-	}
-	return m, finalArchive, finalManifest, nil
+	return destination, counter.n, nil
 }
 
 // Resolve existing ancestors before creating output, so a Finder alias-style

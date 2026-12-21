@@ -464,7 +464,7 @@ enum HomeError {
 }
 
 fn desktop_home_ready(home: &Path) -> Result<OwnedHandle, HomeError> {
-    let deadline = Instant::now() + Duration::from_millis(1500);
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match lock_home(home) {
             Ok(lock) => return Ok(lock),

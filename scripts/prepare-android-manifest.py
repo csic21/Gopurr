@@ -11,12 +11,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def prepare(mode, version, version_code, output):
-    configured = json.loads((ROOT / "mygo.json").read_text())["version"]
+    configured = json.loads((ROOT / "native/ui/nsh.json").read_text())["version"]
     version = version.removeprefix("v") if version else configured
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?", version):
         raise ValueError("Invalid Android version")
     if version != configured:
-        raise ValueError("Release tag must match the version in mygo.json")
+        raise ValueError("Release tag must match the version in native/ui/nsh.json")
     if not re.fullmatch(r"[1-9][0-9]*", version_code) or int(version_code) > 2100000000:
         raise ValueError("Android version code must be between 1 and 2100000000")
     ET.register_namespace("android", ANDROID)

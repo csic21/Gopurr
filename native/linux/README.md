@@ -16,7 +16,7 @@ Linux does not yet ship global shortcuts or a distribution package. The tray pro
 
 The Linux host uses the official `nsh/updater` module for checks, downloads, verification and staging. Installation runs on clean exit, after the backend has restored the proxy. The host handles relaunch because NSH is embedded in an AppView. Developer builds without a trusted key have application updates disabled. Subscription refresh is independent.
 
-Starting with v0.6.134 the Linux release workflow pins the existing public key from `mygo.json`. The signing step uses the repository's existing Ed25519 release secret with the official NSH CLI. It verifies the signature and the publish job checks the archive digest before publishing `latest.json`, `latest.json.sig` and the archive together.
+The Linux release build reads the existing public key from `native/ui/nsh.json` and ships `nsh/assets/nsh-updater.json`. The Release publish job combines the macOS, Windows and Linux archives with the official `nsh update-manifest` CLI, signs the unified `latest.json` with the repository's existing Ed25519 release secret, and publishes `latest.json`, `latest.json.sig` and all archives together.
 
 Install the complete archive in a dedicated user-writable directory. Users of v0.6.133 need to install a signed build manually once. NSH replaces the entire application directory on exit. Keep configuration outside it. The separately installed systemd core must be updated by an administrator.
 

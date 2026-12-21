@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.6.141
+
+- 桌面三端（macOS、Windows、Linux）正式包统一切换为 NSH 官方 `nsh/updater`：包内写入 `nsh/assets/nsh-updater.json`，由官方 updater 完成检查、下载、验签、退出或重启替换。
+- Release 发布任务改用官方 `nsh update-manifest` 一次生成桌面三端共用的 `latest.json` 与 `latest.json.sig`；`scripts/verify-update` 校验 Ed25519 签名、平台条目、URL、大小和 SHA-256，仅 publish 任务读取生产私钥。
+- 移除 `mygo.json`、旧 `update-*.json` 清单、Go 定制更新器（`internal/update`）及 `github.com/egoist/mygo.*`/旧更新 linker 配置；版本号、更新公钥与仓库统一以 `native/ui/nsh.json` 为准。
+- macOS/Windows 原生宿主接入 NSH updater：补齐 `desktop.window.restart`、退出/重启钩子、更新重启后的 `.relaunch-show` 可见性、Windows 重启等待与数据锁重试，并同步更新打包校验与回归测试。
+- 清理未使用的旧 Windows 托盘双击兼容代码，并更新迁移、发布与原生构建文档。
+- Android 继续使用独立的 `update-android.json` 与系统 `PackageInstaller` 更新流程，保留 ABI、`versionCode`、SHA-256、同签名证书校验与用户确认；0.6.140 及更早版本需一次性手动安装 0.6.141 接入新桌面更新通道。
+
 ## 0.6.140
 
 - 整理 `native/ui` 目录结构以贴合 NSH 最佳实践：根目录仅保留正式入口与配置，预览入口移至 `native/ui/previews/`，渲染步骤脚本移至 `native/ui/steps/`，测试文件就近移至 `native/ui/src/` 对应目录，并同步 CI 与文档引用。

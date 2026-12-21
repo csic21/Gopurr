@@ -44,6 +44,7 @@ const CHANNELS: &[&str] = &[
     "desktop.openURL",
     "desktop.reveal",
     "desktop.window.close",
+    "desktop.window.restart",
     "desktop.window.dirty",
     "desktop.window.repaint",
 ];
@@ -333,6 +334,8 @@ struct AppController {
     config: LaunchConfig,
     show_window_on_launch: bool,
     bundle: Bundle,
+    signed_updates: bool,
+    restart_after_exit: Rc<Cell<bool>>,
     bridge: Arc<NativeBridge>,
     tray: RefCell<Option<TrayController>>,
     view: RefCell<Option<Rc<AppView>>>,
@@ -587,6 +590,8 @@ impl AppController {
             "nativeTitlebarInset": inset,
             "nativeTitlebarHeight": TITLEBAR_HEIGHT,
             "page": page,
+            "nshUpdates": true,
+            "signedUpdates": self.signed_updates,
             "engine": {
                 "transport": "native",
                 "vpnAvailable": false,
@@ -612,6 +617,13 @@ impl AppController {
                                     c.request_quit();
                                 }
                             });
+                        });
+                        call.resolve(json!({ "ok": true }));
+                        return;
+                    }
+                    "desktop.window.restart" => {
+                        run_on_main(|| {
+                            with_controller(|c| c.request_restart());
                         });
                         call.resolve(json!({ "ok": true }));
                         return;
@@ -879,16 +891,29 @@ impl AppController {
         }
     }
 
+    fn request_restart(&self) {
+        if self.termination.borrow().quitting {
+            return;
+        }
+        if let Err(err) = crate::plist::mark_relaunch_show(&self.config.home_dir) {
+            log::warn!("restart marker: {err}");
+        }
+        self.restart_after_exit.set(true);
+        self.request_quit();
+    }
+
     fn spawn_shutdown(&self) {
         let bridge = Arc::clone(&self.bridge);
+        let relaunch = self.restart_after_exit.get();
         thread::spawn(move || {
-            let outcome = bridge.shutdown();
+            let outcome = bridge.shutdown(relaunch);
             run_on_main(move || {
                 with_controller(|c| match outcome {
                     ShutdownOutcome::Ok | ShutdownOutcome::BackendGone => {
                         c.finish_exit();
                     }
                     ShutdownOutcome::Failed(err) => {
+                        c.restart_after_exit.set(false);
                         let action = c.termination.borrow_mut().on_shutdown_failed();
                         if let ExitAction::ReplyTerminate(false) = action {
                             c.app.replyToApplicationShouldTerminate(false);
@@ -994,6 +1019,23 @@ fn load_ui_bundle(resources_dir: &Path) -> Result<Bundle, String> {
         ..Default::default()
     });
     Ok(bundle)
+}
+
+fn updater_signed(resources_dir: &Path, bundle: &Bundle) -> bool {
+    let path = resources_dir.join("nsh/assets/nsh-updater.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => return false,
+    };
+    match nsh_updater::Config::parse(&bytes) {
+        Ok(feed) => {
+            feed.public_key.is_some() && bundle.app_id.as_deref() == Some(feed.id.as_str())
+        }
+        Err(err) => {
+            log::warn!("{}: {err}", path.display());
+            false
+        }
+    }
 }
 
 fn show_fatal_alert(mtm: MainThreadMarker, title: &str, detail: &str) {
@@ -1110,11 +1152,13 @@ pub fn run() -> Result<(), String> {
     let bundle = match load_ui_bundle(&config.resources_dir) {
         Ok(b) => b,
         Err(err) => {
-            let _ = bridge.shutdown();
+            let _ = bridge.shutdown(false);
             show_fatal_alert(mtm, "Cannot start Gopurr", &err);
             return Err(err);
         }
     };
+    let signed_updates = updater_signed(&config.resources_dir, &bundle);
+    let restart_after_exit = Rc::new(Cell::new(false));
 
     nsh_platform_macos::set_ui_sets(vec![nsh_base::registry()]);
 
@@ -1148,6 +1192,8 @@ pub fn run() -> Result<(), String> {
         config,
         show_window_on_launch,
         bundle,
+        signed_updates,
+        restart_after_exit: Rc::clone(&restart_after_exit),
         bridge,
         tray: RefCell::new(None),
         view: RefCell::new(None),
@@ -1175,6 +1221,12 @@ pub fn run() -> Result<(), String> {
     drop(controller);
     app.setDelegate(None);
     drop(app_delegate);
+    nsh_core::restart::run_at_exit();
+    if restart_after_exit.get() {
+        if let Err(err) = nsh_core::restart::spawn_after_exit() {
+            log::error!("restart after update: {err}");
+        }
+    }
     Ok(())
 }
 

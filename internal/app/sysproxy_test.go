@@ -104,8 +104,7 @@ func TestShutdownPreservesRecoveryStateAndKernelOnRestoreFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fail, closed, updatesStopped := true, false, false
-	a.stopSoftwareUpdates = func() { updatesStopped = true }
+	fail, closed := true, false
 	a.proxy = proxyControllerFixture{
 		restore: func(gotPort int, got *sysproxy.State) error {
 			if gotPort != a.mixedPort() {
@@ -128,14 +127,14 @@ func TestShutdownPreservesRecoveryStateAndKernelOnRestoreFailure(t *testing.T) {
 	if err != nil || string(after) != string(backup) || a.prev != previous || !a.sysApplied || !a.sysOn {
 		t.Fatalf("recovery state lost: prev=%+v sysApplied=%v backup=%s err=%v", a.prev, a.sysApplied, after, err)
 	}
-	if !a.k.Running() || closed || updatesStopped || a.page != "overview" || !strings.Contains(a.sysErrText(), "fixture restore failed") {
+	if !a.k.Running() || closed || a.page != "overview" || !strings.Contains(a.sysErrText(), "fixture restore failed") {
 		t.Fatal("failed restore did not keep the application usable")
 	}
 	fail = false
 	if err := a.Shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if !closed || !updatesStopped || a.prev != nil || a.sysApplied {
+	if !closed || a.prev != nil || a.sysApplied {
 		t.Fatal("successful retry did not finish shutdown")
 	}
 	if _, err := os.Stat(a.prevPath); !errors.Is(err, os.ErrNotExist) {

@@ -2,5 +2,5 @@
 package buildinfo
 
 // Version is set by release linker flags; plain application builds fall back
-// to embedded mygo.json before either process starts. Other tools use dev.
+// to the embedded NSH manifest before either process starts. Other tools use dev.
 var Version = "dev"

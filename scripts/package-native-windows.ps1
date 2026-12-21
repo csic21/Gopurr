@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $appPath = [IO.Path]::GetFullPath($App)
 $outPath = [IO.Path]::GetFullPath($Output)
-$config = Get-Content mygo.json -Raw | ConvertFrom-Json
+$config = Get-Content native/ui/nsh.json -Raw | ConvertFrom-Json
 New-Item $outPath -ItemType Directory -Force | Out-Null
 $cache = "$root/.cache/nsis"
 $compiler = @('C:/Program Files (x86)/NSIS/makensis.exe','C:/Program Files/NSIS/makensis.exe',"$env:LOCALAPPDATA/mygo/nsis-3.13/Bin/makensis.exe","$env:LOCALAPPDATA/mygo/nsis-3.13/makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -27,7 +27,7 @@ $installer = Join-Path $outPath "gopurr-setup-$($config.version)-amd64.exe"
 $checkScript = [IO.Path]::GetFullPath((Join-Path $root 'native/windows/check-installer-processes.ps1'))
 $installerScript = [IO.Path]::GetFullPath((Join-Path $root 'native/windows/installer.nsi'))
 if (Test-Path $installer) { throw "Refusing to overwrite installer: $installer" }
-# An in-app update must replace the old mygo uninstaller too: that one can
+# The update must replace the previous uninstaller too: that one could
 # force-stop every process in the directory. Generate the graceful NSH
 # uninstaller without installing anything on this builder.
 $generator = Join-Path $outPath 'emit-native-uninstaller.exe'
@@ -39,8 +39,8 @@ try {
     if ($emitted.ExitCode -ne 0 -or -not (Test-Path $uninstaller)) { throw 'Generate NSH update uninstaller failed' }
 } finally { Remove-Item $generator -Force -ErrorAction SilentlyContinue }
 
+
 if ($Release) {
-    if (-not $env:MYGO_UPDATER_PRIVATE_KEY) { throw 'Signing requires MYGO_UPDATER_PRIVATE_KEY' }
     function Format-WinArg([string]$Arg) {
         if ($Arg -ne '' -and $Arg -notmatch '[\s"]') { return $Arg }
         $escaped = $Arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
@@ -50,24 +50,24 @@ if ($Release) {
     New-Item $logDir -ItemType Directory -Force | Out-Null
     $nsisOut = Join-Path $logDir 'nsis.stdout.log'
     $nsisErr = Join-Path $logDir 'nsis.stderr.log'
-    $signOut = Join-Path $logDir 'sign.stdout.log'
-    $signErr = Join-Path $logDir 'sign.stderr.log'
-    Remove-Item $nsisOut, $nsisErr, $signOut, $signErr -Force -ErrorAction SilentlyContinue
+    $packOut = Join-Path $logDir 'pack.stdout.log'
+    $packErr = Join-Path $logDir 'pack.stderr.log'
+    Remove-Item $nsisOut, $nsisErr, $packOut, $packErr -Force -ErrorAction SilentlyContinue
 
     $nsisArgs = (@('/V2', "/DPAYLOAD=$appPath", "/DOUTPUT=$installer", "/DVERSION=$($config.version)", "/DCHECK_SCRIPT=$checkScript", $installerScript) | ForEach-Object { Format-WinArg $_ }) -join ' '
-    $signArgs = (@('run', './scripts/package-native-windows', '-app', $appPath, '-out', $outPath, '-sign', '-key-env', 'MYGO_UPDATER_PRIVATE_KEY', '-notes', 'docs/release-notes.md') | ForEach-Object { Format-WinArg $_ }) -join ' '
+    $packArgs = (@('run', './scripts/package-native-windows', '-app', $appPath, '-out', $outPath, '-config', 'native/ui/nsh.json', '-release') | ForEach-Object { Format-WinArg $_ }) -join ' '
     $nsisProc = Start-Process -FilePath $compiler -ArgumentList $nsisArgs -RedirectStandardOutput $nsisOut -RedirectStandardError $nsisErr -NoNewWindow -PassThru
-    $signProc = Start-Process -FilePath 'go' -ArgumentList $signArgs -RedirectStandardOutput $signOut -RedirectStandardError $signErr -NoNewWindow -PassThru
+    $packProc = Start-Process -FilePath 'go' -ArgumentList $packArgs -RedirectStandardOutput $packOut -RedirectStandardError $packErr -NoNewWindow -PassThru
     $nsisProc.WaitForExit()
-    $signProc.WaitForExit()
-    foreach ($log in @($nsisOut, $nsisErr, $signOut, $signErr)) {
+    $packProc.WaitForExit()
+    foreach ($log in @($nsisOut, $nsisErr, $packOut, $packErr)) {
         if (Test-Path $log) {
             $txt = Get-Content $log -Raw
             if ($txt) { Write-Host $txt.TrimEnd() }
         }
     }
     if ($nsisProc.ExitCode -ne 0) { throw 'Build NSH Windows installer failed' }
-    if ($signProc.ExitCode -ne 0) { throw 'Sign NSH Windows update failed' }
+    if ($packProc.ExitCode -ne 0) { throw 'Package NSH Windows update failed' }
 } else {
     & go run ./scripts/package-native-windows -app $appPath
     if ($LASTEXITCODE) { throw 'NSH Windows payload validation failed' }

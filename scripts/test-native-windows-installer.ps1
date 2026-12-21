@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
-$config = Get-Content mygo.json -Raw | ConvertFrom-Json
+$config = Get-Content native/ui/nsh.json -Raw | ConvertFrom-Json
 if (-not $Installer) { $Installer = "dist/native-windows-amd64/gopurr-setup-$($config.version)-amd64.exe" }
 $work = [IO.Path]::GetFullPath((Join-Path $env:TEMP ('gp-install-' + [Guid]::NewGuid().ToString('N'))))
 $install = Join-Path $work 'application'

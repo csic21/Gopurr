@@ -24,7 +24,6 @@ import (
 	"gopurr/internal/patch"
 	"gopurr/internal/profile"
 	"gopurr/internal/sysproxy"
-	"gopurr/internal/update"
 )
 
 // TestRenderPages draws every page offscreen. It is the repeatable version of
@@ -32,7 +31,7 @@ import (
 func TestRenderPages(t *testing.T) {
 	text := tr
 	t.Cleanup(func() { SetLocaleFunc(func() string { return LanguageChinese }) })
-	configRaw, err := os.ReadFile(filepath.Join("..", "..", "mygo.json"))
+	configRaw, err := os.ReadFile(filepath.Join("..", "..", "native", "ui", "nsh.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,9 +206,6 @@ func TestRenderPages(t *testing.T) {
 		{"diagnostics-result", func() { fixtureDiagnostics(a, "result") }},
 		{"diagnostics-result-bottom", func() { fixtureDiagnostics(a, "result") }},
 		{"diagnostics-canceled", func() { fixtureDiagnostics(a, "canceled") }},
-		{"software-update", func() { a.page = "settings"; a.settingsTab = 3; fixtureSoftwareUpdate(t, a, update.Available) }},
-		{"software-update-downloading", func() { a.page = "settings"; a.settingsTab = 3; fixtureSoftwareUpdate(t, a, update.Downloading) }},
-		{"software-update-ready", func() { a.page = "settings"; a.settingsTab = 3; fixtureSoftwareUpdate(t, a, update.Ready) }},
 		{"software-update-restarting", func() {
 			a.page = "overview"
 			a.shutdown.relaunch = true
@@ -220,7 +216,6 @@ func TestRenderPages(t *testing.T) {
 			a.shutdown.relaunch = true
 			a.shutdown.err = "无法恢复系统代理，应用保持运行: 等待系统代理恢复操作超时，请稍后重试: context deadline exceeded"
 		}},
-		{"software-update-error", func() { a.page = "settings"; a.settingsTab = 3; fixtureSoftwareUpdate(t, a, update.Failed) }},
 		{"overview", func() { a.page = "overview" }},
 		{"overview-loading", func() { a.page = "overview"; a.featureBusy = true; a.featureCacheAt = time.Time{} }},
 		{"overview-live", func() { a.page = "overview"; fixtureOverviewTraffic(a) }},
@@ -768,9 +763,6 @@ func TestRenderPages(t *testing.T) {
 						a.setSysErr("")
 						a.sysApplied, a.sysOn = false, false
 						a.svcInstalled = false
-						if a.softwareUpdates != nil {
-							a.softwareUpdates.Hide()
-						}
 						if a.Prefs().DockVisibility != DockShown {
 							if err := a.changePrefs(func(p *Prefs) { p.DockVisibility = DockShown }); err != nil {
 								t.Fatal(err)

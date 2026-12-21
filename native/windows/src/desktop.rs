@@ -118,6 +118,7 @@ const CHANNELS: &[&str] = &[
     "desktop.openURL",
     "desktop.reveal",
     "desktop.window.close",
+    "desktop.window.restart",
     "desktop.window.dirty",
     "desktop.window.repaint",
 ];
@@ -282,6 +283,7 @@ struct Window {
     channel: HostChannel,
     bridge: Arc<NativeBridge>,
     bundle: Bundle,
+    home: PathBuf,
     prefs: RefCell<Value>,
     page: RefCell<String>,
     silent_start: bool,
@@ -289,6 +291,8 @@ struct Window {
     loaded: Cell<bool>,
     dirty: Cell<bool>,
     running: Arc<AtomicBool>,
+    restart_requested: Arc<AtomicBool>,
+    signed_updates: bool,
     tray: RefCell<Option<TrayIcon>>,
     tray_menu_pending: Cell<bool>,
     taskbar_created: u32,
@@ -344,7 +348,12 @@ impl Window {
     }
     fn show(&self) {
         if !self.loaded.get() {
-            params(&self.channel, &self.page.borrow(), !self.silent_start);
+            params(
+                &self.channel,
+                &self.page.borrow(),
+                !self.silent_start,
+                self.signed_updates,
+            );
             self.view.load(App::Js(self.bundle.clone()));
             self.loaded.set(true);
         }
@@ -436,8 +445,8 @@ impl Window {
         match event["kind"].as_str().unwrap_or("") {
             "quit" => {
                 self.running.store(false, Ordering::Release);
-                // Only the backend initiates process exit, after restoring the
-                // proxy/core state. It waits for us before restarting updates.
+                // The backend has restored the proxy/core state; exit cleanly
+                // so NSH can install a staged update before the process ends.
                 unsafe {
                     let _ = AllowSetForegroundWindow(self.bridge.pid);
                     trace("destroying window");
@@ -448,6 +457,27 @@ impl Window {
                     PostQuitMessage(0);
                     trace("window destroyed");
                 }
+                return;
+            }
+            "restart" => {
+                if let Err(error) = mark_relaunch_show(&self.home) {
+                    trace(&format!("restart marker failed: {error}"));
+                }
+                self.restart_requested.store(true, Ordering::Release);
+                let bridge = self.bridge.clone();
+                let hwnd = self.view.hwnd().0 as usize;
+                thread::spawn(move || match bridge.result("host.shutdown", json!({"relaunch":true})) {
+                    Ok(_) => post(hwnd, json!({"kind":"quit"})),
+                    Err(error) => post(hwnd, json!({"kind":"restart-failed","value":error})),
+                });
+                return;
+            }
+            "restart-failed" => {
+                self.restart_requested.store(false, Ordering::Release);
+                self.show();
+                let _ = self
+                    .channel
+                    .send("desktop.event", json!({"kind":"error","value":event["value"]}));
                 return;
             }
             "tray-menu" => {
@@ -501,8 +531,23 @@ impl Window {
         let _ = self.channel.send("desktop.event", event);
     }
 }
-fn params(channel: &HostChannel, page: &str, show_window: bool) {
-    channel.set_params(json!({"desktop":true,"nativeHost":true,"platform":"windows","nativeTitlebarInset":0,"nativeTitlebarHeight":38,"page":page,"showWindow":show_window}).as_object().unwrap().clone());
+fn params(channel: &HostChannel, page: &str, show_window: bool, signed_updates: bool) {
+    channel.set_params(json!({"desktop":true,"nativeHost":true,"nshUpdates":true,"signedUpdates":signed_updates,"platform":"windows","nativeTitlebarInset":0,"nativeTitlebarHeight":38,"page":page,"showWindow":show_window}).as_object().unwrap().clone());
+}
+fn mark_relaunch_show(home: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    let path = home.join(".relaunch-show");
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.to_string()),
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|err| err.to_string())?;
+    file.write_all(b"1\n").map_err(|err| err.to_string())
 }
 fn snapshot_summary_event(result: &Value) -> Value {
     let mut value = serde_json::Map::new();
@@ -677,6 +722,12 @@ fn run_on_ui_thread() -> Result<(), String> {
     if let Some(pid) = argument(&args, "--wait-for-process") {
         wait_for_process(pid.parse().map_err(|_| "Invalid previous process")?)?;
     }
+    if let Some(pid) = nsh_core::restart::wait_for_pid() {
+        unsafe {
+            std::env::remove_var(nsh_core::restart::WAIT_FOR_ENV);
+        }
+        wait_for_process(pid)?;
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe.parent().ok_or("Missing installation directory")?;
     // Old shortcuts, registered service commands and core child commands all
@@ -766,6 +817,12 @@ fn run_on_ui_thread() -> Result<(), String> {
         granted: Some(granted),
         ..Default::default()
     });
+    let signed_updates = std::fs::read(root.join("nsh/assets/nsh-updater.json"))
+        .ok()
+        .and_then(|bytes| nsh_updater::Config::parse(&bytes).ok())
+        .is_some_and(|feed| {
+            feed.public_key.is_some() && bundle.app_id.as_deref() == Some(feed.id.as_str())
+        });
     let width = argument(&args, "--gopurr-width")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1060)
@@ -811,6 +868,11 @@ fn run_on_ui_thread() -> Result<(), String> {
             }
             if name == "desktop.window.repaint" {
                 post(hwnd, json!({"kind":"repaint"}));
+                call.resolve(json!({"ok":true}));
+                return;
+            }
+            if name == "desktop.window.restart" {
+                post(hwnd, json!({"kind":"restart"}));
                 call.resolve(json!({"ok":true}));
                 return;
             }
@@ -860,6 +922,7 @@ fn run_on_ui_thread() -> Result<(), String> {
     };
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let running = Arc::new(AtomicBool::new(true));
+    let restart_requested = Arc::new(AtomicBool::new(false));
     let tray_ready = tray
         .as_ref()
         .is_some_and(|tray| tray.add(view.hwnd()));
@@ -871,12 +934,13 @@ fn run_on_ui_thread() -> Result<(), String> {
     let silent = tray_ready
         && prefs["silentStart"].as_bool() == Some(true)
         && !show_window_on_launch;
-    params(&channel, &page, !silent);
+    params(&channel, &page, !silent, signed_updates);
     let state = Box::new(Window {
         view: view.clone(),
         channel: channel.clone(),
         bridge: bridge.clone(),
         bundle: bundle.clone(),
+        home: home.clone(),
         prefs: RefCell::new(prefs),
         page: RefCell::new(page),
         silent_start: silent,
@@ -884,6 +948,8 @@ fn run_on_ui_thread() -> Result<(), String> {
         loaded: Cell::new(true),
         dirty: Cell::new(false),
         running: running.clone(),
+        restart_requested: restart_requested.clone(),
+        signed_updates,
         tray: RefCell::new(tray),
         tray_menu_pending: Cell::new(false),
         taskbar_created,
@@ -976,6 +1042,12 @@ fn run_on_ui_thread() -> Result<(), String> {
     drop(view);
     unsafe {
         OleUninitialize();
+    }
+    nsh_core::restart::run_at_exit();
+    if restart_requested.load(Ordering::Acquire) {
+        if let Err(error) = nsh_core::restart::spawn_after_exit() {
+            trace(&format!("restart after update failed: {error}"));
+        }
     }
     Ok(())
 }
