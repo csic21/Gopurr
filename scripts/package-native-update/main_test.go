@@ -129,7 +129,7 @@ func TestValidateHelperRejectsLegacyUpdaterFlags(t *testing.T) {
 		Key: "-ldflags", Value: "-X gopurr/internal/buildinfo.Version=1.2.3 -X gopurr/internal/update.feed=https://example.com/update.json",
 	})
 	if err := validateHelper(&legacy, c); err == nil {
-		t.Fatal("accepted legacy mygo updater linker setting")
+		t.Fatal("accepted legacy updater linker setting")
 	}
 }
 

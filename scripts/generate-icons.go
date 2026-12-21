@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
+	"gopurr/internal/brand/svgrender"
 )
 
 func main() {
@@ -33,7 +33,7 @@ func generate(renderMaster bool) error {
 		if err != nil {
 			return err
 		}
-		logo, err := ui.ParseSVG(data)
+		logo, err := svgrender.Parse(data)
 		if err != nil {
 			return err
 		}
@@ -62,12 +62,15 @@ func generate(renderMaster bool) error {
 	if err != nil {
 		return err
 	}
-	template, err := ui.ParseSVG(data)
+	template, err := svgrender.Parse(data)
 	if err != nil {
 		return err
 	}
-	// Supersample with the native renderer and preserve the silhouette's cutouts.
-	return writePNG(filepath.Join(dir, "tray.png"), renderVector(template, 32))
+	// Supersample with the shared renderer and preserve the silhouette's cutouts.
+	if err := writePNG(filepath.Join(dir, "tray.png"), renderVector(template, 32)); err != nil {
+		return err
+	}
+	return validate(dir)
 }
 
 func resizeIcon(src image.Image, size int) *image.NRGBA {
@@ -78,20 +81,58 @@ func resizeIcon(src image.Image, size int) *image.NRGBA {
 	return dst
 }
 
-func renderVector(svg *ui.SVG, size int) *image.NRGBA {
-	theme := ui.LightTheme()
-	theme.Background = ui.Transparent
-	rendered := ui.Render(func(c *ui.Context) {
-		c.SetTheme(theme)
-		ui.Image(c, svg).Size(float32(size), float32(size))
-	}, size, size, 2)
-	return resize(rendered, size)
+func renderVector(svg *svgrender.Image, size int) *image.NRGBA {
+	return svgrender.RenderSmooth(svg, size, size, nil)
 }
 
-func resize(src image.Image, size int) *image.NRGBA {
-	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
-	return dst
+func validate(dir string) error {
+	for _, item := range []struct {
+		name string
+		size int
+	}{
+		{"icon-master.png", 1024},
+		{"logo.png", 1024},
+		{"icon.png", 512},
+		{"sidebar.png", 128},
+		{"tray.png", 32},
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, item.name))
+		if err != nil {
+			return err
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		if img.Bounds().Dx() != item.size || img.Bounds().Dy() != item.size {
+			return fmt.Errorf("%s: expected %dx%d", item.name, item.size, item.size)
+		}
+		if _, _, _, corner := img.At(0, 0).RGBA(); corner != 0 {
+			return fmt.Errorf("%s: expected a transparent corner", item.name)
+		}
+		if item.name != "tray.png" {
+			continue
+		}
+		ink := 0
+		for y := 0; y < item.size; y++ {
+			for x := 0; x < item.size; x++ {
+				r, g, b, a := img.At(x, y).RGBA()
+				if a > 0 && (r != g || g != b || r != 0) {
+					return fmt.Errorf("tray: expected black ink only at (%d,%d)", x, y)
+				}
+				if a > 0x8000 {
+					ink++
+				}
+			}
+		}
+		if ink == 0 {
+			return fmt.Errorf("tray: rendered blank")
+		}
+		if _, _, _, counter := img.At(16, 18).RGBA(); counter > 5000 {
+			return fmt.Errorf("tray: the space beside the tucked head must remain transparent")
+		}
+	}
+	return nil
 }
 
 func writePNG(path string, img image.Image) error {

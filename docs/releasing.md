@@ -21,12 +21,12 @@
 
 每个 Release 包含 DMG、Windows NSIS 安装器、macOS/Windows/Linux 三端 NSH 整包归档（`Gopurr-<version>-macos-aarch64.tar.gz`、`Gopurr-<version>-windows-x86_64.tar.gz`、`Gopurr-<version>-linux-x86_64.tar.gz`）、`latest.json` 与 `latest.json.sig`、`gopurr-*-android-arm64-v8a.apk`、`update-android.json` 和合并的 `SHA256SUMS`。工作流只上传明确收集的发布产物，不上传缓存或密钥。
 
-旧 mygo 清单与 Go 更新器已移除；0.6.140 及更早版本（包括此前停留在旧 macOS 通道的 0.6.136–0.6.138）需要一次性手动安装新版本以接入 NSH 更新通道。macOS 12/13 客户端不能运行要求 macOS 14 的新包，应留在 0.6.135。
+旧版更新清单与 Go 更新器已移除；0.6.140 及更早版本（包括此前停留在旧 macOS 通道的 0.6.136–0.6.138）需要一次性手动安装新版本以接入 NSH 更新通道。macOS 12/13 客户端不能运行要求 macOS 14 的新包，应留在 0.6.135。
 
 ## 更新密钥
 
 - 客户端公钥位于 `native/ui/nsh.json` 的 `updater.publicKey`，仓库为 `updater.github`。
-- 私钥保存在仓库 Actions 加密 Secret（优先 `GOPURR_UPDATER_PRIVATE_KEY`，回退到既有的 `MYGO_UPDATER_PRIVATE_KEY`，发布任务映射为 `GOPURR_UPDATER_PRIVATE_KEY`）；只有 Release 发布任务读取它，常规构建任务不再接收生产私钥。
+- 私钥保存在仓库 Actions 加密 Secret `MYGO_UPDATER_PRIVATE_KEY`（历史名称；GitHub Secret 只写不可读，无法导出后改名，因此沿用。发布任务优先读取 `GOPURR_UPDATER_PRIVATE_KEY`，否则回退到该名称并映射为 `GOPURR_UPDATER_PRIVATE_KEY`）；只有 Release 发布任务读取它，常规构建任务不再接收生产私钥。
 - 本机备份为 `.secrets/gopurr-update.key`，目录和 `*.key` 均已被 Git 忽略。请妥善备份，不能直接换一把公钥，否则旧版本无法验证后续更新。
 - 全新 checkout 在没有私钥时可以开发、测试和本地构建更新归档；正式发布时发布任务必须提供私钥才能签名 `latest.json`。
 - 当前使用完整更新包，关闭增量更新。

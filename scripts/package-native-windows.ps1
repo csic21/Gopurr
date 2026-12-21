@@ -8,14 +8,14 @@ $outPath = [IO.Path]::GetFullPath($Output)
 $config = Get-Content native/ui/nsh.json -Raw | ConvertFrom-Json
 New-Item $outPath -ItemType Directory -Force | Out-Null
 $cache = "$root/.cache/nsis"
-$compiler = @('C:/Program Files (x86)/NSIS/makensis.exe','C:/Program Files/NSIS/makensis.exe',"$env:LOCALAPPDATA/mygo/nsis-3.13/Bin/makensis.exe","$env:LOCALAPPDATA/mygo/nsis-3.13/makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+$compiler = @('C:/Program Files (x86)/NSIS/makensis.exe','C:/Program Files/NSIS/makensis.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $compiler -and (Test-Path $cache)) {
     $foundCompiler = Get-ChildItem $cache -Filter makensis.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($foundCompiler) { $compiler = $foundCompiler.FullName }
 }
 if (-not $compiler) {
     New-Item $cache -ItemType Directory -Force | Out-Null
-    & gh release download nsis-3.13 --repo egoist/mygo --pattern nsis-3.13.zip --output "$cache/nsis-3.13.zip" --clobber
+    & curl.exe -fsSL --retry 3 -o "$cache/nsis-3.13.zip" 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
     if ($LASTEXITCODE) { throw 'Download pinned NSIS failed' }
     if ((Get-FileHash "$cache/nsis-3.13.zip" -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS checksum mismatch' }
     Expand-Archive "$cache/nsis-3.13.zip" $cache -Force

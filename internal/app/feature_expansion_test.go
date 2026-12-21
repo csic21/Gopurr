@@ -178,7 +178,7 @@ func TestConnectionRuleCreatesScopedRuleAndRejectsStaleSubscription(t *testing.T
 }
 
 func TestExpandedControlsFitMinimumWindow(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a := subscriptionTestApp(t)
 	p := addFeatureProfile(t, a, "工作与家庭共用的长名称订阅")
 	a.booted, a.ticking = true, true
@@ -238,7 +238,7 @@ func TestOverviewDNSChangesOnlyActiveSubscriptionAndKeepsServers(t *testing.T) {
 }
 
 func TestCreateConnectionRuleThroughDialog(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a, _ := newSettingsTestApp(t, nil)
 	p := addFeatureProfile(t, a, "work")
 	a.page, a.booted, a.ticking = "conns", true, true

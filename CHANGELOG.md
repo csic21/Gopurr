@@ -4,7 +4,7 @@
 
 - 桌面三端（macOS、Windows、Linux）正式包统一切换为 NSH 官方 `nsh/updater`：包内写入 `nsh/assets/nsh-updater.json`，由官方 updater 完成检查、下载、验签、退出或重启替换。
 - Release 发布任务改用官方 `nsh update-manifest` 一次生成桌面三端共用的 `latest.json` 与 `latest.json.sig`；`scripts/verify-update` 校验 Ed25519 签名、平台条目、URL、大小和 SHA-256，仅 publish 任务读取生产私钥。
-- 移除 `mygo.json`、旧 `update-*.json` 清单、Go 定制更新器（`internal/update`）及 `github.com/egoist/mygo.*`/旧更新 linker 配置；版本号、更新公钥与仓库统一以 `native/ui/nsh.json` 为准。
+- 移除旧版更新清单（含早期 JSON 清单）、Go 定制更新器（`internal/update`）及旧桌面工具包依赖/更新 linker 配置；版本号、更新公钥与仓库统一以 `native/ui/nsh.json` 为准。
 - macOS/Windows 原生宿主接入 NSH updater：补齐 `desktop.window.restart`、退出/重启钩子、更新重启后的 `.relaunch-show` 可见性、Windows 重启等待与数据锁重试，并同步更新打包校验与回归测试。
 - 清理未使用的旧 Windows 托盘双击兼容代码，并更新迁移、发布与原生构建文档。
 - Android 继续使用独立的 `update-android.json` 与系统 `PackageInstaller` 更新流程，保留 ABI、`versionCode`、SHA-256、同签名证书校验与用户确认；0.6.140 及更早版本需一次性手动安装 0.6.141 接入新桌面更新通道。
@@ -661,7 +661,7 @@
 - 桌面与手机共用配置应用、订阅导入/更新和失败恢复事务，订阅下载可取消；手机区分已保存与正在生效的配置，下载和测速不再阻塞状态查询与断开。
 - Android 增加独立连接状态协调器、带版本校验的网卡计划与应用参与范围，取消授权或旧任务清理不会误连/误停新会话。手机四入口补齐模式、订阅编辑/更新/删除、文件导入和诊断日志，保留桌面八页布局与动效。
 - 增加独立的 NSH 0.4.0 原生客户端预览，包含概览、订阅导入、节点选择与设置；共享中英文、明暗配色、品牌与 Lucide 图标，支持手机和桌面布局。
-- 抽出不依赖 mygo 的 Go 引擎与 C ABI，复用订阅和配置处理；失败导入或启用保留原配置，断开释放本地监听，并可取消在途下载。
+- 抽出不依赖桌面工具包的 Go 引擎与 C ABI，复用订阅和配置处理；失败导入或启用保留原配置，断开释放本地监听，并可取消在途下载。
 - 接入 Android 系统 VPN 授权、前台服务、TUN 与出站保护；增加隔离模拟器的真实流量、规则拦截和重连测试。Mac Catalyst 预览使用 Swift 场景生命周期，现有桌面版与更新密钥继续保留。
 - NSH 桌面扩展到原版八页和主要编辑器，接通订阅聚合、代理编辑、组网、连接、规则/YAML/模板库、备份与诊断，复用原系统代理、TUN 服务和恢复事务。
 - 桌面增加 320ms 连续导航过渡、400ms 流量插值与光轨，保留切页草稿，支持减少动态效果。补齐明暗/双尺寸原生截图与真实桌面 helper 流量、回滚、备份和退出测试。

@@ -136,7 +136,7 @@ func languageIndex(value string) int {
 	return 0
 }
 
-// NativeLanguage maps the persisted preference to MyGo's system-following
+// NativeLanguage maps the persisted preference to the host's system-following
 // sentinel. prefs.json remains the source of truth, including after restore.
 func (p Prefs) NativeLanguage() string {
 	if p.Language == LanguageSystem || p.Language == "" {

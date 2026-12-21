@@ -96,7 +96,7 @@ const TRAY: u32 = WM_APP + 0x48;
 const TRAY_TIMER: usize = 0x4751;
 const TRAY_TIP: &str = "Gopurr · 左键显示窗口，右键打开菜单";
 
-// Keep the number mygo gave the "main" tray icon: Windows remembers whether
+// Keep the original number for the "main" tray icon: Windows remembers whether
 // the user shows an icon in the notification area by its executable and id.
 const fn tray_number(id: &str) -> u32 {
     let bytes = id.as_bytes();
@@ -773,7 +773,7 @@ fn run_on_ui_thread() -> Result<(), String> {
         Ok(value) => value,
         Err(error) if error.starts_with("already_running_canonical:") => {
             use std::os::windows::process::CommandExt;
-            // The existing mygo singleton routes activation and protocol URLs
+            // The existing host singleton routes activation and protocol URLs
             // to the running backend. It never constructs a legacy window.
             let _ = std::process::Command::new(root.join("gopurr-desktop.exe"))
                 .arg("--native-activate")

@@ -21,7 +21,7 @@ func appearanceIndex(value string) int {
 	return 0
 }
 
-// systemDark comes from the frame's native appearance, which mygo refreshes
+// systemDark comes from the frame's native appearance, which the host refreshes
 // when the desktop changes. Explicit choices also work in headless fixtures.
 func appearanceDark(value string, systemDark bool) bool {
 	switch value {

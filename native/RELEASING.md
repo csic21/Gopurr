@@ -52,7 +52,8 @@ replacement from shipping APKs with a different signing identity.
 
 Use a dedicated, backed-up Android signing key. Keep the same certificate for
 all subsequent APKs so installed apps can upgrade. The desktop Ed25519 key
-(`MYGO_UPDATER_PRIVATE_KEY`, mapped to `GOPURR_UPDATER_PRIVATE_KEY` in the
+(`MYGO_UPDATER_PRIVATE_KEY`, historical name kept because GitHub secrets are
+write-only and cannot be exported; mapped to `GOPURR_UPDATER_PRIVATE_KEY` in the
 publish job) is unrelated and must not be replaced or reused. Release fails if
 signing configuration is absent; it never creates a temporary production key
 or uses the debug keystore. PR/CI jobs receive no release key. The release job
@@ -142,7 +143,7 @@ before taking the home lock and retries the lock while the previous backend
 finishes cleanup. macOS writes the one-shot `.relaunch-show` marker so an
 update restart shows the window even with silent start enabled.
 
-The old mygo update feeds (`update-*.json`), linker flags and Go updater were
+The old legacy update feeds (`update-*.json`), linker flags and Go updater were
 removed. Clients on 0.6.140 and earlier, including the macOS 0.6.136–0.6.138
 builds stranded by the earlier feed split, need a one-time manual install of a
 0.6.141-or-newer build to adopt the NSH updater; macOS 12/13 clients that
@@ -205,7 +206,7 @@ The publish job runs `scripts/verify-update` after generating `latest.json`
 and `latest.json.sig` with the official NSH CLI. No build job receives the
 production private key; only the publish job's
 `GOPURR_UPDATER_PRIVATE_KEY` environment (preferring a secret of that name and
-falling back to the existing `MYGO_UPDATER_PRIVATE_KEY` GitHub secret) is used
+falling back to the historical, non-exportable `MYGO_UPDATER_PRIVATE_KEY` GitHub secret) is used
 for manifest signing.
 
 Use the workspace Go cache settings from `Makefile`:

@@ -75,7 +75,7 @@ func TestProxyEditorSurgicalSaveSurvivesSourceRefresh(t *testing.T) {
 }
 
 func TestProxyEditorMembersOrderValidationAndCancel(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a, id, _ := proxyEditorTestApp(t)
 	a.proxyEditorTab, a.proxyEditorGroup = 1, "Choice"
 	tr := ui.NewTester(a.proxyEditorDialog, 840, 560)

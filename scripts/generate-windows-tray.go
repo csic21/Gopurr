@@ -27,11 +27,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
+	"gopurr/internal/brand/svgrender"
 )
 
 // The selected C badge uses a half-pixel outer margin and a wide, faceless
@@ -159,6 +159,11 @@ func main() {
 	if err := writePNG(filepath.Join(dir, "tray-windows-dark.png"), dark); err != nil {
 		log.Fatal(err)
 	}
+	for name, img := range map[string]*image.NRGBA{"tray-windows-light.png": light, "tray-windows-dark.png": dark} {
+		if err := validateWindowsTray(name, img); err != nil {
+			log.Fatal(err)
+		}
+	}
 	fb := opaqueBounds(light, 8)
 	fmt.Printf("default variant=%s layout=%s r=%.2f margin=%.2f content bbox=%v size=%dx%d\n",
 		chosen.name, layout, circleRadius, catMargin, fb, fb.Dx(), fb.Dy())
@@ -262,20 +267,36 @@ func renderSource(layout layoutMode) (*image.NRGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	svg, err := ui.ParseSVG(data)
+	svg, err := svgrender.Parse(data)
 	if err != nil {
 		return nil, err
 	}
-	const srcSize = 256
-	theme := ui.LightTheme()
-	theme.Background = ui.Transparent
-	rendered := ui.Render(func(c *ui.Context) {
-		c.SetTheme(theme)
-		ui.Image(c, svg).Size(float32(srcSize), float32(srcSize))
-	}, srcSize, srcSize, 2)
-	src := image.NewNRGBA(image.Rect(0, 0, srcSize, srcSize))
-	draw.CatmullRom.Scale(src, src.Bounds(), rendered, rendered.Bounds(), draw.Src, nil)
-	return src, nil
+	return svgrender.RenderSmooth(svg, 256, 256, nil), nil
+}
+
+func validateWindowsTray(name string, img *image.NRGBA) error {
+	if img.Bounds().Dx() != outSize || img.Bounds().Dy() != outSize {
+		return fmt.Errorf("%s: expected %dx%d", name, outSize, outSize)
+	}
+	if img.NRGBAAt(0, 0).A != 0 {
+		return fmt.Errorf("%s: expected a transparent corner", name)
+	}
+	opaque := 0
+	for y := 0; y < outSize; y++ {
+		for x := 0; x < outSize; x++ {
+			c := img.NRGBAAt(x, y)
+			if c.A > 0 && (c.R != c.G || c.G != c.B) {
+				return fmt.Errorf("%s: expected neutral monochrome pixels at (%d,%d)", name, x, y)
+			}
+			if c.A > 0 {
+				opaque++
+			}
+		}
+	}
+	if opaque == 0 {
+		return fmt.Errorf("%s: rendered blank", name)
+	}
+	return nil
 }
 
 func renderPairGeom(src *image.NRGBA, fullBBox image.Rectangle, v pair, g candidate) (light, dark *image.NRGBA) {

@@ -89,7 +89,7 @@ Android 使用应用私有目录 `files/gopurr`；macOS 独立预览使用 `Appl
 
 手机源配置中的控制接口、额外入站、进程扫描、系统路由和后台地理数据更新由引擎剥离或覆盖。桌面保留原版完整配置能力和安全校验。对外只提供有版本号的窄接口；订阅摘要不返回 URL 凭据，失败导入或启用保留原配置。
 
-更新公钥和仓库位于 `native/ui/nsh.json` 的 `updater`，私钥仍由 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 提供（发布任务映射为 `GOPURR_UPDATER_PRIVATE_KEY`）。三端正式包都内嵌 `nsh/assets/nsh-updater.json`，由 NSH 官方 `nsh/updater` 检查、下载、验签、替换并重启；发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧 mygo 更新清单与 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装 0.6.141 或更新的包才能接入新通道；macOS 12/13 上仍停留在 0.6.135 的用户不要手动安装要求 macOS 14 的新包。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
+更新公钥和仓库位于 `native/ui/nsh.json` 的 `updater`，私钥仍由 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY` 提供（历史名称因 Secret 不可导出而保留；发布任务映射为 `GOPURR_UPDATER_PRIVATE_KEY`）。三端正式包都内嵌 `nsh/assets/nsh-updater.json`，由 NSH 官方 `nsh/updater` 检查、下载、验签、替换并重启；发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧版更新清单与 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装 0.6.141 或更新的包才能接入新通道；macOS 12/13 上仍停留在 0.6.135 的用户不要手动安装要求 macOS 14 的新包。尚未发布的新改动需使用高于已发布版本的新 tag，不能覆盖既有正式版本。
 
 ## 原生接口
 

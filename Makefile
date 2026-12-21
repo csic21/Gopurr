@@ -95,8 +95,10 @@ icons:
 brand-master:
 	go run scripts/generate-icons.go -render-master
 
-preview-icons:
-	go run scripts/preview-icons.go
+preview-icons: native-tools
+	python3 native/ui/sync-assets.py
+	mkdir -p docs
+	$(NSH) test native/ui/previews/IconPreview.tsx --target macos < native/ui/steps/icon-preview.steps.js
 
 run: build
 	$(BIN)

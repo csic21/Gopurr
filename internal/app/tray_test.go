@@ -255,7 +255,7 @@ func findTrayItem(t *testing.T, items []*MenuItem, id string) *MenuItem {
 	return nil
 }
 
-// Match mygo's pre-click checkbox/radio behavior without a native event loop.
+// Match the previous pre-click checkbox/radio behavior without a native event loop.
 func clickTrayItem(t *testing.T, item *MenuItem) {
 	t.Helper()
 	if item.Disabled || item.Click == nil {

@@ -273,7 +273,7 @@ func TestExtensionRunningSaveTransaction(t *testing.T) {
 }
 
 func TestExtensionTabInteraction(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a := extensionTestApp(t)
 	// 700 DIPs of content, matching the app at a normal desktop window size.
 	tr := ui.NewTester(func(c *ui.Context) {

@@ -63,7 +63,7 @@ func TestDockVisibilityIndependentOfLightMode(t *testing.T) {
 }
 
 func TestDockSettingsInteraction(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	if runtime.GOOS != "darwin" {
 		t.Skip("Dock settings are macOS only")
 	}

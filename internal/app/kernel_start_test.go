@@ -61,7 +61,7 @@ func TestStartKernelAsyncClearsBusyOnSuccess(t *testing.T) {
 }
 
 func TestKernelButtonShowsStartingWhileBusy(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	t.Setenv("GOPURR_HOME", t.TempDir())
 	a := New()
 	a.bmu.Lock()

@@ -12,7 +12,7 @@
 
 ## 旧数据接管
 
-正式包继续使用 `~/Library/Application Support/Gopurr/`，保持原始 schema、订阅凭据与文件来源路径；提供器和内核缓存也留在原处。避免搬动目录造成绝对路径、恢复记录或组网身份失效。默认目录使用与旧版相同的 mygo 单实例锁，原生后台另有按目录的 OS 文件锁。
+正式包继续使用 `~/Library/Application Support/Gopurr/`，保持原始 schema、订阅凭据与文件来源路径；提供器和内核缓存也留在原处。避免搬动目录造成绝对路径、恢复记录或组网身份失效。默认目录使用与旧版相同的单实例锁，原生后台另有按目录的 OS 文件锁。
 
 首次加载模型之前，将下列持久状态原样备份到 `migration-nsh-v1/`：
 
@@ -27,7 +27,7 @@
 
 ## 更新链路
 
-更新信任位于 `native/ui/nsh.json` 的 `updater`，私钥继续使用既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的 NSH 归档 `Gopurr-<version>-macos-aarch64.tar.gz` 和内嵌的 `nsh/assets/nsh-updater.json`；Release 发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧 mygo 清单和 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装新版本才能接入；macOS 12/13 客户端不能运行要求 macOS 14 的新包，应停留在 0.6.135。
+更新信任位于 `native/ui/nsh.json` 的 `updater`，私钥继续使用既有 `MYGO_UPDATER_PRIVATE_KEY`（历史名称因 Secret 不可导出而保留）。正式包输出完整 `.app` 的 NSH 归档 `Gopurr-<version>-macos-aarch64.tar.gz` 和内嵌的 `nsh/assets/nsh-updater.json`；Release 发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧版更新清单和 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装新版本才能接入；macOS 12/13 客户端不能运行要求 macOS 14 的新包，应停留在 0.6.135。
 
 Rust 宿主在正常退出或收到 `desktop.window.restart` 后先通过 `host.shutdown` 让 Go 后台恢复系统代理并释放资源，随后在进程退出前调用 `nsh_core::restart::run_at_exit()`，由 NSH 官方 `nsh-updater` 替换完整应用并通过 `spawn_after_exit()` 经 LaunchServices 启动新宿主；`.relaunch-show` 保证更新重启后窗口可见。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
 
@@ -47,7 +47,7 @@ Rust 宿主在正常退出或收到 `desktop.window.restart` 后先通过 `host.
 - 迁移失败后没有半成品快照，修复数据后可重试；正式包双清单与旧归档命名验证通过。
 - 八页明暗截图重新渲染，覆盖 1060×720 与 840×560；最小窗口系统代理、TUN、DNS 和嗅探控制可见。
 
-当前发布验收不再使用旧 mygo 更新器。macOS 构建任务用 `scripts/package-native-update -production` 校验正式身份、NSH 能力、`nsh-updater.json` 和完整代码签名，然后通过 `cargo run --example verify_update` 调用真实 `nsh-updater` 把发布归档安装到一次性应用副本，验证替换后的版本与代码签名。Windows 的 `TestWindowsNativeMigrationRoundtrip` 也用同一官方安装路径验证归档布局、宿主重启与旧数据保留。它们不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
+当前发布验收不再使用旧更新器。macOS 构建任务用 `scripts/package-native-update -production` 校验正式身份、NSH 能力、`nsh-updater.json` 和完整代码签名，然后通过 `cargo run --example verify_update` 调用真实 `nsh-updater` 把发布归档安装到一次性应用副本，验证替换后的版本与代码签名。Windows 的 `TestWindowsNativeMigrationRoundtrip` 也用同一官方安装路径验证归档布局、宿主重启与旧数据保留。它们不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
 
 ```sh
 work="$(mktemp -d)"

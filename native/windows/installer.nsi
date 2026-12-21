@@ -1,4 +1,4 @@
-; Same per-user identity, install directory, shortcuts and protocols as mygo.
+; Same per-user identity, install directory, shortcuts and protocols as the previous installer.
 Unicode true
 ManifestDPIAware true
 !ifdef EMIT_UNINSTALLER

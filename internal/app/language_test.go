@@ -149,7 +149,7 @@ func TestLanguageMatching(t *testing.T) {
 }
 
 func TestLanguageSwitchesImmediatelyAndPreservesData(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a, _ := newSettingsTestApp(t, nil)
 	a.booted, a.ticking, a.page = true, true, "settings"
 	preferred := []string{"zh-CN"}
@@ -294,7 +294,7 @@ func TestEnglishValidationAndLocalizedSelect(t *testing.T) {
 	}
 	value := "订阅顺序"
 	values := []string{"订阅顺序", "延迟优先", "名称排序"}
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	return
 	tr := ui.NewTester(func(c *ui.Context) {
 		localizedSelect(c, &value, values, translated(values)).Width(180)
@@ -328,7 +328,7 @@ func TestEnglishTopNavigationFitsWindowsTitleBar(t *testing.T) {
 	}
 	SetLocaleFunc(func() string { return LanguageEnglish })
 	t.Cleanup(func() { SetLocaleFunc(func() string { return LanguageChinese }) })
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	return
 	tr := ui.NewTester(a.View, 840, 560)
 	tr.SetPreferences(ui.Preferences{ReduceMotion: true})

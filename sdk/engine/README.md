@@ -1,6 +1,6 @@
 # Gopurr engine API
 
-The shared Go engine runs without mygo, a desktop window, a privileged helper,
+The shared Go engine runs without a desktop toolkit, a desktop window, a privileged helper,
 or OS proxy changes. Native hosts call it directly or through
 `cmd/gopurr-bridge`'s C ABI. Android's `VpnService` supplies the VPN descriptor
 and socket protector separately; JSON requests cannot attach arbitrary fds.

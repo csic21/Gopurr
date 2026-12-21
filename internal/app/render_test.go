@@ -792,7 +792,7 @@ func TestRenderPages(t *testing.T) {
 						if language == LanguageEnglish {
 							page = "en-" + page
 						}
-						t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+						t.Skip("legacy window harness was removed; the native host draws the desktop")
 						return
 						tr := ui.NewTester(a.View, width, height)
 						// Static fixtures show settled UI; motion tests cover animated frames.
@@ -1087,7 +1087,7 @@ func TestProxyPageFitsMinimumWindow(t *testing.T) {
 	startFakeCore(t, dir, string(secret))
 	a.page, a.proxyGroup = "proxies", "节点选择"
 	a.booted, a.ticking = true, true
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	return
 	tr := ui.NewTester(a.View, 840, 560)
 	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 80})

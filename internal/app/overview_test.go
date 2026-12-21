@@ -35,7 +35,7 @@ func TestOverviewResolvesNestedExitWithoutInventingSingleRoute(t *testing.T) {
 }
 
 func TestOverviewQuickSwitchAndRoutingModes(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a := subscriptionTestApp(t)
 	a.booted, a.ticking, a.page = true, true, "overview"
 	a.prefs.CloseOnSwitch = false // Scoped connection cleanup has separate controller tests.
@@ -83,7 +83,7 @@ func TestOverviewQuickSwitchAndRoutingModes(t *testing.T) {
 }
 
 func TestOverviewStaleDataDoesNotAppearLive(t *testing.T) {
-	t.Skip("legacy window harness was removed with mygo; the native host draws the desktop")
+	t.Skip("legacy window harness was removed; the native host draws the desktop")
 	a := subscriptionTestApp(t)
 	a.booted, a.ticking, a.page = true, true, "overview"
 	fixtureOverviewTraffic(a)

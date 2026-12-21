@@ -118,6 +118,8 @@ assets = UI / "assets"
 (assets / "icons").mkdir(parents=True, exist_ok=True)
 shutil.copyfile(ROOT / "internal/brand/icon-master.png", assets / "icon-master.png")
 shutil.copyfile(ROOT / "internal/brand/sidebar.png", assets / "sidebar.png")
+for name in ("tray.png", "tray-windows-light.png", "tray-windows-dark.png"):
+    shutil.copyfile(ROOT / "internal/brand" / name, assets / name)
 for icon in (
     "layout-dashboard.svg", "file-text.svg", "globe.svg", "settings-2.svg",
     "circle-check.svg", "check.svg", "circle.svg", "arrow-up-right.svg", "arrow-down-left.svg",

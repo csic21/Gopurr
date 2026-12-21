@@ -8,7 +8,7 @@ import (
 
 // Motion settles between interactions. There are no idle loops, artificial
 // operation delays, or bouncing controls; the desktop's Reduce Motion setting
-// is handled by MyGo's animation channels and transitions.
+// is handled by the desktop host's animation channels and transitions.
 var (
 	gentlePanel     = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	gentleText      = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}

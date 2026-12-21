@@ -157,7 +157,7 @@ func WindowBackgroundColor() string {
 		light.R, light.G, light.B, dark.R, dark.G, dark.B)
 }
 
-// theme hands mygo's own widgets the same palette, so dialogs, inputs, buttons
+// theme hands the local widget stubs the same palette, so dialogs, inputs, buttons
 // and switches stop looking like a different app.
 func theme(dark bool) *ui.Theme {
 	pal := paletteForDark(dark)
@@ -354,7 +354,7 @@ func sectionHeading(c *ui.Context, title, detail string) {
 // allAdapters is the "no filter" choice of the rules page.
 const allAdapters = "全部出口"
 
-// searchRow is our own search field: mygo's SearchField hardcodes an English
+// searchRow is our own search field: the old toolkit's SearchField hardcoded an English
 // placeholder, so the app can supply a localized one.
 func searchRow(c *ui.Context, value *string, placeholder string) ui.Element {
 	pal := paletteFor(c)

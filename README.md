@@ -145,7 +145,7 @@ Web 前端位于 `web/`，使用 Vite + React + TypeScript。`make web` 生成 `
 
 在「设置 → 常规 → 外观」选择跟随系统、浅色或深色。应用、侧栏和菜单栏使用统一的纯黑白蜷睡猫标记。
 
-![浅色外观](docs/render-light-settings.png)
+![浅色外观](native/ui/screenshots/desktop-settings-light-1060x720.png)
 
 macOS 可选择程序坞图标的显示方式，修改后立即生效并保存：
 

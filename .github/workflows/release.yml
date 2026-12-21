@@ -184,6 +184,8 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # The historical MYGO_UPDATER_PRIVATE_KEY name is kept because GitHub
+      # secrets are write-only and cannot be exported or renamed.
       GOPURR_UPDATER_PRIVATE_KEY: ${{ secrets.GOPURR_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
