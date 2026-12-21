@@ -135,6 +135,8 @@ func RunSites(ctx context.Context, opt Options, sites []Site, publish func([]Ste
 			elapsed := time.Since(started)
 			if ctx.Err() != nil {
 				state, detail = Skipped, "已取消"
+			} else if elapsed < time.Millisecond {
+				elapsed = time.Millisecond
 			}
 			set(i, state, detail, elapsed)
 		}(i)
