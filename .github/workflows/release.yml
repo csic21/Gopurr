@@ -51,8 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # NSH 0.7's Apple framework uses Swift runtime symbols that Xcode
-          # 16.4 (macos-15) does not ship; build it with the iOS 26 SDK.
+          # Apple Silicon macOS runner for native AppKit host and Liquid Glass verification.
           - os: macos-26
             platform: darwin/arm64
             target: darwin-arm64
@@ -64,9 +63,12 @@ jobs:
       GOCACHE: ${{ github.workspace }}/.cache/build
       CGO_ENABLED: '0'
       GOFLAGS: -tags=with_gvisor
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/cargo-target-macos
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
-      NSH_BOOTSTRAP_EMBEDS: ios
+      NSH_BOOTSTRAP_EMBEDS: none
       NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -102,7 +104,22 @@ jobs:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
-          key: nsh-v1-0.9.0-macos-ios
+          key: nsh-v1-0.10.0-macos-none
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            .cache/cargo
+            .cache/cargo-target-macos
+          key: macos-cargo-v1-${{ runner.os }}-${{ hashFiles('native/macos/Cargo.lock', 'native/macos/Cargo.toml') }}
+          restore-keys: macos-cargo-v1-${{ runner.os }}-
+      - name: Install pinned Rust
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if ! rustup toolchain list 2>/dev/null | grep -Eq '(^|[[:space:]])1\.99\.1'; then
+            rustup toolchain install 1.99.1 --profile minimal
+          fi
+          rustup override set 1.99.1
       - name: Free macOS runner disk space if low
         # The MacCloud image can ship a large Android SDK/emulator (~13 GB)
         # that this job never builds. Clear it only when free space < 30 GiB.
@@ -124,6 +141,10 @@ jobs:
       - name: Test
         # Keep the complete screenshot matrix on shared macOS runners.
         run: go test -timeout=20m ./...
+      - name: Test macOS native Rust host
+        if: runner.os == 'macOS'
+        shell: bash
+        run: cargo test --locked --release --manifest-path native/macos/Cargo.toml
       - name: Check reachable dependency vulnerabilities
         shell: bash
         run: |

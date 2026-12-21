@@ -201,11 +201,10 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
  */
 export function Tabs(p: { items: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean; testIDPrefix?: string; fit?: boolean }) {
   const dark = () => colorScheme() === "dark";
-  // fit: full-width equal segments (page-level tab bars). The hugging layout
-  // distributes auto-width tabs unevenly and the Catalyst host stretches the
-  // track, stranding the selected pill at the far end instead of on its tab.
-  // Hugging tabs therefore get a minimum width and centered labels too, so
-  // short labels (rule/global/direct) stay equal and centered on both hosts.
+  // fit: full-width equal segments (page-level tab bars) so uneven label
+  // widths do not crowd or strand the selected pill. Hugging tabs keep a
+  // minimum width and fixed line box so short labels (rule/global/direct)
+  // stay equal and centered across desktop hosts.
   const chrome = segmentedChrome();
   return <NativeTabs style={{ flexDirection: "row", ...(p.fit ? { width: "100%" } : { alignSelf: "flex-start" }), gap: 2, padding: 3, borderRadius: 10, backgroundColor: chrome.track, borderWidth: 1, borderColor: chrome.trackBorder }}
     indicatorStyle={{ top: 3, bottom: 3, borderRadius: 7, backgroundColor: chrome.indicator, borderWidth: 1, borderColor: chrome.indicatorBorder, boxShadow: chrome.indicatorShadow }}>

@@ -15,7 +15,7 @@ if [[ "$host_os" == Darwin && "$host_arch" == arm64 ]]; then
   platform="macos-arm64"
   archive_name="nsh-macos-arm64.tar.gz"
   expected_sha256="023f7b2d5c6fa2cc8d4bfe7e65810424234bdd0b3eb4f2f7d0f4dfec96026301"
-  default_embeds="ios,android"
+  default_embeds="none"
 elif [[ "$host_os" == Linux && ( "$host_arch" == x86_64 || "$host_arch" == amd64 ) ]]; then
   platform="linux-x86_64"
   archive_name="nsh-linux-x86_64.tar.gz"

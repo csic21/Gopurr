@@ -16,7 +16,6 @@ export NPM_CONFIG_CACHE
 BIN := bin/Gopurr
 NSH := $(CURDIR)/.cache/nsh/nsh/bin/nsh
 NSH_TSC ?= $(shell command -v tsc 2>/dev/null)
-NATIVE_TARGET ?= catalyst
 NATIVE_ANDROID_ABI ?= arm64-v8a
 NATIVE_ANDROID_SERIAL ?= emulator-5580
 
@@ -49,8 +48,8 @@ native-test: native-tools
 	go test ./sdk/engine ./internal/workflow ./internal/profile ./internal/nativehost ./internal/app ./cmd/gopurr-bridge
 	$(NSH) test native/ui
 
-native-bundle: native-ui
-	bash scripts/build-native-apple.sh $(NATIVE_TARGET)
+native-bundle: native-desktop-ui
+	bash scripts/build-native-macos.sh
 
 native-run: native-bundle
 	open "bin/native/Gopurr.app"

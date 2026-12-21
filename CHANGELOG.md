@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.136
+
+- macOS 正式桌面从 Mac Catalyst（Swift/UIKit）迁移至 NSH 原生 AppKit Rust 宿主（`native/macos` + `nsh-platform-macos`），架构与 Windows、Linux 桌面端保持一致：移除前端内嵌的第二个 Go 运行时（`libgopurr.a`），改由 Rust 宿主通过私有认证 Unix socket 直接监管 `gopurr-desktop`；同步退役 Mac Catalyst 与本地 iOS Simulator 预览宿主。
+- macOS 最低支持版本调整为 **macOS 14.0（Sonoma）** 及以上 Apple Silicon；保留原应用身份（`io.github.gopurr.app`）、数据目录（`~/Library/Application Support/Gopurr`）与 Ed25519 整包签名更新链路，现有 Catalyst 版本可直接应用内升级并保留全部订阅、覆写与偏好。
+- 原生 AppKit 宿主支持启动前按偏好设置静默启动与程序坞图标策略（无启动闪烁）、标准 macOS 菜单栏与快捷键、38pt 透明标题栏原生拖动、系统托盘菜单与轻量模式视图释放，并修复 AppKit 下 `Select` 弹层打开时的键盘焦点交接。
+
 ## 0.6.135
 
 - 修复订阅更新后策略组仍引用已删除节点时整份配置无法应用的问题。应用和更新订阅时会去掉不存在的成员，并清掉策略组本地修改里保存的同名引用；清掉之后一个成员都没有时仍会提示。在编辑器里新填入、当前配置中不存在的成员名称仍会拒绝保存。规则、链式代理和入站出口里的同名引用保持原样，需要自行修改。

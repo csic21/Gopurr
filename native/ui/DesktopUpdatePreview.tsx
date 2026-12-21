@@ -16,7 +16,7 @@ usePreviewTransport(async(method,params)=>{
 
 下载：
 
-- macOS 12 及以上 Apple Silicon：gopurr-arm64.dmg。
+- macOS 14 及以上 Apple Silicon：gopurr-arm64.dmg。
 - Windows 10 1809 及以上／Windows 11 x64：gopurr-setup-amd64.exe。
 - Android 9 及以上 ARM64：gopurr-android-arm64-v8a.apk。
 - Android x86_64：gopurr-android-x86_64.apk。

@@ -52,7 +52,7 @@ func fixture(t *testing.T) testRelease {
 		}
 	}
 	write("Contents/Info.plist", []byte(`<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>io.github.gopurr.native</string><key>CFBundleExecutable</key><string>Gopurr Native</string><key>CFBundleShortVersionString</key><string>1.2.3</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleURLTypes</key><array><dict><key>nested</key><string>ignored</string></dict></array></dict></plist>`), 0o644)
-	write("Contents/MacOS/Gopurr Native", machO(6), 0o755)
+	write("Contents/MacOS/Gopurr Native", machO(1), 0o755)
 	write("Contents/Resources/gopurr-desktop", machO(1), 0o755)
 	write("Contents/Resources/nsh/app.json", []byte(`{"id":"io.github.gopurr.nsh.preview"}`), 0o644)
 	write("Contents/Resources/nsh/capabilities.json", []byte(`{"host":["desktop.dispatch"]}`), 0o644)
@@ -73,12 +73,20 @@ func fixture(t *testing.T) testRelease {
 	if err = os.WriteFile(o.configPath, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return testRelease{o, c, key, inspectors{func(string) (*debug.BuildInfo, error) { return helperInfo(c, o.bundleID), nil }, func(string) error { return nil }}}
+	return testRelease{o, c, key, inspectors{func(path string) (*debug.BuildInfo, error) {
+		if filepath.Base(path) == "gopurr-desktop" {
+			return helperInfo(c, o.bundleID), nil
+		}
+		return nil, fmt.Errorf("not a Go executable: %s", path)
+	}, func(string) error { return nil }}}
 }
 func machO(platform uint32) []byte {
+	return machOWithMinOS(platform, 0x0e0000)
+}
+func machOWithMinOS(platform, minos uint32) []byte {
 	// A minimal arm64 executable header with LC_BUILD_VERSION. These fixtures
 	// are never run, signed, installed, or mistaken for production binaries.
-	values := []uint32{0xfeedfacf, 0x0100000c, 0, 2, 1, 24, 0, 0, 0x32, 24, platform, 0x0f0000, 0x0f0000, 0}
+	values := []uint32{0xfeedfacf, 0x0100000c, 0, 2, 1, 24, 0, 0, 0x32, 24, platform, minos, minos, 0}
 	var b bytes.Buffer
 	for _, v := range values {
 		_ = binary.Write(&b, binary.LittleEndian, v)
@@ -119,7 +127,7 @@ func TestProductionPackagePreservesDesktopTrustAndFeeds(t *testing.T) {
 	}
 	b = bytes.ReplaceAll(b, []byte("io.github.gopurr.native"), []byte("io.github.gopurr.app"))
 	b = bytes.ReplaceAll(b, []byte("<string>Gopurr Native</string>"), []byte("<string>Gopurr</string>"))
-	b = bytes.Replace(b, []byte("</dict></plist>"), []byte("<key>GopurrDataDirectory</key><string>Gopurr</string><key>LSMinimumSystemVersion</key><string>12.0</string></dict></plist>"), 1)
+	b = bytes.Replace(b, []byte("</dict></plist>"), []byte("<key>GopurrDataDirectory</key><string>Gopurr</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>"), 1)
 	os.WriteFile(plist, b, 0644)
 	os.Rename(filepath.Join(f.options.app, "Contents/MacOS/Gopurr Native"), filepath.Join(f.options.app, "Contents/MacOS/Gopurr"))
 	var marker nativeBuild
@@ -130,7 +138,12 @@ func TestProductionPackagePreservesDesktopTrustAndFeeds(t *testing.T) {
 	marker.DataDirectory = "Gopurr"
 	b, _ = json.Marshal(marker)
 	os.WriteFile(markerPath, b, 0644)
-	f.inspect.buildInfo = func(string) (*debug.BuildInfo, error) { return helperInfo(f.config, "io.github.gopurr.app"), nil }
+	f.inspect.buildInfo = func(path string) (*debug.BuildInfo, error) {
+		if filepath.Base(path) == "gopurr-desktop" {
+			return helperInfo(f.config, "io.github.gopurr.app"), nil
+		}
+		return nil, fmt.Errorf("not a Go executable: %s", path)
+	}
 	if err := run(args(f, "-production", "-sign", "-key-env", "TEST_KEY"), func(string) string { return base64.StdEncoding.EncodeToString(f.key) }, io.Discard, f.inspect); err != nil {
 		t.Fatal(err)
 	}
@@ -282,12 +295,16 @@ func TestRejectsAChangedPublicKeyBeforeCreatingOutput(t *testing.T) {
 	}
 }
 func TestRejectsLegacyHostMobileUIAndMissingHelper(t *testing.T) {
-	for _, scenario := range []string{"legacy", "mobile", "helper", "identity", "version"} {
+	for _, scenario := range []string{"legacy-go", "catalyst", "macos-too-new", "mobile", "helper", "identity", "version"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := fixture(t)
 			switch scenario {
-			case "legacy":
-				os.WriteFile(filepath.Join(f.options.app, "Contents/MacOS/Gopurr Native"), machO(1), 0o755)
+			case "legacy-go":
+				f.inspect.buildInfo = func(string) (*debug.BuildInfo, error) { return helperInfo(f.config, f.options.bundleID), nil }
+			case "catalyst":
+				os.WriteFile(filepath.Join(f.options.app, "Contents/MacOS/Gopurr Native"), machO(6), 0o755)
+			case "macos-too-new":
+				os.WriteFile(filepath.Join(f.options.app, "Contents/MacOS/Gopurr Native"), machOWithMinOS(1, 0x0f0000), 0o755)
 			case "mobile":
 				os.WriteFile(filepath.Join(f.options.app, "Contents/Resources/nsh/capabilities.json"), []byte(`{"host":["engine.dispatch"]}`), 0o644)
 			case "helper":

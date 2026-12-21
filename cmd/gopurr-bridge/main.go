@@ -1,7 +1,7 @@
-//go:build cgo && !desktoponly
+//go:build cgo
 
 // Command gopurr-bridge exposes the Go engine to native NSH hosts. Build it as
-// a C archive on Apple platforms, or a shared library for JNI/other hosts.
+// a shared library for JNI/mobile hosts.
 package main
 
 /*

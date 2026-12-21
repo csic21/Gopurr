@@ -107,11 +107,12 @@ job that ran the migration, update, core, service and UI acceptance checks.
 
 The macOS production entry point is now `scripts/release` / `make bundle`.
 It builds `bin/darwin-arm64/Gopurr.app` with the established
-`io.github.gopurr.app` identity, `Contents/MacOS/Gopurr` executable and
-`Application Support/Gopurr` data directory. `make native-bundle` remains an
-isolated preview. The Catalyst deployment target is iOSMac 15 / macOS 12;
-production validation checks the plist floor so the preview's earlier macOS
-14 plist cannot silently replace the legacy minimum.
+`io.github.gopurr.app` identity, `Contents/MacOS/Gopurr` native AppKit Rust
+executable and `Application Support/Gopurr` data directory.
+`make native-bundle` remains an isolated preview. The macOS deployment target
+is macOS 14.0; production validation enforces `LSMinimumSystemVersion = 14.0`
+and requires an arm64 native macOS (`PLATFORM_MACOS`) Rust Mach-O host while
+rejecting retired Mac Catalyst and legacy Go hosts.
 
 `GOPURR_NATIVE_DISTRIBUTION=1` selects the production identity; the release
 driver also supplies the native update feed. Packaging requires `-production`,
@@ -132,7 +133,7 @@ Previews do not automatically merge into the production home.
 
 The release workflow requires `TestNativeDesktopMigrationRoundtrip` before
 publication. An isolated identity, generated keys and loopback HTTP exercise
-the old updater, the actual Swift/NSH host, rejected signatures and a second
+the old updater, the actual Rust AppKit/NSH host, rejected signatures and a second
 whole-bundle update. `verify-update` separately installs the actual release
 archive using the existing production public key. Neither verification
 modifies an installed user application or system proxy. Evidence and
@@ -149,7 +150,7 @@ the production release driver enables the native feed explicitly.
 
 ## Build a release helper
 
-The Swift NSH executable and the Go desktop helper ship in one app bundle.
+The Rust AppKit NSH executable and the Go desktop helper ship in one app bundle.
 The helper must be built with its real version, the existing public key and
 the **native** feed. Obtain the exact flags without reading any private key:
 
@@ -162,7 +163,7 @@ feed is supplied. It also writes the required bundle build marker:
 
 ```sh
 GOPURR_NATIVE_UPDATE_FEED=https://github.com/csic21/Gopurr/releases/latest/download/update-native-darwin-arm64.json \
-  bash scripts/build-native-apple.sh catalyst
+  bash scripts/build-native-macos.sh
 ```
 
 Omitting `GOPURR_NATIVE_UPDATE_FEED` builds the isolated development app with
@@ -180,8 +181,8 @@ For the preview identity the flags set (production uses `io.github.gopurr.app`):
 - `gopurr/internal/buildinfo.Version`
 
 Pass this output as **one** argument to `go build -ldflags "$native_update_flags"`
-when explicitly building the Catalyst release helper. Do not set these update
-flags in the default development build. Neither the helper nor the Swift app
+when explicitly building the macOS release helper. Do not set these update
+flags in the default development build. Neither the helper nor the Rust host
 ever receives the private signing key.
 
 For this repository's current `tagPrefix: "v"`, the feed is:
@@ -211,15 +212,16 @@ or producing any artifacts:
 go run ./scripts/package-native-update -app 'bin/native/Gopurr.app'
 ```
 
-The tool checks the bundle identity and version, an arm64 Mac Catalyst host,
+The tool checks the bundle identity and version, an arm64 native macOS 14.0
+AppKit Rust host (rejecting retired Catalyst and legacy Go hosts),
 the Go helper's embedded production/native feed/public key/version/identity, desktop NSH
 capabilities and JS/bytecode resources, licenses, safe symlinks and the whole
 bundle's `codesign --verify --deep --strict` result. It also requires
 `Contents/Resources/native-build.json` with schema 1, `ui: "nsh-desktop"`,
 `backend: "desktop-v2"`, matching `version`, `updateFeed`, `updatePublicKey`,
 and `updateEnabled: true`. The ordinary development build records disabled
-updates and is refused. It rejects the legacy
-AppKit host, mobile UI and development helper without update trust settings.
+updates and is refused. It rejects legacy Go
+AppKit hosts, retired Catalyst hosts, mobile UI and development helpers without update trust settings.
 The input must remain unchanged while packaging is running.
 
 In an explicitly authorized release job, provide the existing GitHub secret
@@ -271,7 +273,7 @@ Gopurr.app/
 This is the layout mygo's macOS updater expects. Its install target is the
 app bundle three parent directories above the helper in `Contents/Resources`.
 It downloads and stages the complete replacement bundle and swaps it after
-the helper exits. The Swift host must quit before that exit, and the existing
+the helper exits. The Rust host must quit before that exit, and the existing
 relaunch integration must start the new NSH host rather than the helper.
 
 The JSON manifest uses mygo's `version`, `notes`, RFC 3339 `date`, HTTPS `url`,

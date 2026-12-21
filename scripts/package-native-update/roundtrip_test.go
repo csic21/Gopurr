@@ -32,7 +32,7 @@ import (
 )
 
 // This opt-in test launches only disposable bundles and uses generated keys,
-// loopback HTTP, a synthetic legacy home and the actual Swift/NSH frontend.
+// loopback HTTP, a synthetic legacy home and the actual Rust/NSH frontend.
 // It covers both updater locations (old MacOS executable and NSH Resources
 // helper), the installer/relaunch handshake and retained model data.
 func TestNativeDesktopMigrationRoundtrip(t *testing.T) {
@@ -122,7 +122,7 @@ func TestNativeDesktopMigrationRoundtrip(t *testing.T) {
 				return
 			}
 			plist := filepath.Join(app, "Contents/Info.plist")
-			for field, value := range map[string]string{"CFBundleIdentifier": testBundleID, "CFBundleName": "Gopurr", "CFBundleDisplayName": "Gopurr", "CFBundleExecutable": "Gopurr", "CFBundleShortVersionString": ver, "GopurrDataDirectory": "Gopurr", "LSMinimumSystemVersion": "12.0"} {
+			for field, value := range map[string]string{"CFBundleIdentifier": testBundleID, "CFBundleName": "Gopurr", "CFBundleDisplayName": "Gopurr", "CFBundleExecutable": "Gopurr", "CFBundleShortVersionString": ver, "GopurrDataDirectory": "Gopurr", "LSMinimumSystemVersion": "14.0"} {
 				if err := runFixtureCommandErr(repo, "/usr/libexec/PlistBuddy", "-c", "Set :"+field+" "+value, plist); err != nil {
 					buildErrs[idx] = err
 					return

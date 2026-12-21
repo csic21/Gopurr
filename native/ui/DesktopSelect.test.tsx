@@ -73,3 +73,28 @@ for(const platform of ['ios','macos','windows'] as const) {
     expect(app.shows('text:choice:true')).toBe(true);
   });
 }
+
+test('desktop selector on macOS steps once per arrow after focusing Command and works after text input',async()=>{
+  const app=await open('./Desktop.tsx',{host:fixture(),platform:'macos',width:1060,height:720,locale:'en-US'});
+  await app.press('id:feature-policy-dns');
+  await app.waitFor('id:feature-policy-dns-options');
+  await app.wait(60);
+  await app.keyboard.press('down');
+  await app.keyboard.press('enter');
+  await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==='desktop.features.policy'));
+  const first=app.host.calls().find(c=>(c.data as any)?.method==='desktop.features.policy');
+  expect((first?.data as any)?.params).toEqual({kind:'dns',enabled:true});
+  await app.waitFor('id:feature-policy-dns-options',{state:'gone'});
+
+  // Opening a selector while a SearchField has focus moves focus into the popup cleanly.
+  await app.press('id:desktop-nav-logs');
+  await app.waitFor('id:logs-search');
+  await app.type('id:logs-search','dns');
+  await app.press('label:Log level');
+  await app.waitFor('text:debug');
+  await app.wait(60);
+  await app.keyboard.press('down');
+  await app.keyboard.press('enter');
+  await app.waitFor('text:debug');
+  expect(app.value('id:logs-search')).toBe('dns');
+});

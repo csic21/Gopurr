@@ -1,0 +1,908 @@
+use crate::{
+    bridge::{NativeBridge, OpenOutcome},
+    plist::{LaunchConfig, read_initial_prefs, resolve_launch_config},
+    tray::{TrayCallbacks, TrayController},
+    window::{
+        DEFAULT_HEIGHT, DEFAULT_WIDTH, TITLEBAR_HEIGHT, TITLEBAR_INSET, apply_appearance,
+        apply_chrome, create_window, focus_window, install_main_menu, parse_appearance,
+    },
+};
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use nsh_engine::{HostChannel, Policy, parse_capabilities};
+use nsh_platform_macos::{App, AppOptions, AppView, AssetBase, Bundle, Limits};
+use objc2::{
+    MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
+};
+use objc2_app_kit::{
+    NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationTerminateReply, NSAutoresizingMaskOptions, NSWindow, NSWindowDelegate,
+};
+use objc2_foundation::{
+    NSArray, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, NSURL,
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    ptr::NonNull,
+    rc::Rc,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+const CHANNELS: &[&str] = &[
+    "desktop.dispatch",
+    "desktop.file.open",
+    "desktop.file.save",
+    "desktop.clipboard.write",
+    "desktop.openURL",
+    "desktop.reveal",
+    "desktop.window.close",
+    "desktop.window.dirty",
+    "desktop.window.repaint",
+];
+
+thread_local! {
+    static CONTROLLER: RefCell<Option<Rc<AppController>>> = const { RefCell::new(None) };
+}
+
+fn with_controller<R>(f: impl FnOnce(&Rc<AppController>) -> R) -> Option<R> {
+    let ctrl = CONTROLLER.with(|slot| slot.borrow().clone());
+    ctrl.as_ref().map(f)
+}
+
+fn run_on_main(f: impl FnOnce() + Send + 'static) {
+    DispatchQueue::main().exec_async(f);
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    #[name = "GopurrAppDelegate"]
+    struct GopurrAppDelegate;
+
+    unsafe impl NSObjectProtocol for GopurrAppDelegate {}
+
+    unsafe impl NSApplicationDelegate for GopurrAppDelegate {
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_finish_launching(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_did_finish_launching());
+        }
+
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(
+            &self,
+            _sender: &NSApplication,
+            _has_visible_windows: bool,
+        ) -> bool {
+            with_controller(|c| c.show_desktop());
+            true
+        }
+
+        #[unsafe(method(applicationDidBecomeActive:))]
+        fn did_become_active(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_did_become_active());
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
+            let mut incoming = Vec::new();
+            for url in urls {
+                if let Some(s) = url.absoluteString() {
+                    let s = s.to_string();
+                    if s.starts_with("gopurr://") || s.starts_with("clash://") {
+                        incoming.push(s);
+                    }
+                }
+            }
+            if !incoming.is_empty() {
+                with_controller(|c| {
+                    for url in incoming {
+                        c.bridge.import_url(url);
+                    }
+                });
+            }
+        }
+
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _sender: &NSApplication) -> NSApplicationTerminateReply {
+            with_controller(|c| c.request_quit());
+            NSApplicationTerminateReply::TerminateCancel
+        }
+    }
+
+    impl GopurrAppDelegate {
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _sender: Option<&AnyObject>) {
+            with_controller(|c| c.open_page("settings"));
+        }
+    }
+);
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    #[name = "GopurrWindowDelegate"]
+    struct GopurrWindowDelegate;
+
+    unsafe impl NSObjectProtocol for GopurrWindowDelegate {}
+
+    unsafe impl NSWindowDelegate for GopurrWindowDelegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSWindow) -> bool {
+            with_controller(|c| c.request_window_close());
+            false
+        }
+
+        #[unsafe(method(windowDidMiniaturize:))]
+        fn window_did_miniaturize(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_window_miniaturized());
+        }
+
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn window_did_deminiaturize(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_window_deminiaturized());
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            with_controller(|c| c.sync_chrome());
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn window_did_enter_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.sync_chrome());
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn window_did_exit_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.sync_chrome());
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            with_controller(|c| c.sync_chrome());
+        }
+    }
+);
+
+struct AppController {
+    mtm: MainThreadMarker,
+    app: Retained<NSApplication>,
+    window: Retained<NSWindow>,
+    _window_delegate: Retained<GopurrWindowDelegate>,
+    config: LaunchConfig,
+    show_window_on_launch: bool,
+    bundle: Bundle,
+    bridge: Arc<NativeBridge>,
+    tray: RefCell<Option<TrayController>>,
+    view: RefCell<Option<Rc<AppView>>>,
+    channel: RefCell<Option<HostChannel>>,
+    prefs: RefCell<Value>,
+    last_page: RefCell<String>,
+    window_visible: Cell<bool>,
+    has_unsaved_drafts: Cell<bool>,
+    applied_initial_prefs: Cell<bool>,
+    quitting: Cell<bool>,
+    tray_menu_pending: Cell<bool>,
+    titlebar_inset: Cell<f64>,
+    light_timer: RefCell<Option<Retained<NSTimer>>>,
+}
+
+impl AppController {
+    fn on_did_finish_launching(self: &Rc<Self>) {
+        // Install the menu bar tray item.
+        let on_left = {
+            let weak = Rc::downgrade(self);
+            Box::new(move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.show_desktop();
+                }
+            })
+        };
+        let on_right = {
+            let weak = Rc::downgrade(self);
+            Box::new(move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.request_tray_menu();
+                }
+            })
+        };
+        let on_command: Rc<dyn Fn(String)> = {
+            let weak = Rc::downgrade(self);
+            Rc::new(move |command| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.activate_tray_command(command);
+                }
+            })
+        };
+
+        match TrayController::new(
+            self.mtm,
+            &self.config.resources_dir,
+            TrayCallbacks {
+                on_left_click: on_left,
+                on_right_click: on_right,
+                on_command,
+            },
+        ) {
+            Ok(tray) => {
+                *self.tray.borrow_mut() = Some(tray);
+            }
+            Err(err) => {
+                log::warn!("tray unavailable: {err}");
+            }
+        }
+
+        let initial_prefs = self.prefs.borrow().clone();
+        let tray_ready = self.tray.borrow().is_some();
+        let start_hidden = tray_ready
+            && initial_prefs["silentStart"].as_bool() == Some(true)
+            && !self.show_window_on_launch;
+
+        if start_hidden {
+            self.window_visible.set(false);
+            self.window.orderOut(None);
+            self.apply_dock_policy();
+            self.schedule_light_release();
+        } else {
+            self.ensure_view_mounted();
+            self.window_visible.set(true);
+            focus_window(&self.app, &self.window);
+            self.sync_chrome();
+            self.apply_dock_policy();
+            self.bridge.visible(true);
+        }
+        self.applied_initial_prefs.set(true);
+
+        if self.config.geometry_log {
+            self.log_geometry();
+        }
+
+        // Start background backend event loop.
+        self.bridge.start_event_loop(|event| {
+            run_on_main(move || {
+                with_controller(|c| c.handle_backend_event(event));
+            });
+        });
+
+        // Forward startup URLs (gopurr://, clash://).
+        for url in &self.config.startup_urls {
+            self.bridge.import_url(url.clone());
+        }
+
+        // Automated close-window test hook.
+        if self.config.test_close_window {
+            let block = RcBlock::new(|_timer: NonNull<NSTimer>| {
+                with_controller(|c| c.request_window_close());
+            });
+            unsafe {
+                let _ = NSTimer::scheduledTimerWithTimeInterval_repeats_block(5.0, false, &block);
+            }
+        }
+    }
+
+    fn on_did_become_active(&self) {
+        if self.applied_initial_prefs.get()
+            && !self.window_visible.get()
+            && !self.quitting.get()
+        {
+            self.show_desktop();
+        }
+    }
+
+    fn on_window_miniaturized(&self) {
+        self.window_visible.set(false);
+        self.bridge.visible(false);
+        self.apply_dock_policy();
+        self.schedule_light_release();
+    }
+
+    fn on_window_deminiaturized(&self) {
+        self.cancel_light_release();
+        self.ensure_view_mounted();
+        self.window_visible.set(true);
+        self.sync_chrome();
+        self.apply_dock_policy();
+        self.bridge.visible(true);
+    }
+
+    fn sync_chrome(&self) {
+        let inset = apply_chrome(&self.window);
+        if (inset - self.titlebar_inset.get()).abs() > 0.5 {
+            self.titlebar_inset.set(inset);
+            self.send_ui_event(json!({
+                "kind": "chrome",
+                "value": { "left": inset, "height": TITLEBAR_HEIGHT },
+            }));
+        }
+    }
+
+    fn log_geometry(&self) {
+        let frame = self.window.frame();
+        let scale = self.window.backingScaleFactor();
+        let tray_visible = self
+            .tray
+            .borrow()
+            .as_ref()
+            .is_some_and(|t| t.is_visible());
+        eprintln!(
+            "[gopurr-macos] geometry frame={}x{} scale={} tray_visible={} visible={}",
+            frame.size.width,
+            frame.size.height,
+            scale,
+            tray_visible,
+            self.window_visible.get()
+        );
+    }
+
+    fn ensure_view_mounted(&self) {
+        if self.view.borrow().is_some() {
+            return;
+        }
+        let channel = HostChannel::default();
+        self.install_host_handlers(&channel);
+        self.set_host_params(&channel);
+
+        let appearance = parse_appearance(self.prefs.borrow()["appearance"].as_str());
+        let mut limits = Limits::default();
+        limits.memory_bytes = 128 * 1024 * 1024;
+        limits.call_budget = Duration::from_secs(2);
+        limits.max_nodes = 50_000;
+
+        let content_bounds = self
+            .window
+            .contentView()
+            .map(|v| v.bounds().size)
+            .filter(|s| s.width > 0.0 && s.height > 0.0)
+            .unwrap_or(objc2_foundation::NSSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
+
+        let view = AppView::new(
+            self.mtm,
+            AppOptions {
+                fps: std::env::var_os("GOPURR_NATIVE_PERF").is_some(),
+                app_id: if self.config.is_production_home {
+                    "io.github.gopurr.app".into()
+                } else {
+                    "io.github.gopurr.native".into()
+                },
+                title: "Gopurr".into(),
+                size: (content_bounds.width.round() as i32, content_bounds.height.round() as i32),
+                host: channel.clone(),
+                asset_base: Some(AssetBase::Directory(
+                    self.config.resources_dir.join("nsh/assets"),
+                )),
+                data_dir: Some(self.config.home_dir.join("ui")),
+                appearance,
+                limits,
+                ..AppOptions::default()
+            },
+        );
+
+        let ns_view = view.view();
+        ns_view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        self.window.setContentView(Some(&ns_view));
+        view.load(App::Js(self.bundle.clone()));
+
+        *self.channel.borrow_mut() = Some(channel);
+        *self.view.borrow_mut() = Some(view);
+    }
+
+    fn release_view(&self) {
+        self.cancel_light_release();
+        if let Some(view) = self.view.borrow_mut().take() {
+            view.stop();
+            let ns_view = view.view();
+            ns_view.removeFromSuperview();
+            self.window.setContentView(None);
+        }
+        self.channel.borrow_mut().take();
+        self.bridge.light_released();
+    }
+
+    fn set_host_params(&self, channel: &HostChannel) {
+        let page = self.last_page.borrow().clone();
+        let inset = self.titlebar_inset.get();
+        let params = json!({
+            "nativeHost": true,
+            "desktop": true,
+            "platform": "darwin",
+            "nativeTitlebarInset": inset,
+            "nativeTitlebarHeight": TITLEBAR_HEIGHT,
+            "page": page,
+            "engine": {
+                "transport": "native",
+                "vpnAvailable": false,
+            }
+        });
+        if let Some(map) = params.as_object() {
+            channel.set_params(map.clone());
+        }
+    }
+
+    fn install_host_handlers(&self, channel: &HostChannel) {
+        for &name in CHANNELS {
+            let bridge = Arc::clone(&self.bridge);
+            channel.handle(name, move |call| {
+                let data = call.data().clone();
+                match name {
+                    "desktop.window.close" => {
+                        run_on_main(|| {
+                            with_controller(|c| {
+                                if c.tray.borrow().is_some() {
+                                    c.hide_desktop();
+                                } else {
+                                    c.request_quit();
+                                }
+                            });
+                        });
+                        call.resolve(json!({ "ok": true }));
+                        return;
+                    }
+                    "desktop.window.repaint" => {
+                        run_on_main(|| {
+                            with_controller(|c| {
+                                if let Some(content) = c.window.contentView() {
+                                    content.setNeedsDisplay(true);
+                                }
+                            });
+                        });
+                        call.resolve(json!({ "ok": true }));
+                        return;
+                    }
+                    "desktop.window.dirty" => {
+                        if let Some(dirty) = data.get("dirty").and_then(|v| v.as_bool()) {
+                            run_on_main(move || {
+                                with_controller(|c| c.set_dirty(dirty));
+                            });
+                            call.resolve(json!({ "ok": true }));
+                        } else {
+                            call.reject("A draft state is required");
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+
+                let bridge = Arc::clone(&bridge);
+                thread::spawn(move || {
+                    let reply = if name == "desktop.dispatch" {
+                        let method = data
+                            .get("method")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let params = data
+                            .get("params")
+                            .cloned()
+                            .unwrap_or_else(|| json!({}));
+                        bridge.request(method, params).inspect(|envelope| {
+                            if method == "desktop.snapshot"
+                                && envelope.get("error").is_none_or(|v| v.is_null())
+                            {
+                                if let Some(result) = envelope.get("result").cloned() {
+                                    run_on_main(move || {
+                                        with_controller(|c| c.apply_snapshot(&result));
+                                    });
+                                }
+                            }
+                        })
+                    } else {
+                        let host_method = name.replacen("desktop.", "host.", 1);
+                        bridge.result(&host_method, data)
+                    };
+
+                    if matches!(name, "desktop.file.open" | "desktop.file.save") && reply.is_ok() {
+                        run_on_main(|| {
+                            with_controller(|c| {
+                                if c.window_visible.get() {
+                                    focus_window(&c.app, &c.window);
+                                }
+                            });
+                        });
+                    }
+
+                    call.reply(reply);
+                });
+            });
+        }
+    }
+
+    fn show_desktop(&self) {
+        self.cancel_light_release();
+        self.ensure_view_mounted();
+        self.window_visible.set(true);
+        self.apply_dock_policy();
+        focus_window(&self.app, &self.window);
+        self.sync_chrome();
+        self.bridge.visible(true);
+    }
+
+    fn open_page(&self, page: &str) {
+        *self.last_page.borrow_mut() = page.to_owned();
+        let was_released = self.view.borrow().is_none();
+        self.show_desktop();
+        if !was_released {
+            self.send_ui_event(json!({
+                "kind": "show",
+                "value": { "page": page },
+            }));
+        }
+    }
+
+    fn hide_desktop(&self) {
+        if self.tray.borrow().is_none() {
+            return;
+        }
+        self.window_visible.set(false);
+        self.window.orderOut(None);
+        self.bridge.visible(false);
+        self.apply_dock_policy();
+        self.schedule_light_release();
+    }
+
+    fn request_window_close(&self) {
+        if self.tray.borrow().is_none() {
+            self.request_quit();
+            return;
+        }
+        let acknowledged = self.prefs.borrow()["closeToTrayAcknowledged"].as_bool() == Some(true);
+        if acknowledged {
+            self.hide_desktop();
+        } else {
+            self.send_ui_event(json!({ "kind": "closeRequested" }));
+        }
+    }
+
+    fn set_dirty(&self, dirty: bool) {
+        self.has_unsaved_drafts.set(dirty);
+        if dirty {
+            self.cancel_light_release();
+        } else {
+            self.schedule_light_release();
+        }
+    }
+
+    fn apply_snapshot(&self, snapshot: &Value) {
+        if let Some(page) = snapshot.get("page").and_then(|v| v.as_str()) {
+            *self.last_page.borrow_mut() = page.to_owned();
+        }
+        if let Some(prefs) = snapshot.get("prefs")
+            && prefs.is_object()
+        {
+            self.apply_prefs(prefs);
+        }
+    }
+
+    fn apply_prefs(&self, new_prefs: &Value) {
+        let prev = self.prefs.borrow().clone();
+        let release_changed = prev["lightMode"] != new_prefs["lightMode"]
+            || prev["lightDelaySeconds"] != new_prefs["lightDelaySeconds"];
+        *self.prefs.borrow_mut() = new_prefs.clone();
+
+        let appearance = parse_appearance(new_prefs["appearance"].as_str());
+        let view_ref = self.view.borrow().clone();
+        apply_appearance(&self.app, &self.window, view_ref.as_deref(), appearance);
+        self.apply_dock_policy();
+        if release_changed {
+            self.schedule_light_release();
+        }
+    }
+
+    fn apply_dock_policy(&self) {
+        let tray_ready = self.tray.borrow().is_some();
+        let policy = self
+            .prefs
+            .borrow()
+            .get("dockVisibility")
+            .and_then(|v| v.as_str())
+            .unwrap_or("show")
+            .to_owned();
+        let hide_dock = tray_ready
+            && (policy == "hide" || (policy == "follow-window" && !self.window_visible.get()));
+        let desired = if hide_dock {
+            NSApplicationActivationPolicy::Accessory
+        } else {
+            NSApplicationActivationPolicy::Regular
+        };
+        if self.app.activationPolicy() != desired {
+            self.app.setActivationPolicy(desired);
+            if desired == NSApplicationActivationPolicy::Regular && self.window_visible.get() {
+                focus_window(&self.app, &self.window);
+            }
+        }
+    }
+
+    fn cancel_light_release(&self) {
+        if let Some(timer) = self.light_timer.borrow_mut().take() {
+            timer.invalidate();
+        }
+    }
+
+    fn schedule_light_release(&self) {
+        self.cancel_light_release();
+        if self.window_visible.get() || self.has_unsaved_drafts.get() {
+            return;
+        }
+        if self.prefs.borrow()["lightMode"].as_bool() != Some(true) {
+            return;
+        }
+        let seconds = self
+            .prefs
+            .borrow()
+            .get("lightDelaySeconds")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(60.0)
+            .max(1.0);
+        let block = RcBlock::new(|_timer: NonNull<NSTimer>| {
+            with_controller(|c| {
+                if !c.window_visible.get() && !c.has_unsaved_drafts.get() {
+                    c.release_view();
+                }
+            });
+        });
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, false, &block) };
+        *self.light_timer.borrow_mut() = Some(timer);
+    }
+
+    fn request_tray_menu(&self) {
+        if self.tray_menu_pending.replace(true) {
+            return;
+        }
+        let bridge = Arc::clone(&self.bridge);
+        thread::spawn(move || {
+            let reply = bridge.result("host.tray.menu", json!({}));
+            run_on_main(move || {
+                with_controller(|c| {
+                    c.tray_menu_pending.set(false);
+                    match reply {
+                        Ok(items) => {
+                            if let Some(tray) = c.tray.borrow().as_ref() {
+                                tray.show_menu(&items);
+                            }
+                        }
+                        Err(err) => {
+                            c.show_desktop();
+                            c.send_ui_event(json!({ "kind": "error", "value": err }));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    fn activate_tray_command(&self, command: String) {
+        let bridge = Arc::clone(&self.bridge);
+        thread::spawn(move || {
+            if let Err(err) = bridge.result("host.tray.activate", json!({ "command": command })) {
+                run_on_main(move || {
+                    with_controller(|c| {
+                        c.show_desktop();
+                        c.send_ui_event(json!({ "kind": "error", "value": err }));
+                    });
+                });
+            }
+        });
+    }
+
+    fn request_quit(&self) {
+        if self.quitting.replace(true) {
+            return;
+        }
+        let bridge = Arc::clone(&self.bridge);
+        thread::spawn(move || match bridge.shutdown() {
+            Ok(()) => {
+                std::process::exit(0);
+            }
+            Err(err) => {
+                run_on_main(move || {
+                    with_controller(|c| {
+                        c.quitting.set(false);
+                        c.show_desktop();
+                        c.send_ui_event(json!({ "kind": "error", "value": err }));
+                    });
+                });
+            }
+        });
+    }
+
+    fn handle_backend_event(&self, event: Value) {
+        match event.get("kind").and_then(|v| v.as_str()).unwrap_or("") {
+            "quit" => {
+                self.quitting.set(true);
+                self.bridge.stop_events();
+                // Exit promptly so `gopurr-desktop --wait-for-frontend-exit`
+                // can complete update relaunches cleanly.
+                std::process::exit(0);
+            }
+            "show" => {
+                if let Some(page) = event
+                    .get("value")
+                    .and_then(|v| v.get("page"))
+                    .and_then(|v| v.as_str())
+                {
+                    *self.last_page.borrow_mut() = page.to_owned();
+                }
+                let was_released = self.view.borrow().is_none();
+                self.show_desktop();
+                if was_released {
+                    return;
+                }
+            }
+            "prefs" => {
+                if let Some(prefs) = event.get("value")
+                    && prefs.is_object()
+                {
+                    self.apply_prefs(prefs);
+                }
+            }
+            _ => {}
+        }
+        self.send_ui_event(event);
+    }
+
+    fn send_ui_event(&self, event: Value) {
+        if let Some(channel) = self.channel.borrow().as_ref() {
+            let _ = channel.send("desktop.event", event);
+        }
+    }
+}
+
+fn load_ui_bundle(resources_dir: &Path) -> Result<Bundle, String> {
+    let bundle_path = resources_dir.join("nsh/bundle.nshc");
+    let mut bundle = unsafe { Bundle::read_trusted(&bundle_path) }
+        .map_err(|e| format!("Cannot load UI bundle {}: {e}", bundle_path.display()))?;
+    let granted = parse_capabilities(
+        &json!({
+            "host": CHANNELS,
+            "application": true,
+            "windows": { "kinds": ["normal"], "max": 1 },
+            "statusBar": true,
+        })
+        .to_string(),
+    )?;
+    let declared = bundle.policy.declared.clone();
+    bundle = bundle.with_policy(Policy {
+        declared,
+        granted: Some(granted),
+        ..Default::default()
+    });
+    Ok(bundle)
+}
+
+fn show_fatal_alert(mtm: MainThreadMarker, title: &str, detail: &str) {
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    let alert = NSAlert::new(mtm);
+    alert.setAlertStyle(NSAlertStyle::Critical);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(detail));
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    alert.runModal();
+}
+
+pub fn run() -> Result<(), String> {
+    let config = resolve_launch_config()?;
+
+    // Open or activate backend BEFORE initializing AppKit UI so a second-instance
+    // launch forwards activation and exits immediately with zero Dock bounce.
+    let bridge = match NativeBridge::open(config.clone())? {
+        OpenOutcome::Ready(bridge) => bridge,
+        OpenOutcome::AlreadyRunning => {
+            NativeBridge::activate_existing(&config);
+            return Ok(());
+        }
+    };
+
+    let mtm = MainThreadMarker::new().ok_or_else(|| "Gopurr must run on the main thread".to_owned())?;
+
+    // Query initial desktop.snapshot once from the ready backend so post-migration
+    // prefs and one-shot `startup.showWindow` (e.g. post-update relaunch) are known
+    // before choosing the initial NSApplication activation policy and window visibility.
+    let initial_snapshot = bridge.result("desktop.snapshot", json!({})).ok();
+    let initial_prefs = initial_snapshot
+        .as_ref()
+        .and_then(|s| s.get("prefs"))
+        .filter(|p| p.is_object())
+        .cloned()
+        .unwrap_or_else(|| read_initial_prefs(&config.home_dir));
+    let snapshot_show_window = initial_snapshot
+        .as_ref()
+        .and_then(|s| s.get("startup"))
+        .and_then(|st| st.get("showWindow"))
+        .and_then(|v| v.as_bool())
+        == Some(true);
+    let show_window_on_launch = config.show_window_on_launch || snapshot_show_window;
+    let initial_page = if std::env::var_os("GOPURR_NATIVE_PAGE").is_some() {
+        config.initial_page.clone()
+    } else {
+        initial_snapshot
+            .as_ref()
+            .and_then(|s| s.get("page"))
+            .and_then(|v| v.as_str())
+            .filter(|p| crate::plist::VALID_PAGES.contains(p))
+            .map(str::to_owned)
+            .unwrap_or_else(|| config.initial_page.clone())
+    };
+
+    let bundle = match load_ui_bundle(&config.resources_dir) {
+        Ok(b) => b,
+        Err(err) => {
+            let _ = bridge.shutdown();
+            show_fatal_alert(mtm, "Cannot start Gopurr", &err);
+            return Err(err);
+        }
+    };
+
+    nsh_platform_macos::set_ui_sets(vec![nsh_base::registry()]);
+
+    let app = NSApplication::sharedApplication(mtm);
+
+    // Set initial activation policy BEFORE app.run() to prevent Dock flash on
+    // silentStart or dockVisibility == "hide".
+    let initial_silent = initial_prefs["silentStart"].as_bool() == Some(true)
+        && !show_window_on_launch;
+    let initial_dock_hide = initial_prefs["dockVisibility"].as_str() == Some("hide")
+        || (initial_prefs["dockVisibility"].as_str() == Some("follow-window") && initial_silent);
+    let initial_policy = if initial_silent || initial_dock_hide {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    };
+    app.setActivationPolicy(initial_policy);
+
+    let app_delegate = GopurrAppDelegate::alloc(mtm).set_ivars(());
+    let app_delegate: Retained<GopurrAppDelegate> = unsafe { msg_send![super(app_delegate), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*app_delegate)));
+
+    install_main_menu(mtm, &app, "Gopurr", &app_delegate);
+
+    let initial_appearance = parse_appearance(initial_prefs["appearance"].as_str());
+    let window = create_window(mtm, "Gopurr", initial_appearance);
+    let window_delegate = GopurrWindowDelegate::alloc(mtm).set_ivars(());
+    let window_delegate: Retained<GopurrWindowDelegate> =
+        unsafe { msg_send![super(window_delegate), init] };
+    window.setDelegate(Some(ProtocolObject::from_ref(&*window_delegate)));
+    apply_appearance(&app, &window, None, initial_appearance);
+
+    let controller = Rc::new(AppController {
+        mtm,
+        app: app.clone(),
+        window,
+        _window_delegate: window_delegate,
+        last_page: RefCell::new(initial_page),
+        config,
+        show_window_on_launch,
+        bundle,
+        bridge,
+        tray: RefCell::new(None),
+        view: RefCell::new(None),
+        channel: RefCell::new(None),
+        prefs: RefCell::new(initial_prefs),
+        window_visible: Cell::new(!initial_silent),
+        has_unsaved_drafts: Cell::new(false),
+        applied_initial_prefs: Cell::new(false),
+        quitting: Cell::new(false),
+        tray_menu_pending: Cell::new(false),
+        titlebar_inset: Cell::new(TITLEBAR_INSET),
+        light_timer: RefCell::new(None),
+    });
+
+    CONTROLLER.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&controller)));
+
+    app.run();
+
+    // Keep delegates alive for the entire NSApplication::run lifetime.
+    let _ = app_delegate;
+    Ok(())
+}

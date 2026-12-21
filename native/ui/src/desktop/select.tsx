@@ -7,8 +7,8 @@ import { elevation, material, tint } from './ui';
 import chevron from '../../assets/icons/chevron-down.svg';
 import check from '../../assets/icons/check.svg';
 
-// Catalyst is an iOS platform to NSH: Select opens a phone sheet there.
-// A desktop selector always anchors its native list box beside the trigger.
+// A desktop selector always anchors its native list box beside the trigger
+// and preserves highlight across 1s snapshot refreshes.
 export function Select(p:{items:{value:string;title:string}[];value:string;onChange:(v:string)=>void;label?:string;disabled?:boolean;testID?:string}) {
   const open=signal(false),width=signal(116),items=signal<CommandItem[]>([]);
   let signature='',trigger:ViewRef|undefined,alive=true;
@@ -44,8 +44,10 @@ function SelectOptions(p:{items:()=>CommandItem[];value:string;label?:string;tes
   // Keep the latest keyboard choice, including input received before setup.
   const highlight=(id:string)=>{current=id;list?.highlight(id);};
   const move=(delta:number)=>{const rows=p.items();if(!rows.length)return;const at=Math.max(0,rows.findIndex(v=>v.id===current));highlight(rows[(at+delta+rows.length)%rows.length].id);};
-  // Native focus on a generic view is unavailable on Catalyst. Bind only for
-  // the lifetime of the popup, keeping keyboard behavior identical on desktop hosts.
+  // Bind for the lifetime of the popup so keys arriving before the first
+  // frame (or on hosts without view focus) are never dropped. Once Command
+  // takes native focus on desktop hosts, its own for_focus bindings handle
+  // keys first (single step, no double-firing) and sync back via onHighlightChange.
   keymap.bind('down',()=>move(1));keymap.bind('up',()=>move(-1));
   keymap.bind('home',()=>{const first=p.items()[0];if(first)highlight(first.id);});
   keymap.bind('end',()=>{const rows=p.items();if(rows.length)highlight(rows[rows.length-1].id);});
@@ -53,7 +55,7 @@ function SelectOptions(p:{items:()=>CommandItem[];value:string;label?:string;tes
   keymap.bind('escape',p.onClose);
   for(const key of 'abcdefghijklmnopqrstuvwxyz0123456789')keymap.bind(key,()=>{const now=Date.now();prefix=(now-typedAt<600?prefix:'')+key;typedAt=now;const row=p.items().find(v=>v.label.toLowerCase().startsWith(prefix));if(row)highlight(row.id);});
   return (
-<Command testID={p.testID?`${p.testID}-options`:undefined} ref={node=>{list=node;cancelAnimationFrame(focusFrame);focusFrame=requestAnimationFrame(()=>{const id=current;ready=true;highlight(id);});}} items={p.items()} searchable={false} accessibilityLabel={p.label} onHighlightChange={({highlighted})=>{if(ready&&highlighted)current=highlighted;}}
+<Command testID={p.testID?`${p.testID}-options`:undefined} ref={node=>{list=node;cancelAnimationFrame(focusFrame);focusFrame=requestAnimationFrame(()=>{const id=current;list?.focus();ready=true;highlight(id);});}} items={p.items()} searchable={false} accessibilityLabel={p.label} onHighlightChange={({highlighted})=>{if(ready&&highlighted)current=highlighted;}}
       listStyle={{maxHeight:Math.min(264,windowSize().height-96)}}
       itemClass={`focus:bg-[${colors().hover}] checked:bg-[${colors().selected}]`}
       itemStyle={{color:colors().text,fontSize:12.5,paddingHorizontal:9,paddingVertical:7,borderRadius:6}}

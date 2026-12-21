@@ -11,8 +11,8 @@ import (
 	"sync"
 )
 
-// The production macOS entry point ships the complete Catalyst host plus its
-// desktop backend. Windows retains its existing packaging path.
+// The production macOS entry point ships the complete native AppKit Rust host
+// plus its desktop backend. Windows retains its existing packaging path.
 func buildNativeMac(config map[string]any, version, output string, release, skipDMG bool, env []string) error {
 	if release && os.Getenv("MYGO_UPDATER_PRIVATE_KEY") == "" {
 		return errors.New("native macOS release requires MYGO_UPDATER_PRIVATE_KEY")
@@ -32,7 +32,7 @@ func buildNativeMac(config map[string]any, version, output string, release, skip
 		return err
 	}
 	app := filepath.Join(stage, "Gopurr.app")
-	build := exec.Command("bash", "scripts/build-native-apple.sh", "catalyst")
+	build := exec.Command("bash", "scripts/build-native-macos.sh")
 	build.Env = append(env, "GOPURR_NATIVE_DISTRIBUTION=1", "GOPURR_NATIVE_APP_PATH="+app, "GOPURR_NATIVE_UPDATE_FEED="+feed)
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err = build.Run(); err != nil {

@@ -236,8 +236,8 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if o.production && (marker.DataDirectory != "Gopurr" || plist["GopurrDataDirectory"] != "Gopurr" || plist["CFBundleExecutable"] != "Gopurr") {
 		return errors.New("production NSH must preserve the desktop executable and data directory")
 	}
-	if o.production && plist["LSMinimumSystemVersion"] != "12.0" {
-		return errors.New("production migration must retain the macOS 12 deployment floor")
+	if o.production && plist["LSMinimumSystemVersion"] != "14.0" {
+		return errors.New("production migration must retain the macOS 14 deployment floor")
 	}
 	exe := plist["CFBundleExecutable"]
 	if exe == "" || filepath.Base(exe) != exe {
@@ -247,6 +247,9 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	helper := filepath.Join(o.app, "Contents/Resources/gopurr-desktop")
 	if err := validateMachO(main, true); err != nil {
 		return fmt.Errorf("NSH host: %w", err)
+	}
+	if _, err := inspect.buildInfo(main); err == nil {
+		return errors.New("NSH host: expected the native Rust AppKit host; refusing a Go executable")
 	}
 	if err := validateMachO(helper, false); err != nil {
 		return fmt.Errorf("desktop helper: %w", err)
@@ -366,7 +369,7 @@ func splitFlags(s string) ([]string, error) {
 	}
 	return out, nil
 }
-func validateMachO(path string, catalyst bool) error {
+func validateMachO(path string, host bool) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -382,19 +385,25 @@ func validateMachO(path string, catalyst bool) error {
 	if f.Cpu != macho.CpuArm64 || f.Type != macho.TypeExec {
 		return errors.New("expected an arm64 Mach-O executable")
 	}
-	if catalyst {
+	if host {
 		found := false
 		for _, load := range f.Loads {
 			raw := load.Raw()
-			if len(raw) >= 16 && f.ByteOrder.Uint32(raw[:4]) == 0x32 && f.ByteOrder.Uint32(raw[8:12]) == 6 {
-				found = true
-				if f.ByteOrder.Uint32(raw[12:16]) > 0x0f0000 {
-					return errors.New("Catalyst host exceeds the iOSMac 15 / macOS 12 deployment floor")
+			if len(raw) >= 16 && f.ByteOrder.Uint32(raw[:4]) == 0x32 {
+				platform := f.ByteOrder.Uint32(raw[8:12])
+				if platform == 6 {
+					return errors.New("refusing retired Mac Catalyst host; expected the native macOS AppKit host")
+				}
+				if platform == 1 {
+					found = true
+					if f.ByteOrder.Uint32(raw[12:16]) > 0x0e0000 {
+						return errors.New("native macOS host exceeds the macOS 14 deployment floor")
+					}
 				}
 			}
 		}
 		if !found {
-			return errors.New("expected the NSH Mac Catalyst host; refusing the legacy AppKit UI")
+			return errors.New("expected a native macOS AppKit Mach-O host")
 		}
 	}
 	return nil

@@ -12,6 +12,7 @@ import shutil
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--metadata', type=Path, required=True)
 parser.add_argument('--out', type=Path, required=True)
+parser.add_argument('--target-label', default='Windows')
 args = parser.parse_args()
 metadata = json.loads(args.metadata.read_text(encoding='utf-8-sig'))
 packages = {p['id']: p for p in metadata['packages']}
@@ -60,7 +61,7 @@ def upstream_license_files(package, source):
         (directory / '.complete').write_text(commit)
     return sorted(p for p in directory.iterdir() if p.is_file() and p.name != '.complete')
 
-index = ['# Bundled Rust dependency notices', '', 'Generated from the checked-in Windows Cargo.lock and source license texts.', '']
+index = ['# Bundled Rust dependency notices', '', f'Generated from the checked-in {args.target_label} Cargo.lock and source license texts.', '']
 for identity in sorted(selected):
     package = packages[identity]
     source = Path(package['manifest_path']).parent

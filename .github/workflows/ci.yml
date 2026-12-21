@@ -100,49 +100,38 @@ jobs:
       - name: Windows service and Wintun smoke test
         if: runner.os == 'Windows'
         run: go run ./scripts/smoke-windows -binary bin/Gopurr.exe
-      - name: Warm macOS Catalyst cgo cache for releases
+      - name: Warm macOS backend cgo cache for releases
         if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.gobuild.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
           clang_path="$(xcrun --sdk macosx --find clang)"
-          mkdir -p "$PWD/bin/native/apple/catalyst" "$PWD/.cache/clang"
-          cc_wrapper="$PWD/bin/native/apple/catalyst/clang-ios"
-          cat > "$cc_wrapper" <<EOF
-          #!/bin/sh
-          exec "$clang_path" -target arm64-apple-ios15.0-macabi -isysroot "$sdk_path" "\$@"
-          EOF
-          chmod +x "$cc_wrapper"
           CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
             go build -o "$PWD/.cache/warm-gopurr-desktop" .
-          CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$cc_wrapper" \
-            CGO_CFLAGS="-fmodules -fmodules-cache-path=$PWD/.cache/clang" \
-            CGO_LDFLAGS="-target arm64-apple-ios15.0-macabi -isysroot $sdk_path" \
-            go build -buildmode=c-archive -o "$PWD/.cache/warm-libgopurr.a" ./cmd/gopurr-bridge
-          rm -f "$cc_wrapper" "$PWD/.cache/warm-gopurr-desktop" "$PWD/.cache/warm-libgopurr.a" "$PWD/.cache/warm-libgopurr.h"
+          rm -f "$PWD/.cache/warm-gopurr-desktop"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: nsh-ios-lookup
+        id: nsh-macos-lookup
         if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
-          key: nsh-v1-0.9.0-macos-ios
+          key: nsh-v1-0.10.0-macos-none
           lookup-only: true
-      - name: Warm macOS NSH iOS SDK cache for releases
-        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
+      - name: Warm macOS NSH SDK cache for releases
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-macos-lookup.outputs.cache-hit != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          NSH_BOOTSTRAP_EMBEDS: ios
+          NSH_BOOTSTRAP_EMBEDS: none
           NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
         run: bash scripts/bootstrap-nsh.sh >/dev/null
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-ios-lookup.outputs.cache-hit != 'true' }}
+        if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.nsh-macos-lookup.outputs.cache-hit != 'true' }}
         with:
           path: |
             .cache/nsh/nsh
             .cache/nsh/verified-*
-          key: nsh-v1-0.9.0-macos-ios
+          key: nsh-v1-0.10.0-macos-none
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gomod.outputs.cache-hit != 'true' }}
         with:
@@ -165,6 +154,64 @@ jobs:
           path: docs/render-*.png
           compression-level: 0
           retention-days: 7
+
+  macos-build-cache:
+    # Keep the macOS Rust/NSH Cargo dependency cache warm on main so release tags
+    # skip downloading and compiling crates from scratch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/cargo-target-macos
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/*.png
+            !/native/ui/screenshots/
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: cargo-lookup
+        with:
+          path: |
+            .cache/cargo
+            .cache/cargo-target-macos
+          key: macos-cargo-v1-${{ runner.os }}-${{ hashFiles('native/macos/Cargo.lock', 'native/macos/Cargo.toml') }}
+          lookup-only: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/cargo
+            .cache/cargo-target-macos
+          key: macos-cargo-v1-${{ runner.os }}-${{ hashFiles('native/macos/Cargo.lock', 'native/macos/Cargo.toml') }}
+          restore-keys: macos-cargo-v1-${{ runner.os }}-
+      - name: Install pinned Rust
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          if ! rustup toolchain list 2>/dev/null | grep -Eq '(^|[[:space:]])1\.99\.1'; then
+            rustup toolchain install 1.99.1 --profile minimal
+          fi
+          rustup override set 1.99.1
+      - name: Build release dependencies and prune cache bloat
+        if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          cargo build --locked --release --manifest-path native/macos/Cargo.toml
+          rm -rf .cache/cargo-target-macos/release/incremental .cache/cargo-target-macos/release/Gopurr .cache/cargo-target-macos/release/Gopurr.d .cache/cargo-target-macos/release/*.dSYM
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ success() && steps.cargo-lookup.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/cargo
+            .cache/cargo-target-macos
+          key: macos-cargo-v1-${{ runner.os }}-${{ hashFiles('native/macos/Cargo.lock', 'native/macos/Cargo.toml') }}
 
   windows-build-cache:
     # Release tags can restore caches from the default branch, but cannot
@@ -210,7 +257,7 @@ jobs:
             .cache/nsh-windows/nsh
             .cache/nsh-windows/verified-0.10.0
             ${{ steps.paths.outputs.ts_cache }}
-          key: nsh-v1-0.9.0-windows
+          key: nsh-v1-0.10.0-windows
           lookup-only: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ steps.cargo-lookup.outputs.cache-hit != 'true' }}
@@ -263,4 +310,4 @@ jobs:
             .cache/nsh-windows/nsh
             .cache/nsh-windows/verified-0.10.0
             ${{ steps.paths.outputs.ts_cache }}
-          key: nsh-v1-0.9.0-windows
+          key: nsh-v1-0.10.0-windows

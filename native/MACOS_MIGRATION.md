@@ -4,11 +4,11 @@
 
 ## 正式入口
 
-`make bundle` 和 `scripts/release -platform darwin/arm64` 使用 NSH / Mac Catalyst 八页窗口，后台沿用现有菜单栏、快捷键、独立内核、特权服务和恢复事务。（注：Windows 正式发布现已同步切换至 NSH，见 [Windows 验收记录](WINDOWS_MIGRATION.md)。）
+`make bundle` 和 `scripts/release -platform darwin/arm64` 使用 NSH / 原生 AppKit（Rust `native/macos` + `nsh-platform-macos`）八页窗口，后台沿用现有菜单栏状态同步、快捷键、独立内核、特权服务和恢复事务。（注：Windows 正式发布现已同步切换至 NSH，见 [Windows 验收记录](WINDOWS_MIGRATION.md)。）
 
-正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 12 部署下限。独立预览 `make native-bundle` 生成 `bin/native/Gopurr.app`（显示名与正式包统一为 Gopurr），但仍使用独立身份 `io.github.gopurr.native` 与数据目录 `Application Support/Gopurr Native`，不与正式数据混用。
+正式应用为 `bin/darwin-arm64/Gopurr.app`，保留 `io.github.gopurr.app`、`Contents/MacOS/Gopurr` 和 macOS 14.0 部署下限。独立预览 `make native-bundle` 生成 `bin/native/Gopurr.app`（显示名与正式包统一为 Gopurr），但仍使用独立身份 `io.github.gopurr.native` 与数据目录 `Application Support/Gopurr Native`，不与正式数据混用。
 
-Catalyst 的 `libgopurr.a` 使用 `desktoponly` 构建标签，只导出 `GopurrDesktopOpen`、`GopurrDesktopCall`、`GopurrDesktopClose` 和 `GopurrFree`，不链接 `sdk/engine`。代理引擎只存在于 `Contents/Resources/gopurr-desktop`；如果 Catalyst 桥再次导出进程内引擎接口，Apple 构建会直接失败。两个 macOS Go 产物都使用 Go linker 的 `-s -w` 去除调试符号，发布打包器依赖的 build info 与 `-ldflags` 仍保留。
+原 Mac Catalyst 宿主与 `libgopurr.a` 桌面桥已退役：macOS 前端不再嵌入第二个 Go 运行时，而是由 Rust 宿主直接管理私有认证 Unix socket 并拉起 `Contents/Resources/gopurr-desktop`。`gopurr-desktop` 使用 Go linker 的 `-s -w` 去除调试符号，发布打包器依赖的 build info 与 `-ldflags` 仍保留。
 
 ## 旧数据接管
 
@@ -29,9 +29,9 @@ Catalyst 的 `libgopurr.a` 使用 `desktoponly` 构建标签，只导出 `Gopurr
 
 保留 `mygo.json` 的公钥和既有 `MYGO_UPDATER_PRIVATE_KEY`。正式包输出完整 `.app` 的签名归档，同时输出内容完全相同的 `update-darwin-arm64.json` 与 `update-native-darwin-arm64.json`；旧客户端和 NSH 客户端因此获取同一归档。
 
-Swift 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器随后替换完整应用并通过 LaunchServices 启动新宿主。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
+Rust 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器随后替换完整应用并通过 LaunchServices 启动新宿主。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
 
-正式构建器验证应用身份、数据位置、版本、原公钥、更新入口、桌面字节码及完整代码签名，拒绝把旧界面、手机界面或独立预览当成迁移包。应用包每次在空的临时目录内构建，成功后替换构建产物，避免遗留旧可执行文件和资源。
+正式构建器验证应用身份、数据位置、版本、原公钥、更新入口、桌面字节码、原生 macOS 14.0 AppKit Rust 可执行文件及完整代码签名，拒绝把旧 Go 界面、已退役的 Catalyst 宿主、手机界面或独立预览当成迁移包。应用包每次在空的临时目录内构建，成功后替换构建产物，避免遗留旧可执行文件和资源。
 
 ## 本地验证
 
@@ -47,7 +47,7 @@ Swift 宿主先退出，Go 后台等待宿主消失后再结束；mygo 安装器
 - 迁移失败后没有半成品快照，修复数据后可重试；正式包双清单与旧归档命名验证通过。
 - 八页明暗截图重新渲染，覆盖 1060×720 与 840×560；最小窗口系统代理、TUN、DNS 和嗅探控制可见。
 
-完整升级测试使用临时生成的 Ed25519 密钥、本地 HTTP、唯一测试应用身份和合成数据目录；首次更新器使用与旧版一致的真实 mygo 更新模块，后两次运行实际 Swift / NSH 窗口与生产 Go 后台。它不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
+完整升级测试使用临时生成的 Ed25519 密钥、本地 HTTP、唯一测试应用身份和合成数据目录；首次更新器使用与旧版一致的真实 mygo 更新模块，后两次运行实际 Rust AppKit / NSH 窗口与生产 Go 后台。它不会操作用户已安装应用、真实订阅或系统代理，也不会读取正式私钥。
 
 ```sh
 GOPATH="$PWD/.cache/go" GOMODCACHE="$PWD/.cache/mod" \
@@ -59,4 +59,4 @@ go test -v ./scripts/package-native-update \
 
 Release 工作流在发布前运行此测试，并用原生产公钥通过 `scripts/verify-update` 安装当次正式签名归档；任一检查失败即不发布。新的线上切换必须使用高于既有正式版的新 tag，现有公开版本不会被覆盖。本地测试没有使用生产私钥完成签名或运行远程发布任务。
 
-Apple Developer ID / 公证仍沿用项目现状，未由本次迁移新增；Ad hoc 代码签名校验与 Ed25519 更新验签均不能替代 Apple 公证。macOS 12 的部署目标已检查，本轮运行环境不是 macOS 12 实机；真实管理员授权、外部账号登录仍需按对应平台操作验收。
+Apple Developer ID / 公证仍沿用项目现状，未由本次迁移新增；Ad hoc 代码签名校验与 Ed25519 更新验签均不能替代 Apple 公证。macOS 14.0 的部署目标已检查；真实管理员授权、外部账号登录仍需按对应平台操作验收。

@@ -141,16 +141,16 @@ cancellation and client errors. Run `nsh test native/ui/DesktopMeshPreview.tsx
 VNC, long device names, unprepared access and connection feedback. These
 fixtures never change system settings or open real clients.
 
-The Catalyst host pins NSH's desktop font scale to 1.0: macOS's 13pt body
-must not be normalized against iOS's 17pt default. The host owns its status
-item; its fresh menu and commands come from the existing desktop model.
+The macOS AppKit Rust host renders desktop point sizes natively (matching the
+`--target macos` preview renderer) and owns the menu-bar status item; its fresh
+menu and commands come from the existing desktop model.
 `DesktopUpdatePreview.tsx` and `desktop-updates.steps.js` capture checking
 animation frames, release notes, download progress and ready-to-restart states.
 For the large matrix, replace the script's 840×560 viewport with 1060×720.
 
 `DesktopSelect.test.tsx` replays fresh snapshot objects every second and checks
-that open menus retain keyboard selection on Catalyst's iOS platform, macOS and
-Windows. `SelectInitializationPreview.tsx` delays frame initialization to verify
+that open menus retain keyboard selection across macOS, Windows and iOS
+fallbacks. `SelectInitializationPreview.tsx` delays frame initialization to verify
 that an early direction key is retained, including when reopening a selection.
 The shared desktop selector uses an anchored native `Popover` and
 `Command` list instead of NSH's mobile Select sheet. Refresh its two-size,
