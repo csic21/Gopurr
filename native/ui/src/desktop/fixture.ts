@@ -1,5 +1,27 @@
 import type { DesktopSnapshot } from "./types";
 
+function diagnosticFixture(language: "zh-Hans" | "en") {
+  const zh = language === "zh-Hans";
+  const steps = [
+    { name: zh ? "内核控制接口" : "Core Control API", state: "通过", detail: zh ? "内核已响应，控制接口可用" : "Core responded; control API is available", duration: 14_000_000 },
+    { name: zh ? "本地代理端口" : "Local Proxy Port", state: "通过", detail: zh ? "本地 TCP 监听可连接；代理请求将验证转发能力" : "Local TCP listener reachable; the proxy request will check forwarding", duration: 4_000_000 },
+    { name: zh ? "系统代理配置" : "System Proxy Configuration", state: "提示", detail: zh ? "系统代理未开启；使用 TUN 时可忽略" : "System Proxy is off; this is fine when using TUN", duration: 6_000_000 },
+    { name: zh ? "系统 DNS 解析" : "System DNS Resolution", state: "通过", detail: zh ? "系统解析器已返回地址；结果不会写入报告" : "System resolver returned addresses; results are excluded from the report", duration: 21_000_000 },
+    { name: zh ? "内核 DNS 解析" : "Core DNS Resolution", state: "通过", detail: zh ? "内核 DNS 已返回地址；结果不会写入报告" : "Core DNS returned addresses; results are excluded from the report", duration: 18_000_000 },
+    { name: zh ? "直连请求" : "Direct Request", state: "失败", detail: zh ? "请求超时，请检查网络或更换测试地址" : "Request timed out; check the network or change the test URL", duration: 5_000_000_000 },
+    { name: zh ? "代理请求" : "Proxy Request", state: "通过", detail: zh ? "收到 HTTP 204 响应" : "Received HTTP 204 response", duration: 218_000_000 },
+  ];
+  const sites = [
+    { name: "Google", state: "通过", detail: zh ? "收到 HTTP 204 响应" : "Received HTTP 204 response", duration: 168_000_000 },
+    { name: "GitHub", state: "通过", detail: zh ? "收到 HTTP 200 响应" : "Received HTTP 200 response", duration: 241_000_000 },
+    { name: "YouTube", state: "通过", detail: zh ? "收到 HTTP 200 响应" : "Received HTTP 200 response", duration: 386_000_000 },
+    { name: "ChatGPT", state: "受限", detail: zh ? "站点返回 HTTP 403；线路已连通，但站点限制或拒绝了请求" : "Site returned HTTP 403; the connection works, but the site restricted or refused the request", duration: 312_000_000 },
+    { name: "X", state: "失败", detail: zh ? "连接超时，请检查网络、节点或站点状态" : "Connection timed out; check the network, proxy or site", duration: 5_000_000_000 },
+    { name: "Telegram", state: "通过", detail: zh ? "收到 HTTP 200 响应" : "Received HTTP 200 response", duration: 286_000_000 },
+  ];
+  return { steps, sites };
+}
+
 export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") {
   const nodes = [
     { name: "香港 01", type: "Shadowsocks", delay: 42, delayKnown: true },
@@ -206,6 +228,7 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       lastActivity: "",
       error: "",
     },
+    diagnostics: { steps: [], sites: [], running: false, url: "https://www.gstatic.com/generate_204", error: "" },
     update: {},
   };
 
@@ -271,12 +294,65 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
     };
   };
 
+  let diagTimer: ReturnType<typeof setTimeout> | undefined;
   return async (method: string, params: any = {}) => {
     if (method === "desktop.profiles.import" && params.url?.includes("invalid")) {
       throw new Error("订阅下载失败，请检查链接后重试。 / Subscription download failed. Check the URL and retry.");
     }
     if (method === "desktop.snapshot") return state;
     if (method === "desktop.page.set") return {};
+    if (method === "desktop.diagnostics.start") {
+      if (diagTimer !== undefined) clearTimeout(diagTimer);
+      const final = diagnosticFixture(language);
+      const steps = final.steps.map((item: any) => ({ ...item, state: "等待", detail: "", duration: 0 }));
+      const sites = final.sites.map((item: any) => ({ ...item, state: "等待", detail: "", duration: 0 }));
+      steps[0] = { ...final.steps[0], duration: 0 };
+      steps[1] = { ...final.steps[1], state: "检测中", detail: "", duration: 0 };
+      sites[0] = { ...final.sites[0], duration: 0 };
+      sites[1] = { ...final.sites[1], state: "检测中", detail: "", duration: 0 };
+      state.diagnostics = { steps, sites, running: true, url: params.url ?? state.prefs.testURL, error: "" };
+      diagTimer = setTimeout(() => {
+        state.diagnostics = { ...final, running: false, url: params.url ?? state.prefs.testURL, error: "" };
+        diagTimer = undefined;
+      }, 160);
+      return {};
+    }
+    if (method === "desktop.diagnostics.cancel") {
+      if (diagTimer !== undefined) {
+        clearTimeout(diagTimer);
+        diagTimer = undefined;
+      }
+      const canceled = (item: any) => ["等待", "检测中"].includes(item.state)
+        ? { ...item, state: "跳过", detail: language === "zh-Hans" ? "已取消" : "Canceled", duration: 0 }
+        : item;
+      state.diagnostics = {
+        ...state.diagnostics,
+        running: false,
+        steps: (state.diagnostics?.steps ?? []).map(canceled),
+        sites: (state.diagnostics?.sites ?? []).map(canceled),
+      };
+      return {};
+    }
+    if (method === "desktop.diagnostics.report") {
+      const current = state.diagnostics ?? {};
+      const stateLabel = (value: string) => {
+        if (language === "zh-Hans") return value;
+        return ({ 等待: "Pending", 检测中: "Running", 通过: "Passed", 失败: "Failed", 受限: "Restricted", 提示: "Note", 跳过: "Skipped" } as Record<string, string>)[value] ?? value;
+      };
+      const duration = (ns: number) => !(ns > 0) ? "" : ns < 1e9 ? `${Math.max(1, Math.round(ns / 1e6))} ms` : `${(ns / 1e9).toFixed(1)} s`;
+      let text = language === "zh-Hans"
+        ? "Gopurr 连通诊断\n报告不包含测试地址、订阅链接、密钥、进程路径和 DNS 解析结果。\n"
+        : "Gopurr Connectivity Diagnostics\nThis report excludes test URLs, subscription URLs, secrets, process paths and DNS answers.\n";
+      for (const step of current.steps ?? []) text += `\n${step.name}: ${stateLabel(step.state)}\n${step.detail}\n`;
+      if ((current.sites ?? []).length) {
+        text += language === "zh-Hans" ? "\n常用站点\n" : "\nCommon sites\n";
+        for (const site of current.sites ?? []) {
+          const elapsed = duration(site.duration);
+          text += `\n${site.name}: ${stateLabel(site.state)}${elapsed ? " · " + elapsed : ""}\n${site.detail}\n`;
+        }
+      }
+      return { text };
+    }
     if (method === "desktop.prefs.save") { Object.assign(state.prefs, params.prefs ?? params); return {}; }
     if (method === "desktop.mode.set") { state.status.mode = params.mode; return {}; }
     if (method === "desktop.systemProxy.set") { state.status.systemProxy = params.enabled; return {}; }

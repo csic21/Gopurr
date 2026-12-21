@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-	"time"
 
 	ui "gopurr/internal/appui"
 	"gopurr/internal/core"
@@ -15,16 +14,17 @@ import (
 type diagnosticState struct {
 	diagMu                         sync.Mutex
 	diagSteps                      []diagnostic.Step
+	diagSites                      []diagnostic.Step
 	diagRunning                    bool
 	diagCancel                     context.CancelFunc
 	diagGeneration                 uint64
 	diagURL, diagError, diagNotice string
 }
 
-func (a *App) diagnosticSnapshot() ([]diagnostic.Step, bool) {
+func (a *App) diagnosticSnapshot() ([]diagnostic.Step, []diagnostic.Step, bool) {
 	a.diagMu.Lock()
 	defer a.diagMu.Unlock()
-	return append([]diagnostic.Step(nil), a.diagSteps...), a.diagRunning
+	return append([]diagnostic.Step(nil), a.diagSteps...), append([]diagnostic.Step(nil), a.diagSites...), a.diagRunning
 }
 
 func (a *App) cancelDiagnostics() {
@@ -52,6 +52,7 @@ func (a *App) startDiagnostics() {
 	a.diagGeneration++
 	generation := a.diagGeneration
 	a.diagSteps = diagnostic.Steps()
+	a.diagSites = diagnostic.SiteSteps()
 	a.diagMu.Unlock()
 	port := a.mixedPort()
 	opt := diagnostic.Options{URL: a.diagURL, Port: port}
@@ -75,16 +76,37 @@ func (a *App) startDiagnostics() {
 			opt.KernelDNS = func(context.Context, string) error { return diagnostic.ErrOldController }
 		}
 	}
+	sites := diagnostic.CommonSites()
+	siteOpt := diagnostic.Options{Port: port}
+	publishSteps := func(steps []diagnostic.Step) {
+		a.diagMu.Lock()
+		if a.diagGeneration == generation {
+			a.diagSteps = steps
+		}
+		a.diagMu.Unlock()
+		a.invalidate()
+	}
+	publishSites := func(steps []diagnostic.Step) {
+		a.diagMu.Lock()
+		if a.diagGeneration == generation {
+			a.diagSites = steps
+		}
+		a.diagMu.Unlock()
+		a.invalidate()
+	}
 	go func() {
 		defer cancel()
-		diagnostic.Run(ctx, opt, func(steps []diagnostic.Step) {
-			a.diagMu.Lock()
-			if a.diagGeneration == generation {
-				a.diagSteps = steps
-			}
-			a.diagMu.Unlock()
-			a.invalidate()
-		})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			diagnostic.Run(ctx, opt, publishSteps)
+		}()
+		go func() {
+			defer wg.Done()
+			diagnostic.RunSites(ctx, siteOpt, sites, publishSites)
+		}()
+		wg.Wait()
 		a.diagMu.Lock()
 		if a.diagGeneration == generation {
 			a.diagRunning, a.diagCancel = false, nil
@@ -99,10 +121,45 @@ func (a *App) diagnosticsPage(c *ui.Context) {
 	if a.diagURL == "" {
 		a.diagURL = a.Prefs().TestURL
 	}
-	steps, running := a.diagnosticSnapshot()
-	hasResult := len(steps) != 0
+	steps, sites, running := a.diagnosticSnapshot()
+	hasResult := len(steps) != 0 || len(sites) != 0
 	if !hasResult {
 		steps = diagnostic.Steps()
+		sites = diagnostic.SiteSteps()
+	}
+	renderRows := func(items []diagnostic.Step) {
+		for i, item := range items {
+			if i > 0 {
+				hairline(c)
+			}
+			ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+				color := pal.Faint
+				switch item.State {
+				case diagnostic.Passed:
+					color = pal.Success
+				case diagnostic.Failed:
+					color = pal.Danger
+				case diagnostic.Restricted, diagnostic.Info:
+					color = pal.Warn
+				case diagnostic.Running:
+					color = pal.Accent
+				}
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					ui.Text(c, tr(item.Name)).FontSize(13).FontWeight(500).TextColor(pal.Text)
+					detail := trDiagnosticDetail(item.Detail)
+					if detail == "" {
+						detail = tr("开始诊断后显示结果")
+					}
+					ui.Text(c, detail).FillWidth().FontSize(11).TextColor(pal.Muted)
+				})
+				ui.Column(c).Width(54).Gap(4).AlignItems(ui.End).Children(func() {
+					ui.Text(c, tr(string(item.State))).FontSize(11.5).TextColor(color)
+					if item.Duration > 0 {
+						ui.Text(c, diagnosticDurationText(item.Duration)).FontSize(10.5).TextColor(pal.Faint)
+					}
+				})
+			})
+		}
 	}
 	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
@@ -110,49 +167,19 @@ func (a *App) diagnosticsPage(c *ui.Context) {
 				ui.Text(c, tr("检查哪里没有连通")).FontSize(15).Bold().TextColor(pal.Text)
 				summary := tr("分别检查 DNS、直连与代理出口，不修改网络设置。")
 				if hasResult {
-					summary = diagnosticSummary(steps, running)
+					summary = diagnosticSummary(steps, sites, running)
 				}
 				ui.Text(c, summary).FillWidth().FontSize(12).TextColor(pal.Muted)
 				ui.Text(c, tr("测试地址 · 检测时向此地址发送直连和代理请求")).FillWidth().FontSize(11).TextColor(pal.Faint)
 				ui.TextInput(c, &a.diagURL).FillWidth().Disabled(running).Label(tr("诊断测试地址")).Placeholder(defaultPrefs().TestURL)
 			})
 			ui.Column(c).FillWidth().Radius(12).Background(pal.Surface).Border(1, pal.Border).Children(func() {
-				for i, step := range steps {
-					if i > 0 {
-						hairline(c)
-					}
-					ui.Row(c).FillWidth().Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-						color := pal.Faint
-						switch step.State {
-						case diagnostic.Passed:
-							color = pal.Success
-						case diagnostic.Failed:
-							color = pal.Danger
-						case diagnostic.Running:
-							color = pal.Accent
-						case diagnostic.Info:
-							color = pal.Warn
-						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							ui.Text(c, tr(step.Name)).FontSize(13).FontWeight(500).TextColor(pal.Text)
-							detail := trDiagnosticDetail(step.Detail)
-							if detail == "" {
-								detail = tr("开始诊断后显示结果")
-							}
-							ui.Text(c, detail).FillWidth().FontSize(11).TextColor(pal.Muted)
-						})
-						ui.Column(c).Width(54).Gap(4).AlignItems(ui.End).Children(func() {
-							ui.Text(c, tr(string(step.State))).FontSize(11.5).TextColor(color)
-							if step.Duration > 0 {
-								duration := fmt.Sprintf("%.1f s", step.Duration.Seconds())
-								if step.Duration < time.Second {
-									duration = fmt.Sprintf("%d ms", max(1, step.Duration.Milliseconds()))
-								}
-								ui.Text(c, duration).FontSize(10.5).TextColor(pal.Faint)
-							}
-						})
-					})
-				}
+				renderRows(steps)
+			})
+			ui.Text(c, tr("常用站点")).FontSize(13).FontWeight(600).TextColor(pal.Muted)
+			ui.Text(c, tr("经当前混合端口访问；结果受节点、规则与 DNS 影响，不代表视频速度或账号可用。")).FillWidth().FontSize(11).TextColor(pal.Faint)
+			ui.Column(c).FillWidth().Radius(12).Background(pal.Surface).Border(1, pal.Border).Children(func() {
+				renderRows(sites)
 			})
 			featureNote(c, tr("直连失败而代理成功时，代理仍可正常使用。代理请求遵循当前路由规则，直连模式或 DIRECT 规则不会强制经过节点。"))
 		})
@@ -165,7 +192,7 @@ func (a *App) diagnosticsPage(c *ui.Context) {
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		softButton(c, tr("复制诊断报告")).Disabled(!hasResult || running).OnClick(func() {
-			a.services().WriteClipboard(diagnosticReport(steps))
+			a.services().WriteClipboard(diagnosticReport(steps, sites))
 			a.diagNotice = tr("已复制脱敏报告")
 		})
 		ui.Spacer(c)
@@ -182,23 +209,26 @@ func (a *App) diagnosticsPage(c *ui.Context) {
 	})
 }
 
-func diagnosticSummary(steps []diagnostic.Step, running bool) string {
-	passed, failed := 0, 0
+func diagnosticSummary(steps, sites []diagnostic.Step, running bool) string {
+	passed, failed, restricted := 0, 0, 0
 	canceled := false
-	for _, step := range steps {
+	all := append(append([]diagnostic.Step(nil), steps...), sites...)
+	for _, step := range all {
 		if running && step.State == diagnostic.Running {
 			return tr("正在检测：") + tr(step.Name)
 		}
-		if step.State == diagnostic.Passed {
+		switch step.State {
+		case diagnostic.Passed:
 			passed++
-		}
-		if step.State == diagnostic.Failed {
+		case diagnostic.Failed:
 			failed++
+		case diagnostic.Restricted:
+			restricted++
 		}
 		canceled = canceled || step.Detail == "已取消"
 	}
 	if running {
-		return tr("正在准备下一项检测…")
+		return tr("正在检测常用站点…")
 	}
 	if canceled {
 		return tr("诊断已取消；已完成的检测结果仍然保留。")
@@ -206,5 +236,5 @@ func diagnosticSummary(steps []diagnostic.Step, running bool) string {
 	if len(steps) == 7 && steps[6].State == diagnostic.Passed && steps[5].State == diagnostic.Failed {
 		return tr("代理请求通过，直连请求失败；可滚动查看详细结果。")
 	}
-	return fmt.Sprintf(tr("本轮检测：%d 项通过，%d 项失败；其余为提示或跳过。"), passed, failed)
+	return fmt.Sprintf(tr("本轮检测：%d 项通过，%d 项失败，%d 项受限；其余为提示或跳过。"), passed, failed, restricted)
 }

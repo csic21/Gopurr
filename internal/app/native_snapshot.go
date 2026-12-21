@@ -567,8 +567,8 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 		}
 		out["autoFallback"] = a.fbSnapshot()
 		if page == "settings" || page == "" {
-			steps, running := a.diagnosticSnapshot()
-			out["diagnostics"] = map[string]any{"steps": nativeJSON(steps), "running": running, "url": a.diagURL, "error": a.diagError}
+			steps, sites, running := a.diagnosticSnapshot()
+			out["diagnostics"] = map[string]any{"steps": nativeJSON(localizedDiagnosticSteps(steps)), "sites": nativeJSON(localizedDiagnosticSteps(sites)), "running": running, "url": a.diagURL, "error": a.diagError}
 			out["mcp"] = map[string]any{"enabled": a.Prefs().MCPEnabled, "error": a.mcpBridgeError()}
 			cfg := a.remoteConfigSnapshot()
 			hasToken := cfg.Token != ""

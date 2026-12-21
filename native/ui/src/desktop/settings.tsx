@@ -10,6 +10,27 @@ const clone = <T,>(v:T):T => JSON.parse(JSON.stringify(v));
 const errorText = (e:unknown) => e instanceof Error ? e.message : String(e);
 export const splitLines = (s:string) => s.split(/\r?\n/).map(v=>v.trim()).filter(v=>v && !v.startsWith('#'));
 const choices = (values:string[]) => values.map(value=>({value,title:value}));
+const diagStateLabel = (state:string) => ({等待:tr('等待','Pending'),检测中:tr('检测中','Running'),通过:tr('通过','Passed'),失败:tr('失败','Failed'),受限:tr('受限','Restricted'),提示:tr('提示','Note'),跳过:tr('跳过','Skipped')} as Record<string,string>)[state] ?? state;
+const diagTone = (state:string):'success'|'danger'|'warn'|'muted' => state==='通过'?'success':state==='失败'?'danger':state==='受限'?'warn':'muted';
+const diagDuration = (ns:number) => !(ns>0) ? '' : ns<1e9 ? `${Math.max(1,Math.round(ns/1e6))} ms` : `${(ns/1e9).toFixed(1)} s`;
+const diagSiteSummary = (sites:any[],running:boolean) => {
+  if(running){
+    const done=sites.filter(s=>s.state&&s.state!=='等待'&&s.state!=='检测中').length;
+    return done?tr(`${done}/${sites.length} 已检测`,`${done}/${sites.length} checked`):tr('检测中…','Checking…');
+  }
+  const passed=sites.filter(s=>s.state==='通过').length,restricted=sites.filter(s=>s.state==='受限').length,failed=sites.filter(s=>s.state==='失败').length,skipped=sites.filter(s=>s.state==='跳过').length;
+  const parts=[tr(`${passed} 通过`,`${passed} passed`)];
+  if(restricted)parts.push(tr(`${restricted} 受限`,`${restricted} restricted`));
+  if(failed)parts.push(tr(`${failed} 失败`,`${failed} failed`));
+  if(skipped)parts.push(tr(`${skipped} 跳过`,`${skipped} skipped`));
+  return parts.join(' · ');
+};
+function DiagnosticRows(p:{items:any[]}) {
+  return <Group><Each of={p.items} key={(item:any)=>item.name}>{(item:any)=><GroupRow gap={12}>
+    <View style={{flex:1,minWidth:0,gap:2}}><Label text={item().name} weight={500} size={13}/><If when={!!item().detail}><Label text={item().detail??''} muted size={12} lines={2}/></If></View>
+    <Row gap={10} style={{flexShrink:0,minWidth:108,justifyContent:'flex-end'}}><If when={item().duration>0}><Label text={diagDuration(item().duration)} faint size={11} tabular/></If><Tag text={diagStateLabel(item().state)} tone={diagTone(item().state)}/></Row>
+  </GroupRow>}</Each></Group>;
+}
 export function FormSelect(p:Parameters<typeof BaseSelect>[0]) {return <Column gap={6}><If when={!!p.label}><Label text={p.label??''} weight={500} size={12}/></If><BaseSelect {...p}/></Column>;}
 const Select=FormSelect;
 const featureDrafts=new Map<string,{value:any;base:string}>();
@@ -162,15 +183,15 @@ export function SettingsPage(p:PageProps) {
           <Action primary label={diagnostics().running?tr('正在诊断…','Diagnosing…'):tr('开始诊断','Run diagnostics')} disabled={diagnostics().running||saving()} onPress={()=>void work(async()=>{await p.call('desktop.diagnostics.start',{url:diagURL()});})}/>
           <If when={diagnostics().running}><Action label={tr('取消','Cancel')} onPress={()=>void work(async()=>{await p.call('desktop.diagnostics.cancel');})}/></If>
         </Row>
-        <Label text={tr('分别检查控制接口、端口、系统代理、DNS、直连与代理请求。','Check controller, port, system proxy, DNS, direct and proxied requests separately.')} muted size={12} lines={2}/>
+        <Label text={tr('分别检查控制接口、端口、系统代理、DNS、直连与代理请求，并通过混合端口检测常用站点。','Check the controller, port, system proxy, DNS, direct and proxied requests, then test common sites through the mixed port.')} muted size={12} lines={2}/>
       </Panel>
-      <If when={!!diagnostics().steps?.length}><Group>
-        <Each of={diagnostics().steps??[]} key={(step:any)=>step.name}>{(step:any)=><GroupRow gap={12}>
-          <View style={{flex:1,minWidth:0,gap:2}}><Label text={step().name} weight={500} size={13}/><If when={!!step().detail}><Label text={step().detail??''} muted size={12} lines={2}/></If></View>
-          <Tag text={step().state} tone={step().state==='通过'?'success':step().state==='失败'?'danger':'muted'}/>
-        </GroupRow>}</Each>
-      </Group></If>
-      <If when={!diagnostics().steps?.length}><Panel><Empty icon="shield" title={tr('准备就绪','Ready to diagnose')} description={tr('诊断不会更改代理、DNS 或路由设置。','Diagnostics do not change proxy, DNS or routing settings.')}/></Panel></If>
+      <If when={!!diagnostics().steps?.length}><DiagnosticRows items={diagnostics().steps??[]}/></If>
+      <If when={!diagnostics().steps?.length}><Panel><Empty icon="shield" title={tr('准备就绪','Ready to diagnose')} description={tr('将检测 Google、GitHub、YouTube、ChatGPT、X 与 Telegram。诊断不会更改代理、DNS 或路由设置。','Checks Google, GitHub, YouTube, ChatGPT, X and Telegram. Diagnostics do not change proxy, DNS or routing settings.')}/></Panel></If>
+      <If when={!!diagnostics().sites?.length}>
+        <Section title={tr('常用站点','Common sites')} subtitle={diagSiteSummary(diagnostics().sites??[],diagnostics().running)}/>
+        <DiagnosticRows items={diagnostics().sites??[]}/>
+        <Label text={tr('通过当前混合端口访问；结果受节点、规则与 DNS 影响，不代表视频速度或账号可用。','Requests go through the current mixed port; results depend on the proxy, rules and DNS and do not measure video speed or account access.')} muted size={11.5} lines={2}/>
+      </If>
     </If>
       </Scroll>
     </If>

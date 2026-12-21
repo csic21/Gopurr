@@ -725,7 +725,7 @@ func TestRenderPages(t *testing.T) {
 						a.rawPreview, a.showConnRule = false, false
 						a.extensionScope, a.extensionProfileID, a.extensionReady, a.extensionDrafts = 0, "", false, nil
 						a.initExtensionDrafts()
-						a.diagSteps, a.diagRunning, a.diagError, a.diagNotice = nil, false, "", ""
+						a.diagSteps, a.diagSites, a.diagRunning, a.diagError, a.diagNotice = nil, nil, false, "", ""
 						a.logPaused, a.logLevelIdx, a.extensionTab = false, 0, 0
 						a.applicationRulesState = applicationRulesState{}
 						a.meshState = meshState{meshClient: &meshFixture{}}
@@ -1291,18 +1291,32 @@ func fixtureDiagnostics(a *App, phase string) {
 		a.diagSteps[i].Detail = "检测通过"
 	}
 	a.diagSteps[2].State, a.diagSteps[2].Detail = diagnostic.Info, "系统代理未开启；使用 TUN 时可忽略"
+	a.diagSites = diagnostic.SiteSteps()
+	for i := range a.diagSites {
+		a.diagSites[i].State, a.diagSites[i].Duration = diagnostic.Passed, time.Duration(120+i*35)*time.Millisecond
+		a.diagSites[i].Detail = "收到 HTTP 200 响应"
+	}
+	a.diagSites[3].State, a.diagSites[3].Detail = diagnostic.Restricted, "站点返回 HTTP 403；线路已连通，但站点限制或拒绝了请求"
 	if phase == "running" {
 		a.diagRunning = true
 		a.diagSteps[4].State, a.diagSteps[4].Detail = diagnostic.Running, "正在查询内核 DNS"
 		for i := 5; i < len(a.diagSteps); i++ {
 			a.diagSteps[i].State, a.diagSteps[i].Detail = diagnostic.Pending, "等待前项检测完成"
 		}
+		for i := 2; i < len(a.diagSites); i++ {
+			a.diagSites[i].State, a.diagSites[i].Detail, a.diagSites[i].Duration = diagnostic.Pending, "", 0
+		}
+		a.diagSites[2].State = diagnostic.Running
 	} else if phase == "canceled" {
 		for i := 3; i < len(a.diagSteps); i++ {
 			a.diagSteps[i].State, a.diagSteps[i].Detail = diagnostic.Skipped, "已取消"
 		}
+		for i := range a.diagSites {
+			a.diagSites[i].State, a.diagSites[i].Detail, a.diagSites[i].Duration = diagnostic.Skipped, "已取消", 0
+		}
 	} else {
 		a.diagSteps[5].State, a.diagSteps[5].Detail, a.diagSteps[5].Duration = diagnostic.Failed, "请求超时，请检查网络或更换测试地址", 5*time.Second
 		a.diagSteps[6].Detail = "收到 HTTP 204 响应"
+		a.diagSites[4].State, a.diagSites[4].Detail, a.diagSites[4].Duration = diagnostic.Failed, "连接超时，请检查网络、节点或站点状态", 5*time.Second
 	}
 }

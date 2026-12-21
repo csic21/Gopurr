@@ -209,6 +209,7 @@ func TestExpandedControlsFitMinimumWindow(t *testing.T) {
 	a.showConnRule = false
 	a.page, a.settingsTab = "settings", 6
 	a.diagSteps = diagnostic.Steps()
+	a.diagSites = diagnostic.SiteSteps()
 	tr = ui.NewTester(a.View, 840, 560)
 	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 88})
 	tr.Frame()

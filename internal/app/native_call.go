@@ -331,8 +331,8 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 			}
 			return map[string]any{"accepted": true}, nil
 		case "desktop.diagnostics.report":
-			steps, _ := a.diagnosticSnapshot()
-			return map[string]any{"text": diagnosticReport(steps)}, nil
+			steps, sites, _ := a.diagnosticSnapshot()
+			return map[string]any{"text": diagnosticReport(steps, sites)}, nil
 		case "desktop.diagnostics.cancel":
 			a.cancelDiagnostics()
 			return nil, nil

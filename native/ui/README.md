@@ -117,6 +117,11 @@ Run the real native AppKit renderer (one instance at a time):
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopEmptyPreview.tsx --target macos < native/ui/steps/desktop-empty.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-tabs.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-more.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-diagnostics.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-diagnostics-live-1060.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-diagnostics-live-840.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopEnglishPreview.tsx --target macos < native/ui/steps/desktop-settings-diagnostics-en.steps.js
+.cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopEnglishPreview.tsx --target macos < native/ui/steps/desktop-settings-diagnostics-en-live.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-settings-fallback.steps.js
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopPreview.tsx --target macos < native/ui/steps/desktop-rules-tabs.steps.js
 ```

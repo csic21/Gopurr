@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	ui "gopurr/internal/appui"
 
@@ -182,20 +183,55 @@ func localizedSelect(c *ui.Context, value *string, values, labels []string) ui.E
 
 func trDiagnosticDetail(detail string) string {
 	var code int
-	if n, _ := fmt.Sscanf(detail, "收到 HTTP %d 响应", &code); n == 1 {
-		return fmt.Sprintf(tr("收到 HTTP %d 响应"), code)
-	}
-	if n, _ := fmt.Sscanf(detail, "测试服务器返回 HTTP %d，可尝试更换测试地址", &code); n == 1 {
-		return fmt.Sprintf(tr("测试服务器返回 HTTP %d，可尝试更换测试地址"), code)
+	for _, pattern := range []string{
+		"收到 HTTP %d 响应",
+		"测试服务器返回 HTTP %d，可尝试更换测试地址",
+		"站点返回 HTTP %d；线路已连通，但站点限制或拒绝了请求",
+		"站点返回 HTTP %d；站点服务暂时不可用",
+		"站点返回 HTTP %d；线路已连通，但响应异常",
+	} {
+		if n, _ := fmt.Sscanf(detail, pattern, &code); n == 1 {
+			return fmt.Sprintf(tr(pattern), code)
+		}
 	}
 	return tr(detail)
 }
 
-func diagnosticReport(steps []diagnostic.Step) string {
+func localizedDiagnosticSteps(steps []diagnostic.Step) []diagnostic.Step {
+	out := make([]diagnostic.Step, len(steps))
+	for i, step := range steps {
+		step.Name = tr(step.Name)
+		step.Detail = trDiagnosticDetail(step.Detail)
+		out[i] = step
+	}
+	return out
+}
+
+func diagnosticDurationText(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%d ms", max(1, d.Milliseconds()))
+	}
+	return fmt.Sprintf("%.1f s", d.Seconds())
+}
+
+func diagnosticReport(steps, sites []diagnostic.Step) string {
 	var b strings.Builder
 	b.WriteString(tr("Gopurr 连通诊断\n报告不包含测试地址、订阅链接、密钥、进程路径和 DNS 解析结果。\n"))
 	for _, step := range steps {
 		fmt.Fprintf(&b, "\n%s: %s\n%s\n", tr(step.Name), tr(string(step.State)), trDiagnosticDetail(step.Detail))
+	}
+	if len(sites) > 0 {
+		fmt.Fprintf(&b, "\n%s\n", tr("常用站点"))
+		for _, site := range sites {
+			line := fmt.Sprintf("%s: %s", tr(site.Name), tr(string(site.State)))
+			if duration := diagnosticDurationText(site.Duration); duration != "" {
+				line += " · " + duration
+			}
+			fmt.Fprintf(&b, "\n%s\n%s\n", line, trDiagnosticDetail(site.Detail))
+		}
 	}
 	return b.String()
 }

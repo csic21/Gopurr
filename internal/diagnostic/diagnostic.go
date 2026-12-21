@@ -21,12 +21,13 @@ type State string
 var ErrOldController = errors.New("installed controller needs update")
 
 const (
-	Pending State = "等待"
-	Running State = "检测中"
-	Passed  State = "通过"
-	Failed  State = "失败"
-	Info    State = "提示"
-	Skipped State = "跳过"
+	Pending    State = "等待"
+	Running    State = "检测中"
+	Passed     State = "通过"
+	Failed     State = "失败"
+	Restricted State = "受限"
+	Info       State = "提示"
+	Skipped    State = "跳过"
 )
 
 type Step struct {
