@@ -1,6 +1,6 @@
 import { host, signal, setColorScheme, cleanup } from "nsh";
 import { desktopUpdater } from "./nsh-update";
-import { language, tr } from "../i18n";
+import { setAppLanguage, tr } from "../i18n";
 import { mergeDesktopSnapshot } from "./snapshot";
 import type { DesktopSnapshot, Page } from "./types";
 export const desktopPlatform = signal(String(host.params.platform??"darwin"));
@@ -80,7 +80,7 @@ export async function refresh():Promise<void> {
         const appearance=next.prefs?.appearance;
         if(["system","light","dark"].includes(appearance)) setColorScheme(appearance);
         const lang=next.prefs?.language;
-        if(["system","zh-Hans","en"].includes(lang)) language.set(lang);
+        if(["system","zh-Hans","en"].includes(lang)) setAppLanguage(lang);
         if(!refreshPending) return;
       }
     } finally {

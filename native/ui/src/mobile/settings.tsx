@@ -1,13 +1,13 @@
 import { effect, lifecycle, Scroll, setColorScheme, signal, Storage, Text, View } from "nsh";
 import { colors } from "../theme";
-import { language, tr } from "../i18n";
+import { language, setAppLanguage, tr } from "../i18n";
 import {
   action, appUpdate, awaitingMeshPermission, error, message, openSubpage, status, tasks,
 } from "./store";
 import { androidCall, androidHost, haptic } from "./platform";
 import type { AppUpdate, NotificationSettings } from "./platform";
 import {
-  Action, BottomSheet, bytes, Group, GroupRow, Heading, Label, Meter, Notice, Panel,
+  Action, BottomSheet, bytes, Group, GroupRow, Heading, Label, MarkdownText, Meter, Notice, Panel,
   SectionLabel, Segmented, Tag,
 } from "./ui";
 import type { Tone } from "./ui";
@@ -104,7 +104,7 @@ function UpdateSheet() {
       <If when={!!value()?.notes && value()?.phase === "available"}>
         <Panel padding={12} gap={6}>
           <Label text={tr("版本说明", "Release notes")} muted size={11.5} bold />
-          <View selectable><Text style={{ fontSize: 12, lineHeight: 18, color: colors().muted }}>{value()?.notes ?? ""}</Text></View>
+          <MarkdownText text={value()?.notes ?? ""} onLink={url => { if (/^https?:\/\//i.test(url)) void androidCall("android.url.open", { url }).catch(() => {}); }} />
         </Panel>
       </If>
       <If when={value()?.phase === "checking" || value()?.phase === "downloading"}>
@@ -147,7 +147,7 @@ export function Settings() {
     void Storage.setItem("appearance", value).catch(e => error.set(message(e)));
   };
   const changeLanguage = (value: "system" | "zh-Hans" | "en") => {
-    language.set(value);
+    setAppLanguage(value);
     void Storage.setItem("language", value).catch(e => error.set(message(e)));
   };
 

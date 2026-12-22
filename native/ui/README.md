@@ -160,9 +160,14 @@ For the large matrix, replace the script's 840×560 viewport with 1060×720.
 that open menus retain keyboard selection across macOS, Windows and iOS
 fallbacks. `SelectInitializationPreview.tsx` delays frame initialization to verify
 that an early direction key is retained, including when reopening a selection.
-The shared desktop selector uses an anchored native `Popover` and
-`Command` list instead of NSH's mobile Select sheet. Refresh its two-size,
-light/dark captures with:
+The shared desktop selector uses NSH's `Select` with `presentation="popover"`;
+NSH owns the listbox, typeahead, search and combobox accessibility semantics,
+while the trigger and popup keep Gopurr's tokens. The Overview policy selects
+open upward so the menu stays inside the minimum window. YAML overrides,
+runtime YAML, rule lines and template YAML use NSH's `Editor`; release notes
+render Markdown with `TextView`; mobile status messages use
+`ToastManager`/`ToastStack`; mobile haptics use `nsh/mobile`'s `Haptics`.
+Refresh the selector captures with:
 
 ```sh
 .cache/nsh/nsh/bin/nsh test native/ui/previews/DesktopSelectPreview.tsx --target macos < native/ui/steps/desktop-select.steps.js

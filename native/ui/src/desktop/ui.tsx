@@ -1,6 +1,6 @@
 import { colorScheme, computed, host, Image, platform, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { JSX, ImageAsset } from "nsh";
-import { Button, Checkbox, Dialog, Input, Popover, Progress, Switch, Tabs as NativeTabs, Tab } from "nsh/base";
+import { Button, Checkbox, Collapsible as NativeCollapsible, Dialog, Editor, Input, Menu, MenuItem, MenuSeparator, Progress, Switch, Tabs as NativeTabs, Tab, TextView } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
 import type { TrafficRow } from "./traffic";
 import { colors } from "../theme";
@@ -328,10 +328,10 @@ export interface MenuPopoverItem {
   onPress: () => void;
 }
 
-/** Anchored popover menu for overflow (`⋮`) actions without native menu quirks. */
+/** Overflow (`⋮`) menu: NSH owns keyboard, typeahead and menu semantics. */
 export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string; triggerLabel: string; triggerSize?: number; testID?: string; disabled?: boolean }) {
   const open = signal(false);
-  return <Popover open={open()} onOpenChange={({ open: next }) => open.set(next && !p.disabled)} placement="bottom" align="end" offset={4} margin={12}
+  return <Menu onOpenChange={({ open: next }) => open.set(next)} placement="bottom" align="end" offset={4} margin={12}
     popupStyle={{ minWidth: 176, maxWidth: 260, padding: 5, borderWidth: 1, borderColor: colors().border, borderRadius: 10, boxShadow: elevation("popover"), gap: 2, ...material("popover") }}
     trigger={<View testID={p.testID} role="button" accessibilityLabel={p.triggerLabel} accessibilityState={{ expanded: open(), disabled: !!p.disabled }} disabled={p.disabled}
       style={{ width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
@@ -340,21 +340,19 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}>
       <Icon name={p.triggerIcon ?? "ellipsis"} size={15} color={colors().muted} />
     </View>}>
-    <If when={open()}><View style={{ gap: 2 }}>
-      <Each of={p.items} key={(it) => it.id}>{(it) => <View style={{ gap: 2 }}>
-        <If when={!!it().dividerBefore}><View style={{ height: 1, backgroundColor: colors().grid, marginVertical: 3, marginHorizontal: 6 }} /></If>
-        <Button testID={p.testID ? `${p.testID}-${it().id}` : undefined} disabled={it().disabled} onPress={() => { open.set(false); it().onPress(); }}
-          style={{ minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "transparent", ...MOTION }}
-          hoverStyle={{ backgroundColor: colors().hover }}
-          activeStyle={{ backgroundColor: colors().selected }}
-          focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-          disabledStyle={{ opacity: 0.38 }}>
-          <If when={!!it().icon}><Icon name={it().icon ?? "circle"} size={14} color={it().danger ? colors().danger : colors().muted} /></If>
-          <Text style={{ fontSize: 12.5, fontWeight: "500", color: it().danger ? colors().danger : colors().text, numberOfLines: 1, flexShrink: 1 }}>{it().label}</Text>
-        </Button>
-      </View>}</Each>
-    </View></If>
-  </Popover>;
+    <Each of={p.items} key={(it) => it.id}>{(it) => <>
+      <If when={!!it().dividerBefore}><MenuSeparator style={{ height: 1, backgroundColor: colors().grid, marginVertical: 3, marginHorizontal: 6 }} /></If>
+      <MenuItem testID={p.testID ? `${p.testID}-${it().id}` : undefined} disabled={it().disabled} destructive={it().danger} onSelect={() => it().onPress()}
+        style={{ minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8 }}
+        hoverStyle={{ backgroundColor: colors().hover }}
+        focusStyle={{ backgroundColor: colors().hover }}
+        activeStyle={{ backgroundColor: colors().selected }}
+        disabledStyle={{ opacity: 0.38 }}>
+        <If when={!!it().icon}><Icon name={it().icon ?? "circle"} size={14} color={it().danger ? colors().danger : colors().muted} /></If>
+        <Text style={{ fontSize: 12.5, fontWeight: "500", color: it().danger ? colors().danger : colors().text, numberOfLines: 1, flexShrink: 1 }}>{it().label}</Text>
+      </MenuItem>
+    </>}</Each>
+  </Menu>;
 }
 
 /** Styled desktop checkbox row using native Checkbox semantics. */
@@ -387,18 +385,86 @@ export function QuotaBar(p: { ratio: number; tone?: "accent" | "warn" | "danger"
 /** Collapsible disclosure section for progressive forms. */
 export function Collapsible(p: { title: string; summary?: string; open: boolean; onToggle: () => void; children?: JSX.Element; testID?: string }) {
   return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().text, "03") : tint(colors().bg, "70"), overflow: "hidden" }}>
-    <Button testID={p.testID} onPress={p.onToggle}
-      style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
-      hoverStyle={{ backgroundColor: colors().hover }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
-      <Row gap={7} style={{ flex: 1, minWidth: 0 }}>
-        <Icon name={p.open ? "chevronDown" : "chevronRight"} size={13} color={colors().muted} />
-        <Text style={{ fontSize: 12, fontWeight: "600", color: colors().text, numberOfLines: 1 }}>{p.title}</Text>
-      </Row>
-      <If when={!!p.summary}><Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}>{p.summary}</Text></If>
-    </Button>
-    <If when={p.open}><View style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12, gap: 10, borderTopWidth: 1, borderColor: colors().grid }}>{p.children}</View></If>
+    <NativeCollapsible open={p.open} reveal
+      content={<View style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12, gap: 10, borderTopWidth: 1, borderColor: colors().grid }}>{p.children}</View>}>
+      <Button testID={p.testID} onPress={p.onToggle} accessibilityState={{ expanded: p.open }}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
+        hoverStyle={{ backgroundColor: colors().hover }}
+        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
+        <Row gap={7} style={{ flex: 1, minWidth: 0 }}>
+          <Icon name={p.open ? "chevronDown" : "chevronRight"} size={13} color={colors().muted} />
+          <Text style={{ fontSize: 12, fontWeight: 600, color: colors().text, numberOfLines: 1 }}>{p.title}</Text>
+        </Row>
+        <If when={!!p.summary}><Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}>{p.summary}</Text></If>
+      </Button>
+    </NativeCollapsible>
   </View>;
+}
+
+/** Code editor for YAML overrides, rules and runtime configuration. */
+export function YamlEditor(p: {
+  value: string;
+  onChange: (value: string) => void;
+  height?: number;
+  readonly?: boolean;
+  testID?: string;
+  accessibilityLabel?: string;
+  placeholder?: string;
+  language?: string | null;
+}) {
+  const dark = () => colorScheme() === "dark";
+  return <View style={{ height: p.height ?? 180, minHeight: 80, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? colors().bg : colors().surface, overflow: "hidden", opacity: p.readonly ? 0.92 : 1 }}>
+    <Editor
+      testID={p.testID}
+      value={p.value}
+      onChange={({ value }) => p.onChange(value)}
+      language={p.language === undefined ? "yaml" : p.language}
+      placeholder={p.placeholder}
+      readOnly={p.readonly}
+      accessibilityLabel={p.accessibilityLabel}
+      lineNumbers
+      softWrap
+      folding
+      tabSize={2}
+      fontSize={12}
+      lineHeight={18}
+      class="flex-1 min-h-0"
+      styles={{
+        gutter: { paddingLeft: 8, paddingRight: 8, backgroundColor: "transparent" },
+        lineNumber: { color: colors().faint, fontSize: 11 },
+        activeLineNumber: { color: colors().muted },
+        content: { color: colors().text, fontFamily: "monospace", fontSize: 12 },
+        line: { lineHeight: 18 },
+        activeLine: { backgroundColor: tint(colors().text, dark() ? "08" : "06") },
+        selection: { backgroundColor: tint(colors().accent, "33") },
+        caret: { backgroundColor: colors().accent },
+        placeholder: { color: colors().faint },
+        foldMarker: { color: colors().faint },
+        indentGuide: { backgroundColor: tint(colors().border, "99") },
+        foldPlaceholder: { color: colors().faint },
+        matchingBracket: { borderColor: tint(colors().accent, "88") },
+      }}
+    />
+  </View>;
+}
+
+/** Selectable Markdown for release notes and other app-owned rich text. */
+export function MarkdownText(p: { text: string; onLink?: (url: string) => void }) {
+  return <TextView
+    markdown={p.text}
+    selectable
+    links="report"
+    onLinkPress={({ url }) => p.onLink?.(url)}
+    class="text-[12px] leading-[18px] text-muted"
+    classes={{
+      heading1: "text-[13px] font-semibold text-text",
+      heading2: "text-[13px] font-semibold text-text",
+      heading3: "text-[12.5px] font-semibold text-text",
+      strong: "text-text",
+      link: "text-accent",
+      code: "font-mono text-[11.5px]",
+    }}
+  />;
 }
 
 /** Full-row press target for feature pages; the look stays with the caller. */

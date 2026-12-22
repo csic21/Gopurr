@@ -1,4 +1,5 @@
 import { host } from "nsh";
+import { Haptics } from "nsh/mobile";
 
 export interface AppScope { mode: "all" | "include" | "exclude"; packages: string[]; excludeSelf: boolean }
 export interface AndroidSession {
@@ -36,7 +37,16 @@ export function usePreviewAndroidTransport(transport: PreviewTransport): void { 
 export const androidHost = () => !!previewTransport || host.params.android === true;
 export function haptic(kind: HapticKind): void {
   if (!androidHost() || previewTransport || !host.available()) return;
-  try { host.post("android.haptic", { kind }); }
+  try {
+    switch (kind) {
+      case "selection": Haptics.selection(); break;
+      case "toggleOn":
+      case "toggleOff": Haptics.impact("light"); break;
+      case "impact": Haptics.impact("medium"); break;
+      case "confirm": Haptics.notification("success"); break;
+      case "reject": Haptics.notification("error"); break;
+    }
+  }
   catch { /* Never block UI interactions if host haptics are unavailable. */ }
 }
 export async function androidCall<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {

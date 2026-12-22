@@ -1033,7 +1033,7 @@ test("Mesh shieldsKnown=false keeps defensive block path, block confirmation can
   await app.waitUntil(() => app.host.calls().some(c => (c.data as { method?: string; params?: { action?: string } })?.method === "mesh.action" && (c.data as { params?: { action?: string } }).params?.action === "block"));
 });
 
-test("Android UI emits restrained semantic haptic posts for navigation, controls, session outcomes and errors", async () => {
+test("Android UI keeps navigation and session controls responsive without legacy haptic host posts", async () => {
   const dispatch = fixtureTransport();
   let session: Record<string, unknown> = { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } };
   const app = await open("../App.tsx", {
@@ -1051,7 +1051,6 @@ test("Android UI emits restrained semantic haptic posts for navigation, controls
         "android.scope.get": { mode: "all", packages: [], excludeSelf: true },
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
-        "android.haptic": () => {},
         "engine.dispatch": async (data: unknown) => {
           const req = data as { method: string; params: Record<string, unknown> };
           return { result: await dispatch(req.method, req.params) };
@@ -1061,14 +1060,11 @@ test("Android UI emits restrained semantic haptic posts for navigation, controls
   });
 
   await app.waitFor("id:toggle-engine");
-  const haptics = () => app.host.posts().filter(p => p.name === "android.haptic").map(p => (p.data as { kind: string }).kind);
+  // NSH plays Android haptics natively; the app must not keep its old host channel.
+  const legacyHaptics = () => app.host.posts().filter(p => p.name === "android.haptic");
 
-  // Initial mount must not vibrate.
-  expect(haptics()).toEqual([]);
-
-  // Tapping the already-active tab emits nothing; switching tabs emits selection.
   await app.press("id:nav-overview");
-  expect(haptics()).toEqual([]);
+  expect(legacyHaptics()).toEqual([]);
 
   await app.press("id:nav-proxies");
   await app.waitFor("id:node-示例节点 / Example proxy");
@@ -1093,19 +1089,8 @@ test("Android UI emits restrained semantic haptic posts for navigation, controls
   session = { ...session, phase: "idle", generation: 4, busy: false, connected: false };
   await app.host.send("android.session", session);
 
-  expect(haptics()).toEqual([
-    "selection", // nav-proxies
-    "selection", // node select
-    "selection", // nav-overview
-    "selection", // mode-global
-    "selection", // nav-settings
-    "selection", // nav-overview
-    "impact",    // toggle-engine
-    "confirm",   // connected
-    "reject",    // failed
-    "confirm",   // connected again
-    "toggleOff", // idle after connected
-  ]);
+  expect(legacyHaptics()).toEqual([]);
+  expect(app.shows("id:nav-overview")).toBe(true);
 });
 
 test("Nodes tab pastes VPS URIs with partial error tolerance, appends safely, and hides DIRECT delay button", async () => {

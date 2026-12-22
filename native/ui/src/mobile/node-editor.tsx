@@ -21,7 +21,7 @@ import {
 } from "./proxy-helpers";
 import {
   Action, BottomSheet, cardBorder, confirmDialog, Field, Group, GroupRow, Icon, Label,
-  MobileCheckbox, Notice, RADIUS, SectionLabel, SubpageHeader, Tag, ToggleSwitch,
+  MobileCheckbox, Notice, RADIUS, SectionLabel, SubpageHeader, Tag, ToggleSwitch, YamlEditor,
 } from "./ui";
 
 export interface NodeEditorDraft {
@@ -816,9 +816,8 @@ export function NodeEditorBody(props: {
           onPress={() => { haptic("selection"); advancedExpanded.set(!advancedExpanded()); }} />
       </Group>
       <If when={advancedExpanded()}>
-        <Field
+        <YamlEditor
           testID="node-editor-advanced-yaml"
-          multiline
           height={120}
           value={draft().advancedYaml}
           onChange={v => updateDraft({ advancedYaml: v })}

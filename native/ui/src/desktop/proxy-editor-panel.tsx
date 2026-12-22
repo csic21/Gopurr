@@ -4,7 +4,7 @@ import { tr } from "../i18n";
 import {
   Action, CheckRow, Collapsible, Empty, Feedback, Field, Group, GroupRow, Icon, IconButton,
   Label, Modal, QuotaBar, RADIUS, Row, SearchField, SecretField, Select, Tabs, Tag, Toggle,
-  confirmDialog, elevation, groupTypeLabel, tint,
+  confirmDialog, elevation, groupTypeLabel, tint, YamlEditor,
 } from "./ui";
 import {
   FINGERPRINTS, PROTOCOLS, SS_CIPHERS, TRANSPORTS, VMESS_CIPHERS,
@@ -334,7 +334,7 @@ export function NodeEditorFields(p: {
 
     {/* Advanced YAML Override */}
     <Collapsible testID={`${prefix}-advanced-toggle`} title={tr("高级 YAML 覆写", "Advanced YAML override")} summary={p.form().advancedYaml.trim() ? tr("已配置", "Configured") : tr("可选", "Optional")} open={advancedOpen()} onToggle={() => advancedOpen.set(!advancedOpen())}>
-      <Field testID={`${prefix}-advanced-yaml`} multiline height={106} value={p.form().advancedYaml} onChange={(v) => update("advancedYaml", v)} placeholder={"udp: true\ndialer-proxy: JumpNode"} />
+      <YamlEditor testID={`${prefix}-advanced-yaml`} accessibilityLabel={tr("高级 YAML 覆写", "Advanced YAML override")} height={106} value={p.form().advancedYaml} onChange={(v) => update("advancedYaml", v)} placeholder={"udp: true\ndialer-proxy: JumpNode"} />
       <Label text={tr("按标准 Clash YAML 键值对填写，保存时合并到节点配置。", "Standard Clash YAML key-value pairs merged into this node on save.")} faint size={11} />
     </Collapsible>
   </View>;

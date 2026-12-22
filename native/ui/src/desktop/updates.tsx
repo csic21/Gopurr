@@ -1,9 +1,10 @@
 import { Meter } from "./ui";
 import { Animated, cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, View } from 'nsh';
 import type { PageProps } from './types';
-import { Action, Label, Modal, Row, fmtBytes, RADIUS } from './ui';
+import { Action, Label, MarkdownText, Modal, Row, fmtBytes, RADIUS } from './ui';
 import { colors } from '../theme';
 import { tr } from '../i18n';
+import { nativeCall } from "./client";
 
 // Animate only while the backend reports work with an unknown extent.
 function UpdateProgress(p:{value:number;indeterminate:()=>boolean}) {
@@ -57,7 +58,9 @@ export function UpdateDialog(p:PageProps) {
     <If when={phase()==='available'&&!!update().notes}>
       <View style={{gap:7}}>
         <Label text={tr('更新内容','Release notes')} weight={600} size={11} muted lines={1}/>
-        <Inset><Label text={update().notes} size={12} lines={40}/></Inset>
+        <Inset>
+          <MarkdownText text={update().notes ?? ""} onLink={url => { if (/^https?:\/\//i.test(url)) void nativeCall("desktop.openURL", { url }).catch(() => {}); }} />
+        </Inset>
       </View>
     </If>
     <If when={active()}><Inset gap={downloading()&&update().total>0?9:0}>

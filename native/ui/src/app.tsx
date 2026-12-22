@@ -1,7 +1,7 @@
 import { cleanup, colorScheme, createAnimatedValue, effect, host, Image, reduceMotion, setColorScheme, Storage, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { colors } from "./theme";
-import { language, tr } from "./i18n";
+import { setAppLanguage, tr } from "./i18n";
 import {
   error, message, navigate, page, popSubpage, refresh, startMobileStore, subpage,
 } from "./mobile/store";
@@ -92,7 +92,7 @@ function MobilePageStack() {
 export function GopurrApp(props: { preview?: boolean } = {}) {
   void Promise.all([Storage.getItem("appearance"), Storage.getItem("language")]).then(([theme, lang]) => {
     if (theme === "system" || theme === "light" || theme === "dark") { appearance.set(theme); setColorScheme(theme); }
-    if (lang === "system" || lang === "zh-Hans" || lang === "en") language.set(lang);
+    if (lang === "system" || lang === "zh-Hans" || lang === "en") setAppLanguage(lang);
   }).catch(e => error.set(message(e)));
 
   startMobileStore(!!props.preview);

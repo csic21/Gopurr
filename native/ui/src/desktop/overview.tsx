@@ -58,7 +58,7 @@ export function OverviewPage(p:PageProps) {
    <View style={{width:labelWidth()}}><Label text={c.title} weight={500} size={13}/></View>
    <View style={{flex:1,minWidth:0}}><Label text={c.desc} tooltip={c.desc} color={active()?colors().muted:colors().faint} size={12} lines={1}/></View>
    <Action testID={`feature-settings-${c.kind}`} quiet label={tr("设置","Settings")} onPress={()=>feature.set(c.kind)}/>
-   <Select testID={`feature-policy-${c.kind}`} label={c.title} items={policyItems()} value={policy(c.kind)} disabled={!!p.busy()} onChange={v=>void p.run(c.kind,()=>p.call("desktop.features.policy",{kind:c.kind,enabled:v==="inherit"?null:v==="true"}))}/>
+   <Select testID={`feature-policy-${c.kind}`} placement="top" label={c.title} items={policyItems()} value={policy(c.kind)} disabled={!!p.busy()} onChange={v=>void p.run(c.kind,()=>p.call("desktop.features.policy",{kind:c.kind,enabled:v==="inherit"?null:v==="true"}))}/>
   </View>;
  };
  const Rate=(r:{kind:"down"|"up";size?:number})=><View style={{gap:4,minWidth:0}}>

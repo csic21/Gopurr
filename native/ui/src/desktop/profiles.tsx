@@ -7,7 +7,7 @@ import { nativeCall, pendingImport, pendingProxiesFilter } from "./client";
 import {
   Action, CheckRow, Collapsible, Empty, Feedback, Field, Group, GroupRow, Heading, Icon,
   IconButton, Label, Modal, QuotaBar, RADIUS, Row, Section, Select, Tabs, Tag, Toggle,
-  confirmDialog, elevation, fmtBytes, tint,
+  confirmDialog, elevation, fmtBytes, tint, YamlEditor,
 } from "./ui";
 import { watchDesktopDraft } from "./drafts";
 import {
@@ -963,7 +963,7 @@ export function ProfilesPage(p: PageProps) {
       <If when={showConfigYaml()}>
         <View style={{ gap: 6 }}>
           <Label text={tr("导出文件预览（含本地节点与修改，只读）", "Export preview (with local nodes & edits, read-only)")} muted size={12} weight={600} />
-          <Field readonly multiline height={150} value={exportPreviewYaml()} onChange={() => {}} />
+          <YamlEditor readonly height={150} value={exportPreviewYaml()} onChange={() => {}} accessibilityLabel={tr("导出文件预览","Export preview")} />
         </View>
       </If>
     </Modal>

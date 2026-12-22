@@ -67,7 +67,7 @@ Android 集成测试要求已经启动的**专用临时模拟器**，默认 `emu
 - 手选节点按订阅分别持久化，路由模式也会在进程重启后恢复；重开应用仍须明确连接。断开/重连及 VPN 启动恢复该订阅的选择，新配置移除成员时回默认并清理旧选择，删除订阅会清理记忆。保存失败时保留原模式或恢复原节点。
 - Android 提供系统文件选择导入、可选通知权限，以及所有应用/仅选中/排除选中的 VPN 应用范围。仅选中列表为空时拒绝保存/接入，Gopurr 自身始终排除；这不是为各应用分配代理组的功能。
 - Android 使用自适应启动器图标，猫形前景按安全区域放大；VPN 常驻通知可选择实时上下行流量或仅连接状态，两行速率分别附带累计流量，断开按钮放在右侧同行，正文点击返回连接页。设置页提供通知授权和系统通知设置入口。亮屏每 2 秒更新，省电模式 10 秒；熄屏暂停速率更新，亮屏立即恢复。
-- Android 正式签名版本在设置页提供应用内更新：从固定的 GitHub Releases 地址读取 `update-android.json`，优先通过正在运行的本地代理检查清单并下载对应 ABI 的 APK（不可用时自动回退直连），校验 SHA-256、应用 ID、版本号及当前签名证书后，通过系统 `PackageInstaller` 打开安装确认。调试包不执行更新；通知权限与“安装未知应用”授权分别引导，并支持克制的原生触觉反馈（`android.haptic`）。
+- Android 正式签名版本在设置页提供应用内更新：从固定的 GitHub Releases 地址读取 `update-android.json`，优先通过正在运行的本地代理检查清单并下载对应 ABI 的 APK（不可用时自动回退直连），校验 SHA-256、应用 ID、版本号及当前签名证书后，通过系统 `PackageInstaller` 打开安装确认。调试包不执行更新；通知权限与“安装未知应用”授权分别引导，并支持克制的原生触觉反馈（由 `nsh/mobile` 的 `Haptics` 提供，不占用宿主通道）。
 - macOS 使用原生 AppKit Rust 宿主（`native/macos`，macOS 14.0+）渲染完整八页桌面：概览、订阅、代理、连接、组网、规则、日志、设置；支持原业务的聚合、节点/策略组编辑、应用分流、YAML、覆写库、DNS/嗅探、备份、诊断、远程 Web 与快捷键。系统代理和 TUN 继续调用原桌面恢复/授权协议。
 - 桌面侧栏切换一次提交布局，导航叠层与内容区使用 280ms 原生减速动画，不再对整页做逐帧几何插值，避免卡片和窗口边缘露出空白；流量历史使用 400ms 真实采样插值与光轨，遵循系统减少动态效果；侧栏切换和切页保留筛选/草稿。
 - Android 已包含移动端节点/策略组编辑器与组网管理；聚合订阅、应用分流规则、YAML 模板库与远程 Web 控制台仍为桌面端专属能力。此前实验性的 Mac Catalyst 与 iOS Simulator 预览宿主已退役。
@@ -136,7 +136,7 @@ void GopurrFree(char *response_json);
 
 Android 宿主拦截 `engine.start` / `engine.stop` 来执行系统授权与 VPN 生命周期；其他请求使用同一 JSON 协议。VPN 接通期间禁止激活其他配置，先断开后切换。
 
-Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.file.save`（系统创建文档对话框写出文本）、`android.notifications` / `android.notifications.request`、`android.appearance`、`android.haptic` 与 `android.clipboard.*` 处理平台能力（其中共享剪贴板支持开启时请求后台保活与剪贴板/通知权限引导、注册 `OnPrimaryClipChangedListener` 在允许后台读写的系统上自动收发、`clipboard.peek` 后台直写、透明跳板 `ClipboardBridgeActivity`、划词菜单 `ACTION_PROCESS_TEXT`、无界面 `*/*` `ACTION_SEND` 分享、快捷设置磁贴 `ClipboardTileService`、常驻通知内容区右侧竖排「发剪贴板」按钮（与原生断开按钮同在右侧窄纵列上下排列，各 30dp 高，位于速率行右侧）、最高 500 MiB 文件通知栏按需保存到 `Download/Gopurr` 与内存 `ClipboardImageProvider` 承载文本、图片及文件收发）；状态栏与导航栏图标跟随实际外观。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
+Android 手机界面优先使用独立宿主方法 `android.connect` / `android.disconnect`（立即返回会话快照），通过 `android.session` 同名事件观察进度（含 `meshTunnel` 与 `awaitingMeshPermission` 状态字段）。`android.apps`、`android.scope.get/set`、`android.file.pick`、`android.file.save`（系统创建文档对话框写出文本）、`android.notifications` / `android.notifications.request`、`android.appearance` 与 `android.clipboard.*` 处理平台能力（其中共享剪贴板支持开启时请求后台保活与剪贴板/通知权限引导、注册 `OnPrimaryClipChangedListener` 在允许后台读写的系统上自动收发、`clipboard.peek` 后台直写、透明跳板 `ClipboardBridgeActivity`、划词菜单 `ACTION_PROCESS_TEXT`、无界面 `*/*` `ACTION_SEND` 分享、快捷设置磁贴 `ClipboardTileService`、常驻通知内容区右侧竖排「发剪贴板」按钮（与原生断开按钮同在右侧窄纵列上下排列，各 30dp 高，位于速率行右侧）、最高 500 MiB 文件通知栏按需保存到 `Download/Gopurr` 与内存 `ClipboardImageProvider` 承载文本、图片及文件收发）；状态栏与导航栏图标跟随实际外观；触觉反馈由 NSH `Haptics` 提供。业务协议仍为 v1，新增状态 `busy`、`operation`、`reconnectRequired`；`profiles.import` 保留直接返回订阅摘要，新 mutation 返回保存/应用结果与状态。普通 JSON 调用不能传入 VPN FD。
 
 Android 应用更新使用独立宿主方法 `android.update`、`android.update.check`、`android.update.download`、`android.update.cancel` 和 `android.update.install`。更新清单只接受 HTTPS GitHub Releases 地址，APK 必须与当前安装包同包名、同版本号且同一签名证书；下载文件放在应用私有缓存，安装由系统确认，不能静默覆盖。
 

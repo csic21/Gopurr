@@ -9,10 +9,12 @@ Two rules, both from the 2026-12 foundation consolidation:
 2. Feature code does not import nsh/base directly. It composes the
    app-owned ui layers (desktop/ui.tsx, mobile/ui.tsx, ui/foundation.ts).
    Exceptions, each documented where it lives:
-   - desktop/select.tsx: Catalyst renders the native Select as a phone
-     sheet, so the desktop selector anchors a Popover + Command list.
+   - desktop/select.tsx: the desktop Select wrapper styles NSH's Select
+     trigger/popup and forces popover presentation on Catalyst hosts.
    - desktop/app.tsx: the sidebar/top-bar morph positions native Tabs
      absolutely during the transition; no ui wrapper fits that geometry.
+   - mobile/toast.ts: the headless ToastManager lifecycle behind mobile/ui's
+     ToastHost wrapper.
 
 Fixtures (src/fixture.ts, src/desktop/fixture.ts) carry demo data, not
 presentation literals, and are out of scope.
@@ -32,6 +34,7 @@ BASE_ALLOWED = {
     "ui/foundation.ts",
     "desktop/ui.tsx",
     "mobile/ui.tsx",
+    "mobile/toast.ts",
     "desktop/select.tsx",
     "desktop/app.tsx",
 }
@@ -43,6 +46,8 @@ BASE_IMPORT = re.compile(r"""from\s+["']nsh/base["']""")
 failures = []
 for path in sorted(SRC.rglob("*")):
     if path.suffix not in (".ts", ".tsx"):
+        continue
+    if any(part.startswith(".") for part in path.relative_to(SRC).parts):
         continue
     rel = path.relative_to(SRC).as_posix()
     if rel in FIXTURES:

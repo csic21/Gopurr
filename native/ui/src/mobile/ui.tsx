@@ -1,7 +1,7 @@
-import { cleanup, colorScheme, computed, createAnimatedValue, effect, Image, Overlay, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, effect, Image, Overlay, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { BoxShadowLayer, ImageAsset, JSX, KeyboardType, StyleProp, ViewStyle } from "nsh";
-import { Button, Checkbox, Dialog, Input, Progress, Sheet, Switch, Tab, Tabs as NativeTabs } from "nsh/base";
-import type { ButtonProps, InputProps, ProgressProps } from "nsh/base";
+import { Button, Checkbox, Dialog, Editor, Input, Progress, Sheet, Switch, Tab, Tabs as NativeTabs, TextView, Toast, ToastStack } from "nsh/base";
+import type { ButtonProps, InputProps, ProgressProps, ToastEntry } from "nsh/base";
 import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, liftedBorder, liftedSurface, liftedSurfaceHover, primaryShadow, progressTrack, scrimColor, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, toastChrome, toneColor, type Tone } from "../ui/foundation";
 
 export { accentFill, cardBorder, formatRateParts, groupTypeLabel, tint, toneColor } from "../ui/foundation";
@@ -10,7 +10,8 @@ import type { ProfileInfo } from "../client";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 import { haptic } from "./platform";
-import { mutationBusy, sheetDismissSeq, toast } from "./store";
+import { mutationBusy, sheetDismissSeq } from "./store";
+import { dismissToast, setToastExpanded, toastEntries } from "./toast";
 import { LUCIDE_ICONS } from "../ui/icons";
 
 export type MobileIconName =
@@ -661,6 +662,84 @@ export function Field(props: {
   </View>;
 }
 
+export function YamlEditor(props: {
+  value: string;
+  onChange: (value: string) => void;
+  height?: number;
+  testID?: string;
+  placeholder?: string;
+  accessibilityLabel?: string;
+  error?: string;
+  helper?: string;
+  disabled?: boolean;
+}) {
+  const dark = () => colorScheme() === "dark";
+  return <View style={{ gap: 6 }}>
+    <View style={{
+      height: props.height ?? 120,
+      borderRadius: RADIUS.control,
+      borderWidth: 1,
+      borderColor: props.error ? colors().danger : cardBorder(),
+      backgroundColor: colors().inputBg,
+      overflow: "hidden",
+      opacity: props.disabled ? 0.5 : 1,
+    }}>
+      <Editor
+        testID={props.testID}
+        value={props.value}
+        onChange={({ value }) => props.onChange(value)}
+        language="yaml"
+        placeholder={props.placeholder}
+        readOnly={props.disabled}
+        accessibilityLabel={props.accessibilityLabel}
+        lineNumbers
+        softWrap
+        folding
+        tabSize={2}
+        fontSize={12}
+        lineHeight={18}
+        class="flex-1 min-h-0"
+        styles={{
+          gutter: { paddingLeft: 8, paddingRight: 8, backgroundColor: "transparent" },
+          lineNumber: { color: colors().faint, fontSize: 11 },
+          activeLineNumber: { color: colors().muted },
+          content: { color: colors().text, fontFamily: "monospace", fontSize: 12 },
+          line: { lineHeight: 18 },
+          activeLine: { backgroundColor: tint(colors().text, dark() ? "08" : "06") },
+          selection: { backgroundColor: tint(colors().accent, "33") },
+          caret: { backgroundColor: colors().accent },
+          placeholder: { color: colors().faint },
+          foldMarker: { color: colors().faint },
+          indentGuide: { backgroundColor: tint(colors().border, "99") },
+          foldPlaceholder: { color: colors().faint },
+          matchingBracket: { borderColor: tint(colors().accent, "88") },
+        }}
+      />
+    </View>
+    <If when={!!props.error}><Label text={props.error ?? ""} color={colors().danger} size={11.5} /></If>
+    <If when={!props.error && !!props.helper}><Label text={props.helper ?? ""} muted size={11.5} /></If>
+  </View>;
+}
+
+/** Selectable Markdown for release notes and other app-owned rich text. */
+export function MarkdownText(props: { text: string; onLink?: (url: string) => void }) {
+  return <TextView
+    markdown={props.text}
+    selectable
+    links="report"
+    onLinkPress={({ url }) => props.onLink?.(url)}
+    class="text-[12px] leading-[18px] text-muted"
+    classes={{
+      heading1: "text-[13px] font-semibold text-text",
+      heading2: "text-[13px] font-semibold text-text",
+      heading3: "text-[12.5px] font-semibold text-text",
+      strong: "text-text",
+      link: "text-accent",
+      code: "font-mono text-[11.5px]",
+    }}
+  />;
+}
+
 export function SearchField(props: { value: string; onChange: (value: string) => void; placeholder: string; testID?: string; accessibilityLabel?: string }) {
   return <View style={{
     flexDirection: "row", alignItems: "center", minHeight: 48, gap: 8,
@@ -817,33 +896,44 @@ export async function confirmDialog(options: {
 }
 
 export function ToastHost() {
-  const progress = createAnimatedValue(0);
-  effect(() => {
-    const visible = !!toast();
-    void progress.stop();
-    if (reduceMotion()) { progress.set(visible ? 1 : 0); return; }
-    if (visible) {
-      progress.set(0);
-      void progress.timing(1, { duration: 180, easing: "easeOut" });
-    } else {
-      progress.set(0);
-    }
-  });
-  cleanup(() => void progress.stop());
-  return <If when={!!toast()}>
-    <Overlay style={{ position: "fixed", left: 16, right: 16, bottom: compact() ? 78 : 24, marginBottom: "env(safe-area-inset-bottom)", alignItems: "center", pointerEvents: "none" }}>
-      <View testID="toast-banner" style={{
-        maxWidth: 420, paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.pill,
-        backgroundColor: toastChrome().bg,
-        borderWidth: 1, borderColor: toastChrome().border,
-        boxShadow: elevation("popover"),
-        opacity: progress,
-        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
-      }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: toastChrome().fg, textAlign: "center" }}>{toast()}</Text>
-      </View>
-    </Overlay>
-  </If>;
+  return <Overlay style={{ position: "fixed", left: 16, right: 16, bottom: compact() ? 78 : 24, marginBottom: "env(safe-area-inset-bottom)", alignItems: "center", pointerEvents: "box-none" }}>
+    <ToastStack
+      placement="bottomCenter"
+      style={{ width: "100%", maxWidth: 420, pointerEvents: "box-none" }}
+      onExpandedChange={({ expanded }) => setToastExpanded(expanded)}
+      onCancel={() => {
+        const current = [...toastEntries()].reverse().find((entry) => entry.status !== "ending");
+        if (current) dismissToast(current.id);
+      }}
+    >
+      <Each of={toastEntries()} key={(entry: ToastEntry) => entry.id}>
+        {(entry) => <Toast
+          testID="toast-banner"
+          transitionStatus={entry().status}
+          accessibilityLabel={String(entry().value)}
+          swipeDirection="down"
+          onDismissRequest={() => dismissToast(entry().id)}
+          class="transition-all duration-200 ease-out"
+          startingClass="opacity-0 translate-y-3"
+          endingClass="opacity-0 translate-y-2"
+          swipingClass="transition-none"
+          style={{
+            maxWidth: 420,
+            paddingHorizontal: 16,
+            paddingVertical: 10,
+            borderRadius: RADIUS.pill,
+            backgroundColor: toastChrome().bg,
+            borderWidth: 1,
+            borderColor: toastChrome().border,
+            boxShadow: elevation("popover"),
+            pointerEvents: "none",
+          }}
+        >
+          <Text style={{ fontSize: 13, fontWeight: "500", color: toastChrome().fg, textAlign: "center" }}>{String(entry().value)}</Text>
+        </Toast>}
+      </Each>
+    </ToastStack>
+  </Overlay>;
 }
 
 /** Full-row press target for feature pages; the look stays with the caller. */

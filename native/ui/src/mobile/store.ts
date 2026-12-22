@@ -5,6 +5,9 @@ import { tr } from "../i18n";
 import { createDelayQueue } from "../shared/delay-queue";
 import { androidCall, androidHost, haptic } from "./platform";
 import type { AndroidSession, AppUpdate } from "./platform";
+import { clearToast, showToast } from "./toast";
+
+export { clearToast, showToast } from "./toast";
 
 export type Page = "overview" | "profiles" | "proxies" | "settings";
 export type Subpage = "" | "apps" | "logs" | "mesh" | "node-editor" | "groups-manager" | "group-editor" | "parse-preview";
@@ -26,7 +29,6 @@ export const loaded = signal(false);
 export const groupName = signal("");
 export const query = signal("");
 export const nodeFilterLocalOnly = signal(false);
-export const toast = signal("");
 export const sheetDismissSeq = signal(0);
 export const liveDelays = signal<Record<string, number>>({});
 
@@ -38,7 +40,6 @@ export const proxyEditorLoading = signal(false);
 let statusRequest: Promise<void> | undefined;
 let listsRequest: Promise<void> | undefined;
 let groupsRequest: Promise<void> | undefined;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let connectionGeneration = 0;
 let isPreviewMode = false;
 const sessionListeners = new Set<(next: AndroidSession) => void>();
@@ -103,18 +104,6 @@ export function message(value: unknown): string { return value instanceof Error 
 
 export function dismissSheets(): void {
   sheetDismissSeq.set(sheetDismissSeq() + 1);
-}
-
-export function showToast(value: string, duration = 2600): void {
-  clearTimeout(toastTimer);
-  toast.set(value);
-  if (!value) return;
-  toastTimer = setTimeout(() => { toast.set(""); }, duration);
-}
-
-export function clearToast(): void {
-  clearTimeout(toastTimer);
-  toast.set("");
 }
 
 export function navigate(id: Page): void {
@@ -535,7 +524,7 @@ export function startMobileStore(preview = false) {
   });
   cleanup(() => {
     connectionGeneration++;
-    clearTimeout(toastTimer);
+    clearToast();
     discardPendingDelays();
     sessionListeners.clear();
   });

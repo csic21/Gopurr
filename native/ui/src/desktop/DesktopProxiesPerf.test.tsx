@@ -109,7 +109,7 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
 
   // Filter: available only -> Bravo-SS (120), Alpha-VLESS (18 from liveDelays), Delta-VMess (35); excludes Charlie-Trojan (timeout) & DIRECT (untested)
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
+  await app.waitFor("id:proxy-filter-option-all");
   await app.press("text:仅可用");
   await app.waitFor("text:显示 3 / 5");
   expect(app.shows("id:proxy-Bravo-SS")).toBe(true);
@@ -121,7 +121,7 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
   // Sort: delay -> Alpha-VLESS (18), Delta-VMess (35), Bravo-SS (120)
   // Note: Bravo-SS also appears in the left group rail as selectedGroup().now, so compare list positions using lastIndexOf.
   await app.press("id:proxy-sort");
-  await app.waitFor("id:proxy-sort-options");
+  await app.waitFor("id:proxy-sort-option-original");
   await app.press("text:延迟最低");
   const textsByDelay = app.texts();
   expect(textsByDelay.lastIndexOf("Alpha-VLESS")).toBeLessThan(textsByDelay.lastIndexOf("Delta-VMess"));
@@ -129,7 +129,7 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
 
   // Filter: local_edited -> Bravo-SS (edited), Alpha-VLESS (local !source)
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
+  await app.waitFor("id:proxy-filter-option-all");
   await app.press("text:仅自建与已修改");
   await app.waitFor("text:显示 2 / 5");
   expect(app.shows("id:proxy-Bravo-SS")).toBe(true);
@@ -138,14 +138,14 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
 
   // Sort: name -> Alpha-VLESS before Bravo-SS
   await app.press("id:proxy-sort");
-  await app.waitFor("id:proxy-sort-options");
+  await app.waitFor("id:proxy-sort-option-original");
   await app.press("text:名称排序");
   const textsByName = app.texts();
   expect(textsByName.lastIndexOf("Alpha-VLESS")).toBeLessThan(textsByName.lastIndexOf("Bravo-SS"));
 
   // Filter: proto:trojan -> Charlie-Trojan only
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
+  await app.waitFor("id:proxy-filter-option-all");
   await app.press("text:TROJAN");
   await app.waitFor("text:显示 1 / 5");
   expect(app.shows("id:proxy-Charlie-Trojan")).toBe(true);
@@ -153,11 +153,11 @@ test("proxies filtering (available, local_edited, proto, search) and sorting (or
 
   // Reset filter to all, sort back to original, search by host (server)
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
-  await app.press("id:proxy-filter-options >> text:全部节点");
+  await app.waitFor("id:proxy-filter-option-all");
+  await app.press("id:proxy-filter-option-all");
   await app.waitFor("text:显示 5 / 5");
   await app.press("id:proxy-sort");
-  await app.waitFor("id:proxy-sort-options");
+  await app.waitFor("id:proxy-sort-option-original");
   await app.press("text:原始顺序");
   await app.type("id:proxy-search", "special.io");
   await app.waitFor("text:显示 1 / 5");
@@ -264,7 +264,7 @@ test("batch delay flushes synchronously on completion without waiting for 80ms t
   await app.waitFor("id:proxy-Fast-Node");
   // Filter to available BEFORE testing: only Fail-Node (delay: 50) is initially available
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
+  await app.waitFor("id:proxy-filter-option-all");
   await app.press("text:仅可用");
   await app.waitFor("text:显示 1 / 3");
   expect(app.shows("id:proxy-Fail-Node")).toBe(true);
@@ -272,8 +272,8 @@ test("batch delay flushes synchronously on completion without waiting for 80ms t
 
   // Switch back to All, run batch delay with manual clock (0ms elapsed -> 80ms timer never fires!)
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
-  await app.press("id:proxy-filter-options >> text:全部节点");
+  await app.waitFor("id:proxy-filter-option-all");
+  await app.press("id:proxy-filter-option-all");
   await app.waitFor("text:显示 3 / 3");
 
   await app.press("id:test-group-btn");
@@ -284,7 +284,7 @@ test("batch delay flushes synchronously on completion without waiting for 80ms t
 
   // Switch to available filter again: Fast-Node & Recover-Node appear, Fail-Node (rejected -> delay 0) is excluded!
   await app.press("id:proxy-filter");
-  await app.waitFor("id:proxy-filter-options");
+  await app.waitFor("id:proxy-filter-option-all");
   await app.press("text:仅可用");
   await app.waitFor("text:显示 2 / 3");
   expect(app.shows("id:proxy-Fast-Node")).toBe(true);
@@ -339,7 +339,7 @@ test("1000-node batch delay + delay sort completes deterministically within 500m
 
   // Switch sort to delay before triggering batch delay so delay-sort runs on flush
   await app.press("id:proxy-sort");
-  await app.waitFor("id:proxy-sort-options");
+  await app.waitFor("id:proxy-sort-option-original");
   await app.press("text:延迟最低");
 
   const startedAt = Date.now();

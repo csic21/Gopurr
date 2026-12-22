@@ -1,6 +1,38 @@
-import { locale, signal } from "nsh";
+import { localeSettings, signal } from "nsh";
+import { setLocale } from "nsh/i18n";
 
-export const language = signal<"system" | "zh-Hans" | "en">("system");
+export type AppLanguage = "system" | "zh-Hans" | "en";
+
+export const language = signal<AppLanguage>("system");
+
+function matchLanguage(preferred: readonly string[]): "zh-Hans" | "en" {
+  for (const tag of preferred) {
+    const base = tag.toLowerCase().replace(/_/g, "-");
+    if (
+      base.startsWith("zh-hant") ||
+      base.startsWith("zh-tw") ||
+      base.startsWith("zh-hk") ||
+      base.startsWith("zh-mo")
+    ) {
+      continue;
+    }
+    if (base === "zh" || base.startsWith("zh-")) return "zh-Hans";
+    if (base.startsWith("en")) return "en";
+  }
+  return "en";
+}
+
+export function currentLanguage(): "zh-Hans" | "en" {
+  const value = language();
+  if (value === "zh-Hans" || value === "en") return value;
+  return matchLanguage(localeSettings().languages);
+}
+
 export function tr(zh: string, en: string): string {
-  return language() === "zh-Hans" || (language() === "system" && locale().toLowerCase().startsWith("zh")) ? zh : en;
+  return currentLanguage() === "zh-Hans" ? zh : en;
+}
+
+export function setAppLanguage(value: AppLanguage): void {
+  language.set(value);
+  setLocale(value === "system" ? null : value);
 }

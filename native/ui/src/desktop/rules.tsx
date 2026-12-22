@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
 import type { PageProps } from './types';
-import { Action, Column, Empty, Feedback, Field, Heading, Label, Modal, Panel, Row, SearchField, Select, Tabs, Toggle, TYPE } from './ui';
+import { Action, Column, Empty, Feedback, Field, Heading, Label, Modal, Panel, Row, SearchField, Select, Tabs, Toggle, TYPE, YamlEditor } from './ui';
 import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
@@ -158,14 +158,17 @@ export function RulesPage(p:PageProps){
                   </View>
                   <Action label={tr('添加规则','Add rule')} disabled={!value().trim()} onPress={()=>{try{const next=composeRule(kind(),value(),target());extra.set(extra()+(extra().trim()?'\n':'')+next);value.set('');err.set('');}catch(e){err.set(message(e));}}}/>
                 </Row>
-                <Field label={tr('额外规则 · 每行一条','Extra rules · one per line')} testID="extra-rules-editor" multiline height={compact()?170:220} value={extra()} onChange={v=>extra.set(v)} placeholder={'DOMAIN-SUFFIX,example.com,DIRECT'}/>
+                <View style={{ gap: 6 }}>
+                  <Label text={tr('额外规则 · 每行一条','Extra rules · one per line')} muted size={12} weight={600} />
+                  <YamlEditor testID="extra-rules-editor" language={null} accessibilityLabel={tr('额外规则 · 每行一条','Extra rules · one per line')} height={compact()?170:220} value={extra()} onChange={v=>extra.set(v)} placeholder={'DOMAIN-SUFFIX,example.com,DIRECT'}/>
+                </View>
                 <Label text={tr('空行和 # 注释会忽略。应用分流优先，额外规则位于订阅规则之前。','Blank lines and # comments are ignored. Application rules run first, followed by these rules and profile rules.')} muted size={12}/>
               </Panel>
             </If>
             <If when={tab()==='yaml'}>
               <Panel style={{gap:12}}>
                 <Row justify="space-between" gap={12}><Label text={scopeName()+' · '+tr('只写需要覆写的字段','Only include fields to override')} muted size={12}/><Action label={tr('模板库与应用顺序','Templates and order')} onPress={()=>void work(openLibrary)}/></Row>
-                <Field testID="yaml-override-editor" multiline height={compact()?190:260} value={yaml()} onChange={v=>yaml.set(v)} placeholder={'profile:\n  store-selected: true\ndns:\n  nameserver:\n    - 1.1.1.1'}/>
+                <YamlEditor testID="yaml-override-editor" accessibilityLabel={tr('YAML 覆写','YAML overrides')} height={compact()?190:260} value={yaml()} onChange={v=>yaml.set(v)} placeholder={'profile:\n  store-selected: true\ndns:\n  nameserver:\n    - 1.1.1.1'}/>
                 <Label text={tr('订阅原文件保持完整；监听端口与 TUN 等应用网络设置最后应用。','The original profile stays intact. App-owned port and TUN settings apply last.')} muted size={12}/>
               </Panel>
             </If>
@@ -222,7 +225,10 @@ export function RulesPage(p:PageProps){
           <Action label={tr('更新模板草稿','Update template draft')} onPress={updateTemplate}/>
         </Row>
         <Field testID="template-name" label={tr('名称','Name')} value={templateName()} onChange={v=>templateName.set(v)}/>
-        <Field testID="template-yaml" label="YAML" multiline height={compact()?120:160} value={templateYAML()} onChange={v=>templateYAML.set(v)}/>
+        <View style={{ gap: 6 }}>
+          <Label text="YAML" muted size={12} weight={600} />
+          <YamlEditor testID="template-yaml" accessibilityLabel="YAML" height={compact()?120:160} value={templateYAML()} onChange={v=>templateYAML.set(v)}/>
+        </View>
         <Label text={tr('先更新模板草稿，再保存模板库；被任一范围引用的模板不可删除。','Update the template draft, then save the library. Referenced templates cannot be deleted.')} muted size={12}/>
       </If>
       <If when={libraryTab()==='order'}>

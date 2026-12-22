@@ -13,22 +13,22 @@ for(const platform of ['ios','macos','windows'] as const) {
   test(`desktop policy selector stays open through snapshots on ${platform}`,async()=>{
     const app=await open('../../Desktop.tsx',{host:fixture(),platform,width:840,height:560,locale:'en-US'});
     await app.press('id:feature-policy-dns');
-    await app.waitFor('id:feature-policy-dns-options');
+    await app.waitFor('id:feature-policy-dns-option-true');
     await app.keyboard.press('down');
     await app.wait(2200);
-    expect(app.shows('id:feature-policy-dns-options')).toBe(true);
+    expect(app.shows('id:feature-policy-dns-option-true')).toBe(true);
     await app.keyboard.press('enter');
     await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==='desktop.features.policy'));
     const r=app.host.calls().find(c=>(c.data as any)?.method==='desktop.features.policy');
     expect((r?.data as any)?.params).toEqual({kind:'dns',enabled:true});
-    await app.waitFor('id:feature-policy-dns-options',{state:'gone'});
+    await app.waitFor('id:feature-policy-dns-option-true',{state:'gone'});
   });
 }
 
 test('desktop policy cancellation does not change configuration',async()=>{
   const app=await open('../../Desktop.tsx',{host:fixture(),platform:'ios',width:1060,height:720,locale:'en-US'});
   await app.press('id:feature-policy-sniffer');await app.keyboard.press('down');await app.keyboard.press('escape');
-  await app.waitFor('id:feature-policy-sniffer-options',{state:'gone'});
+  await app.waitFor('id:feature-policy-sniffer-option-true',{state:'gone'});
   expect(app.host.calls().some(c=>(c.data as any)?.method==='desktop.features.policy')).toBe(false);
   await app.press('id:feature-policy-dns');await app.press('text:Force off');
   await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==='desktop.features.policy'));
@@ -49,9 +49,9 @@ test('closing and reopening menus releases the previous keyboard bindings',async
 test('Escape closes a selector inside an editor while retaining the editor',async()=>{
   const app=await open('../../Desktop.tsx',{host:fixture(),platform:'ios',width:840,height:560,locale:'en-US'});
   await app.press('id:feature-settings-dns');await app.press('id:dns-source');
-  await app.wait(2200);expect(app.shows('id:dns-source-options')).toBe(true);
+  await app.wait(2200);expect(app.shows('id:dns-source-option-custom')).toBe(true);
   await app.keyboard.press('escape');
-  await app.waitFor('id:dns-source-options',{state:'gone'});expect(app.shows('id:dns-source')).toBe(true);
+  await app.waitFor('id:dns-source-option-custom',{state:'gone'});expect(app.shows('id:dns-source')).toBe(true);
 });
 
 for(const platform of ['ios','macos','windows'] as const) {
@@ -77,14 +77,14 @@ for(const platform of ['ios','macos','windows'] as const) {
 test('desktop selector on macOS steps once per arrow after focusing Command and works after text input',async()=>{
   const app=await open('../../Desktop.tsx',{host:fixture(),platform:'macos',width:1060,height:720,locale:'en-US'});
   await app.press('id:feature-policy-dns');
-  await app.waitFor('id:feature-policy-dns-options');
+  await app.waitFor('id:feature-policy-dns-option-true');
   await app.wait(60);
   await app.keyboard.press('down');
   await app.keyboard.press('enter');
   await app.waitUntil(()=>app.host.calls().some(c=>(c.data as any)?.method==='desktop.features.policy'));
   const first=app.host.calls().find(c=>(c.data as any)?.method==='desktop.features.policy');
   expect((first?.data as any)?.params).toEqual({kind:'dns',enabled:true});
-  await app.waitFor('id:feature-policy-dns-options',{state:'gone'});
+  await app.waitFor('id:feature-policy-dns-option-true',{state:'gone'});
 
   // Opening a selector while a SearchField has focus moves focus into the popup cleanly.
   await app.press('id:desktop-nav-logs');

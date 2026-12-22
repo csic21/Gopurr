@@ -10,7 +10,7 @@ function fixture(rejectRules=false){
 test('desktop rule search preserves order and an unsuccessful save preserves the draft',async()=>{
  const f=fixture(true);const app=await open('../../Desktop.tsx',{host:f.host,width:840,height:560,platform:'macos',locale:'en-US'});
  await app.waitFor('id:rules-search');await app.type('id:rules-search','github');expect(app.texts()).toContain('github.com');expect(app.texts()).not.toContain('example.com');
- await app.press('text:YAML overrides');await app.waitFor('id:yaml-override-editor');await app.type('id:yaml-override-editor','dns:\n  invalid: [');await app.press('text:Save and apply');await app.waitFor('text:Invalid YAML: keep your draft');expect(app.value('id:yaml-override-editor')).toBe('dns:\n  invalid: [');expect(app.enabled('text:Save and apply')).toBe(true);await app.press('id:desktop-nav-overview');await app.press('id:desktop-nav-rules');await app.waitFor('id:yaml-override-editor');expect(app.value('id:yaml-override-editor')).toBe('dns:\n  invalid: [');
+ await app.press('text:YAML overrides');await app.waitFor('id:yaml-override-editor');await app.paste('id:yaml-override-editor',{text:'dns:\n  invalid: ['});await app.press('text:Save and apply');await app.waitFor('text:Invalid YAML: keep your draft');expect(app.value('id:yaml-override-editor')).toBe('dns:\n  invalid: [');expect(app.enabled('text:Save and apply')).toBe(true);await app.press('id:desktop-nav-overview');await app.press('id:desktop-nav-rules');await app.waitFor('id:yaml-override-editor');expect(app.value('id:yaml-override-editor')).toBe('dns:\n  invalid: [');
 });
 
 test('desktop local access stays closed until specific service ports are confirmed',async()=>{
@@ -26,7 +26,7 @@ test('desktop settings saves partial preferences and keeps network changes expli
 
 
 test('desktop YAML library saves typed fields directly and guards unsaved close',async()=>{
- const f=fixture(true);const app=await open('../../Desktop.tsx',{host:f.host,width:840,height:560,platform:'macos',locale:'en-US'});await app.waitFor('id:rules-search');await app.press('text:YAML overrides');await app.press('text:Templates and order');await app.type('id:template-name','Keep template');await app.type('id:template-yaml','dns: [');expect(app.enabled('text:Save library')).toBe(true);await app.press('text:Save library');await app.waitFor('text:Invalid YAML: keep your draft');expect(app.value('id:template-name')).toBe('Keep template');expect(app.value('id:template-yaml')).toBe('dns: [');await app.press('text:Close');await app.waitFor('text:Discard template changes?');await app.press('text:Keep editing');expect(app.value('id:template-yaml')).toBe('dns: [');
+ const f=fixture(true);const app=await open('../../Desktop.tsx',{host:f.host,width:840,height:560,platform:'macos',locale:'en-US'});await app.waitFor('id:rules-search');await app.press('text:YAML overrides');await app.press('text:Templates and order');await app.type('id:template-name','Keep template');await app.paste('id:template-yaml',{text:'dns: ['});expect(app.enabled('text:Save library')).toBe(true);await app.press('text:Save library');await app.waitFor('text:Invalid YAML: keep your draft');expect(app.value('id:template-name')).toBe('Keep template');expect(app.value('id:template-yaml')).toBe('dns: [');await app.press('text:Close');await app.waitFor('text:Discard template changes?');await app.press('text:Keep editing');expect(app.value('id:template-yaml')).toBe('dns: [');
 });
 
 test('desktop DNS retains unsaved custom fields after navigating away',async()=>{
