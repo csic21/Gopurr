@@ -94,7 +94,131 @@ func FeatureSettings(raw []byte) (DNSSettings, SnifferSettings, error) {
 	return dnsSettings, sniffer, nil
 }
 
+func extractFeatureYAMLSubset(raw []byte) ([]byte, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var out []byte
+	seenKey := false
+	seenDNS, seenSniffer := false, false
+	inTarget := false
+	for pos := 0; pos < len(raw); {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' {
+			end++
+		}
+		next := end
+		if next < len(raw) {
+			next++
+		}
+		line := raw[pos:end]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		pos = next
+		if len(line) == 0 {
+			if inTarget {
+				out = append(out, '\n')
+			}
+			continue
+		}
+		first := line[0]
+		if first == ' ' || first == '\t' {
+			if inTarget {
+				for _, b := range line {
+					if b == '&' || b == '*' {
+						return nil, false
+					}
+				}
+				if containsMergeKey(line) {
+					return nil, false
+				}
+				out = append(out, line...)
+				out = append(out, '\n')
+			}
+			continue
+		}
+		if first == '#' {
+			continue
+		}
+		if first == '-' || first == '%' || first == '.' || first == '{' || first == '[' || first == '&' || first == '*' || first == '!' || first == '?' {
+			return nil, false
+		}
+		colon := -1
+		for i, b := range line {
+			if b == ':' && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t') {
+				colon = i
+				break
+			}
+		}
+		if colon <= 0 {
+			return nil, false
+		}
+		key := line[:colon]
+		if len(key) == 2 && key[0] == '<' && key[1] == '<' {
+			return nil, false
+		}
+		// Quoted or tagged keys could alias dns/sniffer; fall back to full parser.
+		if key[0] == '"' || key[0] == '\'' {
+			if strings.Contains(string(key), "dns") || strings.Contains(string(key), "sniffer") {
+				return nil, false
+			}
+			inTarget = false
+			seenKey = true
+			continue
+		}
+		seenKey = true
+		switch string(key) {
+		case "dns":
+			if seenDNS {
+				return nil, false
+			}
+			seenDNS = true
+			inTarget = true
+		case "sniffer":
+			if seenSniffer {
+				return nil, false
+			}
+			seenSniffer = true
+			inTarget = true
+		default:
+			inTarget = false
+			continue
+		}
+		val := line[colon+1:]
+		for _, b := range val {
+			if b == '&' || b == '*' {
+				return nil, false
+			}
+		}
+		if containsMergeKey(val) {
+			return nil, false
+		}
+		out = append(out, line...)
+		out = append(out, '\n')
+	}
+	if !seenKey {
+		return nil, false
+	}
+	return out, true
+}
+
+func containsMergeKey(b []byte) bool {
+	for i := 0; i+1 < len(b); i++ {
+		if b[i] == '<' && b[i+1] == '<' {
+			return true
+		}
+	}
+	return false
+}
+
 func unmarshalFeatureConfig(raw []byte) (*config.RawConfig, error) {
+	if subset, ok := extractFeatureYAMLSubset(raw); ok {
+		if len(subset) == 0 {
+			return config.UnmarshalRawConfig(nil)
+		}
+		return config.UnmarshalRawConfig(subset)
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil || doc.Kind == 0 || len(doc.Content) == 0 {
 		return config.UnmarshalRawConfig(raw)

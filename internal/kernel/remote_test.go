@@ -253,6 +253,7 @@ func TestRemoteRejectsBadSecret(t *testing.T) {
 func TestRemoteStreams(t *testing.T) {
 	f := startFake(t, "s")
 	r := NewRemote(f.socket(), "s")
+	t.Cleanup(r.Close)
 	r.Watch()
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -336,6 +337,7 @@ func TestRemoteStreamsParkWhileUIHidden(t *testing.T) {
 	}
 
 	r := NewRemote(path, "s")
+	t.Cleanup(r.Close)
 	r.Watch()
 	waitFor(func() bool { return trafficActive.Load() == 1 && logsActive.Load() == 1 }, "streams to connect")
 	started := trafficStarted.Load()

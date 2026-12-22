@@ -103,15 +103,18 @@ func Apply(server string, port int) error {
 	if strings.TrimSpace(server) == "" || strings.ContainsAny(server, "\x00;=\r\n") || port < 1 || port > 65535 {
 		return errors.New(localize.Text("系统代理地址或端口无效"))
 	}
-	return writeWindowsOptions(windowsManualProxy(server, port))
+	return writeWindowsOptions(windowsManualProxy(server, port), nil)
 }
 
 func Restore(state State) error {
+	var before *State
 	if !state.WindowsOptions {
 		current, err := Current()
 		if err != nil {
 			return err
 		}
+		prev := current
+		before = &prev
 		current.RawServer = state.RawServer
 		if current.RawServer == "" && state.Server != "" && state.Port > 0 {
 			current.RawServer = net.JoinHostPort(state.Server, strconv.Itoa(state.Port))
@@ -122,7 +125,7 @@ func Restore(state State) error {
 		}
 		state = current
 	}
-	return writeWindowsOptions(state)
+	return writeWindowsOptions(state, before)
 }
 
 func Disable() error {
@@ -130,18 +133,25 @@ func Disable() error {
 	if err != nil {
 		return err
 	}
+	before := state
 	state.Flags &^= proxyTypeProxy
 	state.Flags |= proxyTypeDirect
-	return writeWindowsOptions(state)
+	return writeWindowsOptions(state, &before)
 }
 
-func writeWindowsOptions(state State) error {
-	before, err := Current()
-	if err != nil {
-		return err
+func writeWindowsOptions(state State, before *State) error {
+	var prev State
+	if before != nil {
+		prev = *before
+	} else {
+		var err error
+		prev, err = Current()
+		if err != nil {
+			return err
+		}
 	}
 	if err := setWindowsOptions(state); err != nil {
-		return errors.Join(err, setWindowsOptions(before))
+		return errors.Join(err, setWindowsOptions(prev))
 	}
 	return nil
 }

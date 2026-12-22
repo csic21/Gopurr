@@ -54,6 +54,12 @@ type Remote struct {
 	streamCtx                  context.Context
 	streamCancel               context.CancelFunc
 	streamWake                 chan struct{}
+	stopMu                     sync.Mutex
+	stopCtx                    context.Context
+	stopCancel                 context.CancelFunc
+	watchStarted               bool
+	closed                     bool
+	watchWG                    sync.WaitGroup
 	countUnsupported           atomic.Bool
 	countsUnsupported          atomic.Bool
 	closeGroupUnsupported      atomic.Bool
@@ -80,10 +86,13 @@ func NewRemote(socket, secret string) *Remote {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	return &Remote{
-		socket:   socket,
-		secret:   secret,
-		pollWake: make(chan struct{}, 1),
+		socket:     socket,
+		secret:     secret,
+		pollWake:   make(chan struct{}, 1),
+		stopCtx:    stopCtx,
+		stopCancel: stopCancel,
 		stream: &http.Client{Transport: &http.Transport{
 			DialContext:           dial,
 			MaxIdleConns:          4,
@@ -196,26 +205,87 @@ func (r *Remote) resetTransport() {
 // wakeups — and reconnect when the UI returns. Sample already reports the
 // resulting traffic gap as stale, and the sample loop drops its history
 // across it, so nothing downstream needs to special-case the break.
+func (r *Remote) ensureStopContext() context.Context {
+	r.stopMu.Lock()
+	defer r.stopMu.Unlock()
+	if r.stopCtx == nil {
+		r.stopCtx, r.stopCancel = context.WithCancel(context.Background())
+	}
+	return r.stopCtx
+}
+
 func (r *Remote) Watch() {
-	go r.watchTraffic()
-	go r.watchLogs()
-	go r.pollConnections()
+	r.stopMu.Lock()
+	if r.closed || r.watchStarted {
+		r.stopMu.Unlock()
+		return
+	}
+	if r.stopCtx == nil {
+		r.stopCtx, r.stopCancel = context.WithCancel(context.Background())
+	}
+	r.watchStarted = true
+	r.watchWG.Add(3)
+	r.stopMu.Unlock()
+	go func() { defer r.watchWG.Done(); r.watchTraffic() }()
+	go func() { defer r.watchWG.Done(); r.watchLogs() }()
+	go func() { defer r.watchWG.Done(); r.pollConnections() }()
+}
+
+// Close cancels background Watch goroutines, closes idle transport connections,
+// and waits for the goroutines to exit. Safe to call multiple times or on nil.
+func (r *Remote) Close() {
+	if r == nil {
+		return
+	}
+	r.stopMu.Lock()
+	if r.closed {
+		r.stopMu.Unlock()
+		r.watchWG.Wait()
+		return
+	}
+	r.closed = true
+	cancel := r.stopCancel
+	r.stopMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	r.cancelStreams()
+	r.broadcastStreamWake()
+	select {
+	case r.pollWake <- struct{}{}:
+	default:
+	}
+	if r.stream != nil {
+		if t, ok := r.stream.Transport.(*http.Transport); ok {
+			t.CloseIdleConnections()
+		}
+	}
+	if r.call != nil {
+		if t, ok := r.call.Transport.(*http.Transport); ok {
+			t.CloseIdleConnections()
+		}
+	}
+	r.watchWG.Wait()
 }
 
 // streamContext returns the shared cancellable context for stream sessions,
-// creating it on first use. It returns nil when the UI is parked; the caller
-// then waits for reactivation instead of connecting. The re-check after
-// creation closes the race with a concurrent SetUIActive(false), whose
-// cancelStreams either cancels this context or runs before it exists (in
+// creating it on first use. It returns nil when the UI is parked or Remote is
+// closed; the caller then waits for reactivation (or exits) instead of connecting.
+// The re-check after creation closes the race with a concurrent SetUIActive(false),
+// whose cancelStreams either cancels this context or runs before it exists (in
 // which case this re-check observes quiet and tears it down here).
 func (r *Remote) streamContext() context.Context {
+	stopCtx := r.ensureStopContext()
+	if stopCtx.Err() != nil {
+		return nil
+	}
 	r.streamMu.Lock()
 	if r.streamCtx == nil {
-		r.streamCtx, r.streamCancel = context.WithCancel(context.Background())
+		r.streamCtx, r.streamCancel = context.WithCancel(stopCtx)
 	}
 	ctx := r.streamCtx
 	r.streamMu.Unlock()
-	if r.quiet.Load() {
+	if r.quiet.Load() || stopCtx.Err() != nil {
 		r.cancelStreams()
 		return nil
 	}
@@ -248,14 +318,23 @@ func (r *Remote) streamWakeChan() chan struct{} {
 // between the first check and the grab closes a channel nobody is listening
 // on yet, and without the re-check this goroutine would sleep through it
 // until the next visibility toggle.
-func (r *Remote) parkWhileQuiet() {
+func (r *Remote) parkWhileQuiet() bool {
+	stopCtx := r.ensureStopContext()
 	for r.quiet.Load() {
+		if stopCtx.Err() != nil {
+			return false
+		}
 		ch := r.streamWakeChan()
 		if !r.quiet.Load() {
-			return
+			return stopCtx.Err() == nil
 		}
-		<-ch
+		select {
+		case <-ch:
+		case <-stopCtx.Done():
+			return false
+		}
 	}
+	return stopCtx.Err() == nil
 }
 
 func (r *Remote) broadcastStreamWake() {
@@ -270,7 +349,8 @@ func (r *Remote) broadcastStreamWake() {
 // waitStreamRetry sleeps between stream attempts, ending early on
 // reactivation or when the session context is cancelled by parking.
 func (r *Remote) waitStreamRetry(ctx context.Context, d time.Duration) {
-	if ctx != nil && ctx.Err() != nil {
+	stopCtx := r.ensureStopContext()
+	if stopCtx.Err() != nil || (ctx != nil && ctx.Err() != nil) {
 		return
 	}
 	var done <-chan struct{}
@@ -283,6 +363,7 @@ func (r *Remote) waitStreamRetry(ctx context.Context, d time.Duration) {
 	case <-timer.C:
 	case <-r.streamWakeChan():
 	case <-done:
+	case <-stopCtx.Done():
 	}
 }
 
@@ -298,10 +379,16 @@ func (r *Remote) streamGet(ctx context.Context, path string) (*http.Response, er
 }
 
 func (r *Remote) watchTraffic() {
+	stopCtx := r.ensureStopContext()
 	for {
-		r.parkWhileQuiet()
+		if !r.parkWhileQuiet() {
+			return
+		}
 		ctx := r.streamContext()
 		if ctx == nil {
+			if stopCtx.Err() != nil {
+				return
+			}
 			continue
 		}
 		resp, err := r.streamGet(ctx, "/traffic")
@@ -343,10 +430,16 @@ func (r *Remote) watchTraffic() {
 }
 
 func (r *Remote) watchLogs() {
+	stopCtx := r.ensureStopContext()
 	for {
-		r.parkWhileQuiet()
+		if !r.parkWhileQuiet() {
+			return
+		}
 		ctx := r.streamContext()
 		if ctx == nil {
+			if stopCtx.Err() != nil {
+				return
+			}
 			continue
 		}
 		resp, err := r.streamGet(ctx, "/logs?level=info")
@@ -372,7 +465,10 @@ func (r *Remote) watchLogs() {
 			r.mu.Lock()
 			r.logs = append(r.logs, core.LogLine{At: time.Now(), Level: ev.Type, Text: ev.Payload})
 			if len(r.logs) > 400 {
-				r.logs = r.logs[len(r.logs)-400:]
+				extra := len(r.logs) - 400
+				copy(r.logs, r.logs[extra:])
+				clear(r.logs[400:])
+				r.logs = r.logs[:400]
 			}
 			r.mu.Unlock()
 		}
@@ -385,23 +481,37 @@ func (r *Remote) watchLogs() {
 
 // pollConnections keeps a live count without hammering the controller.
 func (r *Remote) pollConnections() {
+	stopCtx := r.ensureStopContext()
 	for {
-		if count, err := r.connectionCount(); err == nil {
+		if stopCtx.Err() != nil {
+			return
+		}
+		if count, err := r.connectionCountContext(stopCtx); err == nil {
 			r.mu.Lock()
 			r.conns = count
 			r.connsAt = time.Now()
 			r.mu.Unlock()
 		}
+		if stopCtx.Err() != nil {
+			return
+		}
 		timer := time.NewTimer(r.connectionPollInterval())
 		select {
 		case <-timer.C:
 		case <-r.pollWake:
+		case <-stopCtx.Done():
+			timer.Stop()
+			return
 		}
 		timer.Stop()
 	}
 }
 
 func (r *Remote) connectionCount() (int, error) {
+	return r.connectionCountContext(context.Background())
+}
+
+func (r *Remote) connectionCountContext(ctx context.Context) (int, error) {
 	r.connectionsMu.Lock()
 	if !r.connectionRowsAt.IsZero() && time.Since(r.connectionRowsAt) < r.connectionPollInterval() {
 		count := len(r.connectionRows)
@@ -413,7 +523,7 @@ func (r *Remote) connectionCount() (int, error) {
 		var out struct {
 			Count int `json:"count"`
 		}
-		err := r.request(http.MethodGet, "/gopurr/connections/count", nil, &out)
+		err := r.requestContext(ctx, r.call, http.MethodGet, "/gopurr/connections/count", nil, &out)
 		if err == nil {
 			return out.Count, nil
 		}
@@ -427,7 +537,7 @@ func (r *Remote) connectionCount() (int, error) {
 	var out struct {
 		Connections []json.RawMessage `json:"connections"`
 	}
-	err := r.request(http.MethodGet, "/connections", nil, &out)
+	err := r.requestContext(ctx, r.call, http.MethodGet, "/connections", nil, &out)
 	return len(out.Connections), err
 }
 
@@ -726,13 +836,23 @@ func (r *Remote) DelayContext(ctx context.Context, name, testURL string, timeout
 // ---------- writes ----------
 
 func (r *Remote) Select(group, member string) error {
-	body, _ := json.Marshal(map[string]string{"name": member})
-	return r.request(http.MethodPut, "/proxies/"+url.PathEscape(group), strings.NewReader(string(body)), nil)
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(struct {
+		Name string `json:"name"`
+	}{Name: member}); err != nil {
+		return err
+	}
+	return r.request(http.MethodPut, "/proxies/"+url.PathEscape(group), bytes.NewReader(buf.Bytes()), nil)
 }
 
 func (r *Remote) SetMode(mode string) error {
-	body, _ := json.Marshal(map[string]string{"mode": mode})
-	return r.request(http.MethodPatch, "/configs", strings.NewReader(string(body)), nil)
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(struct {
+		Mode string `json:"mode"`
+	}{Mode: mode}); err != nil {
+		return err
+	}
+	return r.request(http.MethodPatch, "/configs", bytes.NewReader(buf.Bytes()), nil)
 }
 
 // Reload sends the saved configuration through mihomo's payload API. The
@@ -743,14 +863,20 @@ func (r *Remote) Reload(path string) error {
 	if err != nil {
 		return fmt.Errorf(localize.Text("读取运行配置: %w"), err)
 	}
-	body, _ := json.Marshal(map[string]string{"payload": string(raw)})
+	var buf bytes.Buffer
+	buf.Grow(len(raw) + 64)
+	if err := json.NewEncoder(&buf).Encode(struct {
+		Payload string `json:"payload"`
+	}{Payload: string(raw)}); err != nil {
+		return err
+	}
 	// Large subscriptions re-parse and re-bind listeners; the shared 6s client
 	// timeout made Start fail even after the daemon was already healthy.
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	client := *r.call
 	client.Timeout = 0
-	return r.requestContext(ctx, &client, http.MethodPut, "/configs?force=true", strings.NewReader(string(body)), nil)
+	return r.requestContext(ctx, &client, http.MethodPut, "/configs?force=true", bytes.NewReader(buf.Bytes()), nil)
 }
 
 // ---------- logs ----------
@@ -803,10 +929,4 @@ func (r *Remote) LastError() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.lastErr
-}
-
-func reverse[T any](s []T) {
-	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
-		s[i], s[j] = s[j], s[i]
-	}
 }

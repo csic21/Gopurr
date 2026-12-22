@@ -45,32 +45,50 @@ type AggregateStats struct {
 	Names      []string
 }
 
+func compileAggregateFilters(spec AggregateSpec) (include, exclude *regexp.Regexp, err error) {
+	for i, expression := range []string{spec.Include, spec.Exclude} {
+		if len(expression) > 2048 {
+			return nil, nil, errors.New(localize.Text("筛选表达式不能超过 2048 字节"))
+		}
+		if expression == "" {
+			continue
+		}
+		re, err := regexp.Compile(expression)
+		if err != nil {
+			return nil, nil, fmt.Errorf(localize.Text("筛选表达式无效：%w"), err)
+		}
+		if i == 0 {
+			include = re
+		} else {
+			exclude = re
+		}
+	}
+	return include, exclude, nil
+}
+
 func ValidateAggregateSpec(spec AggregateSpec) error {
+	_, _, err := validateAggregateSpec(spec)
+	return err
+}
+
+func validateAggregateSpec(spec AggregateSpec) (*regexp.Regexp, *regexp.Regexp, error) {
 	if len(spec.Sources) == 0 {
-		return errors.New(localize.Text("请至少选择一个聚合来源"))
+		return nil, nil, errors.New(localize.Text("请至少选择一个聚合来源"))
 	}
 	if len(spec.Sources) > 64 {
-		return errors.New(localize.Text("聚合来源不能超过 64 个"))
+		return nil, nil, errors.New(localize.Text("聚合来源不能超过 64 个"))
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(spec.Sources))
 	for _, source := range spec.Sources {
 		if source.ID == "" || seen[source.ID] {
-			return errors.New(localize.Text("聚合来源为空或重复"))
+			return nil, nil, errors.New(localize.Text("聚合来源为空或重复"))
 		}
 		if len(source.Prefix) > 256 || strings.ContainsAny(source.Prefix, "\r\n\t") {
-			return errors.New(localize.Text("来源前缀不能包含换行，且不能超过 256 字节"))
+			return nil, nil, errors.New(localize.Text("来源前缀不能包含换行，且不能超过 256 字节"))
 		}
 		seen[source.ID] = true
 	}
-	for _, expression := range []string{spec.Include, spec.Exclude} {
-		if len(expression) > 2048 {
-			return errors.New(localize.Text("筛选表达式不能超过 2048 字节"))
-		}
-		if _, err := regexp.Compile(expression); err != nil {
-			return fmt.Errorf(localize.Text("筛选表达式无效：%w"), err)
-		}
-	}
-	return nil
+	return compileAggregateFilters(spec)
 }
 
 func (s *Store) DependentAggregates(sourceID string) []Profile {
@@ -97,13 +115,18 @@ type aggregateInput struct {
 	raw     []byte
 }
 
-func (s *Store) aggregateInputs(spec AggregateSpec) ([]aggregateInput, error) {
-	if err := ValidateAggregateSpec(spec); err != nil {
-		return nil, err
+func (s *Store) aggregateInputs(spec AggregateSpec) ([]aggregateInput, *regexp.Regexp, *regexp.Regexp, error) {
+	include, exclude, err := validateAggregateSpec(spec)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	type pendingRead struct {
+		source  AggregateSource
+		profile Profile
+		path    string
+	}
+	pending := make([]pendingRead, 0, len(spec.Sources))
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []aggregateInput
 	for _, source := range spec.Sources {
 		var found *Profile
 		for _, p := range s.Items {
@@ -114,26 +137,38 @@ func (s *Store) aggregateInputs(spec AggregateSpec) ([]aggregateInput, error) {
 			}
 		}
 		if found == nil {
-			return nil, errors.New(localize.Text("聚合来源已不存在，请重新选择"))
+			s.mu.Unlock()
+			return nil, nil, nil, errors.New(localize.Text("聚合来源已不存在，请重新选择"))
 		}
 		if found.IsAggregate() {
-			return nil, errors.New(localize.Text("聚合订阅不能作为另一个聚合的来源"))
+			s.mu.Unlock()
+			return nil, nil, nil, errors.New(localize.Text("聚合订阅不能作为另一个聚合的来源"))
 		}
-		raw, err := os.ReadFile(filepath.Join(s.dir, "profiles", found.File))
-		if err != nil {
-			return nil, fmt.Errorf(localize.Text("无法读取聚合来源 %q：%w"), found.Name, err)
-		}
-		out = append(out, aggregateInput{source, *found, raw})
+		pending = append(pending, pendingRead{
+			source:  source,
+			profile: *found,
+			path:    filepath.Join(s.dir, "profiles", found.File),
+		})
 	}
-	return out, nil
+	s.mu.Unlock()
+
+	out := make([]aggregateInput, 0, len(pending))
+	for _, item := range pending {
+		raw, err := os.ReadFile(item.path)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf(localize.Text("无法读取聚合来源 %q：%w"), item.profile.Name, err)
+		}
+		out = append(out, aggregateInput{item.source, item.profile, raw})
+	}
+	return out, include, exclude, nil
 }
 
 func (s *Store) BuildAggregate(spec AggregateSpec) ([]byte, AggregateStats, error) {
-	inputs, err := s.aggregateInputs(spec)
+	inputs, include, exclude, err := s.aggregateInputs(spec)
 	if err != nil {
 		return nil, AggregateStats{}, err
 	}
-	return buildAggregate(spec, inputs)
+	return buildAggregateCompiled(spec, inputs, include, exclude)
 }
 
 type aggregateNode struct {
@@ -142,14 +177,32 @@ type aggregateNode struct {
 }
 
 func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, AggregateStats, error) {
+	include, exclude, err := compileAggregateFilters(spec)
+	if err != nil {
+		return nil, AggregateStats{}, err
+	}
+	return buildAggregateCompiled(spec, inputs, include, exclude)
+}
+
+func buildAggregateCompiled(spec AggregateSpec, inputs []aggregateInput, include, exclude *regexp.Regexp) ([]byte, AggregateStats, error) {
 	var stats AggregateStats
-	include, _ := regexp.Compile(spec.Include)
-	exclude, _ := regexp.Compile(spec.Exclude)
-	var nodes []aggregateNode
-	usedNames := map[string]bool{AggregateSelect: true, AggregateAuto: true, "DIRECT": true, "REJECT": true, "GLOBAL": true, "PASS": true, "COMPATIBLE": true, "REJECT-DROP": true}
-	nextSuffix := map[string]int{}
-	byOrigin := map[string]string{}
-	identities := map[[32]byte]string{}
+	nodes := make([]aggregateNode, 0, len(inputs))
+	usedNames := make(map[string]bool, len(inputs)+8)
+	usedNames[AggregateSelect] = true
+	usedNames[AggregateAuto] = true
+	usedNames["DIRECT"] = true
+	usedNames["REJECT"] = true
+	usedNames["GLOBAL"] = true
+	usedNames["PASS"] = true
+	usedNames["COMPATIBLE"] = true
+	usedNames["REJECT-DROP"] = true
+	nextSuffix := make(map[string]int, len(inputs))
+	byOrigin := make(map[string]string, len(inputs))
+	var identities map[[32]byte]string
+	if spec.Dedupe {
+		identities = make(map[[32]byte]string, len(inputs))
+	}
+	hasDialer := false
 	for _, input := range inputs {
 		doc, err := aggregateMapping(input.raw)
 		if err != nil {
@@ -165,7 +218,10 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 		if !ok || len(proxies) == 0 {
 			return nil, stats, fmt.Errorf(localize.Text("来源 %q 没有可聚合的 proxies 节点"), input.profile.Name)
 		}
-		seenSource := map[string]bool{}
+		var seenSource map[string]bool
+		if len(proxies) > 1 {
+			seenSource = make(map[string]bool, len(proxies))
+		}
 		for _, value := range proxies {
 			fields, ok := value.(map[string]any)
 			if !ok {
@@ -173,11 +229,14 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 			}
 			name, _ := fields["name"].(string)
 			typ, _ := fields["type"].(string)
-			if strings.TrimSpace(name) == "" || strings.TrimSpace(typ) == "" || seenSource[name] {
+			if strings.TrimSpace(name) == "" || strings.TrimSpace(typ) == "" || (seenSource != nil && seenSource[name]) {
 				return nil, stats, fmt.Errorf(localize.Text("来源 %q 中的节点名称或类型为空，或名称重复"), input.profile.Name)
 			}
-			seenSource[name], stats.Input = true, stats.Input+1
-			if spec.Include != "" && !include.MatchString(name) || spec.Exclude != "" && exclude.MatchString(name) {
+			if seenSource != nil {
+				seenSource[name] = true
+			}
+			stats.Input++
+			if include != nil && !include.MatchString(name) || exclude != nil && exclude.MatchString(name) {
 				continue
 			}
 			if len(nodes) >= 20000 {
@@ -187,25 +246,31 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 			// Dependent nodes are kept distinct: identical dialer names from two
 			// sources can refer to entirely different upstream nodes.
 			_, dependent := fields["dialer-proxy"]
-			identityFields := map[string]any{}
-			for key, value := range fields {
-				if key != "name" {
-					identityFields[key] = value
+			if dependent {
+				hasDialer = true
+			}
+			var identity [32]byte
+			if spec.Dedupe && !dependent {
+				identityFields := make(map[string]any, len(fields))
+				for key, value := range fields {
+					if key != "name" {
+						identityFields[key] = value
+					}
 				}
-			}
-			encoded, err := json.Marshal(identityFields)
-			if err != nil {
-				return nil, stats, fmt.Errorf(localize.Text("来源 %q 中的节点字段无法序列化"), input.profile.Name)
-			}
-			identity := sha256.Sum256(encoded)
-			if existing, ok := identities[identity]; spec.Dedupe && !dependent && ok {
-				byOrigin[origin], stats.Duplicates = existing, stats.Duplicates+1
-				continue
+				encoded, err := json.Marshal(identityFields)
+				if err != nil {
+					return nil, stats, fmt.Errorf(localize.Text("来源 %q 中的节点字段无法序列化"), input.profile.Name)
+				}
+				identity = sha256.Sum256(encoded)
+				if existing, ok := identities[identity]; ok {
+					byOrigin[origin], stats.Duplicates = existing, stats.Duplicates+1
+					continue
+				}
 			}
 			base := input.source.Prefix + name
 			unique := allocateUniqueName(usedNames, nextSuffix, base)
 			byOrigin[origin] = unique
-			if !dependent {
+			if spec.Dedupe && !dependent {
 				identities[identity] = unique
 			}
 			fields["name"] = unique
@@ -215,25 +280,29 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 	if len(nodes) == 0 {
 		return nil, stats, errors.New(localize.Text("筛选后没有节点，请调整聚合来源或筛选条件"))
 	}
-	var proxies []any
-	var names []string
+	proxies := make([]any, 0, len(nodes))
+	names := make([]string, 0, len(nodes))
 	for _, node := range nodes {
-		if value, exists := node.fields["dialer-proxy"]; exists {
-			dialer, ok := value.(string)
-			if !ok || dialer == "" {
-				return nil, stats, fmt.Errorf(localize.Text("来源 %q 的节点 %q 的 dialer-proxy 必须为非空字符串"), node.sourceName, node.original)
-			}
-			if replacement, ok := byOrigin[node.sourceID+"\x00"+dialer]; ok {
-				node.fields["dialer-proxy"] = replacement
-			} else if dialer != "DIRECT" {
-				return nil, stats, fmt.Errorf(localize.Text("来源 %q 的节点 %q 依赖未包含的节点或策略组 %q"), node.sourceName, node.original, dialer)
+		if hasDialer {
+			if value, exists := node.fields["dialer-proxy"]; exists {
+				dialer, ok := value.(string)
+				if !ok || dialer == "" {
+					return nil, stats, fmt.Errorf(localize.Text("来源 %q 的节点 %q 的 dialer-proxy 必须为非空字符串"), node.sourceName, node.original)
+				}
+				if replacement, ok := byOrigin[node.sourceID+"\x00"+dialer]; ok {
+					node.fields["dialer-proxy"] = replacement
+				} else if dialer != "DIRECT" {
+					return nil, stats, fmt.Errorf(localize.Text("来源 %q 的节点 %q 依赖未包含的节点或策略组 %q"), node.sourceName, node.original, dialer)
+				}
 			}
 		}
 		proxies = append(proxies, node.fields)
 		names = append(names, node.fields["name"].(string))
 	}
-	if err := aggregateDependencies(proxies); err != nil {
-		return nil, stats, err
+	if hasDialer {
+		if err := aggregateDependencies(proxies); err != nil {
+			return nil, stats, err
+		}
 	}
 	result := map[string]any{
 		"proxies": proxies,
@@ -248,18 +317,42 @@ func buildAggregate(spec AggregateSpec, inputs []aggregateInput) ([]byte, Aggreg
 	return out, stats, err
 }
 
+func isNonMapYAMLTypeError(err error) bool {
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		for _, msg := range typeErr.Errors {
+			if strings.Contains(msg, "cannot unmarshal") && strings.Contains(msg, "into map[string]interface {}") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func aggregateMapping(raw []byte) (map[string]any, error) {
+	if !bytes.Contains(raw, []byte("---")) && !bytes.Contains(raw, []byte("...")) {
+		var doc map[string]any
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			if isNonMapYAMLTypeError(err) {
+				return nil, errors.New(localize.Text("配置必须为单个 YAML 映射"))
+			}
+			return nil, err
+		}
+		if doc == nil {
+			return nil, errors.New(localize.Text("配置必须为单个 YAML 映射"))
+		}
+		return doc, nil
+	}
 	d := yaml.NewDecoder(bytes.NewReader(raw))
-	var node yaml.Node
-	if err := d.Decode(&node); err != nil {
-		return nil, err
-	}
-	if len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New(localize.Text("配置必须为单个 YAML 映射"))
-	}
 	var doc map[string]any
-	if err := node.Decode(&doc); err != nil {
+	if err := d.Decode(&doc); err != nil {
+		if isNonMapYAMLTypeError(err) {
+			return nil, errors.New(localize.Text("配置必须为单个 YAML 映射"))
+		}
 		return nil, err
+	}
+	if doc == nil {
+		return nil, errors.New(localize.Text("配置必须为单个 YAML 映射"))
 	}
 	var extra yaml.Node
 	if err := d.Decode(&extra); err != io.EOF {
@@ -305,11 +398,11 @@ func (s *Store) SaveAggregate(id, name string, spec AggregateSpec, accept func([
 	if name == "" {
 		return Profile{}, AggregateStats{}, errors.New(localize.Text("请填写配置名称"))
 	}
-	inputs, err := s.aggregateInputs(spec)
+	inputs, include, exclude, err := s.aggregateInputs(spec)
 	if err != nil {
 		return Profile{}, AggregateStats{}, err
 	}
-	body, stats, err := buildAggregate(spec, inputs)
+	body, stats, err := buildAggregateCompiled(spec, inputs, include, exclude)
 	if err != nil {
 		return Profile{}, stats, err
 	}

@@ -131,7 +131,10 @@ func (c *Core) WatchLogs() {
 					Text:  ev.Payload,
 				})
 				if len(c.logs) > 400 {
-					c.logs = c.logs[len(c.logs)-400:]
+					extra := len(c.logs) - 400
+					copy(c.logs, c.logs[extra:])
+					clear(c.logs[400:])
+					c.logs = c.logs[:400]
 				}
 				c.mu.Unlock()
 			}

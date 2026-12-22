@@ -127,20 +127,83 @@ func NormalizeStoredOverrides(data []byte, goos string) (Overrides, bool, error)
 	if len(bytes.TrimSpace(data)) == 0 {
 		return ov, false, nil
 	}
-	var seen struct {
+	stored := struct {
+		Overrides
 		TunStackMigrated *bool `json:"tunStackMigrated"`
-	}
-	if err := json.Unmarshal(data, &ov); err != nil {
+	}{Overrides: ov}
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return Overrides{}, false, err
 	}
-	if err := json.Unmarshal(data, &seen); err != nil {
-		return Overrides{}, false, err
-	}
-	if seen.TunStackMigrated == nil {
+	ov = stored.Overrides
+	if stored.TunStackMigrated != nil {
+		ov.TunStackMigrated = *stored.TunStackMigrated
+	} else {
 		ov.TunStackMigrated = false
 	}
 	next, changed := MigrateTunStack(ov, goos)
 	return next, changed, nil
+}
+
+func prepareProfileLayers(raw []byte, library []OverrideTemplate) (map[string]any, error) {
+	doc, err := readConfigMap(raw, localize.Text("订阅配置"))
+	if err != nil {
+		return nil, err
+	}
+	controllerconfig.Strip(doc)
+	if err := ValidateTemplateLibrary(library); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func applyLocalLayers(doc map[string]any, library []OverrideTemplate, local ProfileOverrides) (bool, error) {
+	localTemplateRules, err := applyTemplateYAML(doc, library, local.TemplateIDs)
+	if err != nil {
+		return false, fmt.Errorf(localize.Text("订阅覆写：%w"), err)
+	}
+	localRules, err := mergeUserYAML(doc, local.MergeYAML)
+	if err != nil {
+		return false, fmt.Errorf(localize.Text("订阅覆写：%w"), err)
+	}
+	if err := applyNetworkFeatures(doc, Overrides{DNS: local.DNS}); err != nil {
+		return false, fmt.Errorf(localize.Text("订阅 DNS：%w"), err)
+	}
+	return localRules || localTemplateRules, nil
+}
+
+func validateReplacedRules(doc map[string]any, rulesReplaced bool) error {
+	if !rulesReplaced {
+		return nil
+	}
+	rules, _ := doc["rules"].([]any)
+	if len(rules) == 0 {
+		return nil
+	}
+	targets := ruleTargets(doc)
+	for i, rule := range rules {
+		text, ok := rule.(string)
+		if !ok {
+			return fmt.Errorf(localize.Text("扩展 YAML 中第 %d 条 rules 规则无效: 规则必须为字符串"), i+1)
+		}
+		if err := validateRuleWithTargets(doc, targets, text); err != nil {
+			return fmt.Errorf(localize.Text("扩展 YAML 中第 %d 条 rules 规则无效: %w"), i+1, err)
+		}
+	}
+	return nil
+}
+
+func finalizeProfileLayers(doc map[string]any, local ProfileOverrides, extraRules []string, rulesReplaced bool) error {
+	if err := applyProxyEditsMode(doc, local.ProxyEdits, true); err != nil {
+		return err
+	}
+	if err := validateConfigStructure(doc); err != nil {
+		return err
+	}
+	if err := validateReplacedRules(doc, rulesReplaced); err != nil {
+		return err
+	}
+	rewritten := RewriteProxyRuleTargets(extraRules, local.ProxyEdits)
+	return prependExtraRules(doc, rewritten)
 }
 
 // Apply builds a runtime config without changing the subscription bytes. User
@@ -153,12 +216,8 @@ func Apply(raw []byte, ov Overrides) ([]byte, error) {
 // ApplyLayers composes source, global additions, subscription additions, then
 // application network settings. Subscription rules precede global rules.
 func ApplyLayers(raw []byte, ov Overrides, local ProfileOverrides) ([]byte, error) {
-	doc, err := readConfigMap(raw, localize.Text("订阅配置"))
+	doc, err := prepareProfileLayers(raw, ov.Library)
 	if err != nil {
-		return nil, err
-	}
-	controllerconfig.Strip(doc)
-	if err := ValidateTemplateLibrary(ov.Library); err != nil {
 		return nil, err
 	}
 	rulesReplaced, err := applyTemplateYAML(doc, ov.Library, ov.TemplateIDs)
@@ -173,18 +232,11 @@ func ApplyLayers(raw []byte, ov Overrides, local ProfileOverrides) ([]byte, erro
 	if err := applyNetworkFeatures(doc, Overrides{DNS: ov.DNS, Sniffer: ov.Sniffer}); err != nil {
 		return nil, err
 	}
-	localTemplateRules, err := applyTemplateYAML(doc, ov.Library, local.TemplateIDs)
+	localRulesReplaced, err := applyLocalLayers(doc, ov.Library, local)
 	if err != nil {
-		return nil, fmt.Errorf(localize.Text("订阅覆写：%w"), err)
+		return nil, err
 	}
-	localRules, err := mergeUserYAML(doc, local.MergeYAML)
-	if err != nil {
-		return nil, fmt.Errorf(localize.Text("订阅覆写：%w"), err)
-	}
-	rulesReplaced = rulesReplaced || localRules || localTemplateRules
-	if err := applyNetworkFeatures(doc, Overrides{DNS: local.DNS}); err != nil {
-		return nil, fmt.Errorf(localize.Text("订阅 DNS：%w"), err)
-	}
+	rulesReplaced = rulesReplaced || localRulesReplaced
 	dnsEnable := ov.DNSEnable
 	if local.DNSEnable != nil {
 		dnsEnable = local.DNSEnable
@@ -192,26 +244,8 @@ func ApplyLayers(raw []byte, ov Overrides, local ProfileOverrides) ([]byte, erro
 	if err := applyNetworkFeatures(doc, Overrides{DNSEnable: dnsEnable, SnifferEnable: ov.SnifferEnable}); err != nil {
 		return nil, err
 	}
-	if err := applyProxyEditsMode(doc, local.ProxyEdits, true); err != nil {
-		return nil, err
-	}
-	if err := validateConfigStructure(doc); err != nil {
-		return nil, err
-	}
-	if rulesReplaced {
-		rules, _ := doc["rules"].([]any)
-		if len(rules) > 0 {
-			targets := ruleTargets(doc)
-			for i, rule := range rules {
-				if err := validateRuleWithTargets(doc, targets, rule.(string)); err != nil {
-					return nil, fmt.Errorf(localize.Text("扩展 YAML 中第 %d 条 rules 规则无效: %w"), i+1, err)
-				}
-			}
-		}
-	}
 	extraRules := append(append([]string{}, local.ExtraRules...), ov.ExtraRules...)
-	extraRules = RewriteProxyRuleTargets(extraRules, local.ProxyEdits)
-	if err := prependExtraRules(doc, extraRules); err != nil {
+	if err := finalizeProfileLayers(doc, local, extraRules, rulesReplaced); err != nil {
 		return nil, err
 	}
 	appRules := append([]AppRule(nil), ov.AppRules...)
@@ -314,11 +348,13 @@ func defaultTunOptions(tun map[string]any, platform string) {
 // MixedPort reads the mixed port a config would listen on, for the system
 // proxy step.
 func MixedPort(raw []byte) int {
-	var doc map[string]any
+	var doc struct {
+		MixedPort any `yaml:"mixed-port"`
+	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return 0
 	}
-	switch v := doc["mixed-port"].(type) {
+	switch v := doc.MixedPort.(type) {
 	case int:
 		return v
 	case uint64:

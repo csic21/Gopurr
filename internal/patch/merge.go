@@ -2,6 +2,7 @@ package patch
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -16,19 +17,23 @@ import (
 // are not configs.
 func readConfigMap(raw []byte, label string) (map[string]any, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
-	var node yaml.Node
-	if err := decoder.Decode(&node); err != nil {
+	var doc map[string]any
+	if err := decoder.Decode(&doc); err != nil {
 		if err == io.EOF {
 			return map[string]any{}, nil
 		}
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) {
+			for _, msg := range typeErr.Errors {
+				if strings.Contains(msg, "cannot unmarshal") && strings.Contains(msg, "into map[string]interface {}") {
+					return nil, fmt.Errorf(localize.Text("%s必须是 YAML 键值映射（map），不能是列表、标量或 null"), label)
+				}
+			}
+		}
 		return nil, fmt.Errorf(localize.Text("%s不是合法 YAML: %w"), label, err)
 	}
-	if len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
+	if doc == nil {
 		return nil, fmt.Errorf(localize.Text("%s必须是 YAML 键值映射（map），不能是列表、标量或 null"), label)
-	}
-	var doc map[string]any
-	if err := node.Decode(&doc); err != nil {
-		return nil, fmt.Errorf(localize.Text("%s不是合法 YAML: %w"), label, err)
 	}
 	var trailing yaml.Node
 	if err := decoder.Decode(&trailing); err != io.EOF {

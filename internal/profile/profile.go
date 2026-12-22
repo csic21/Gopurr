@@ -275,11 +275,18 @@ func (s *Store) AddFile(path, name string) (Profile, error) {
 
 // validate rejects anything that is not a usable mihomo config.
 func validate(body []byte) error {
-	var doc map[string]any
+	var doc yaml.Node
 	if err := yaml.Unmarshal(body, &doc); err != nil {
 		return errors.New(localize.Text("不是合法 YAML: ") + err.Error())
 	}
-	if len(doc) == 0 {
+	if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
+		return errors.New(localize.Text("配置为空"))
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return errors.New(localize.Text("不是合法 YAML: 配置必须是 YAML 键值映射"))
+	}
+	if len(root.Content) == 0 {
 		return errors.New(localize.Text("配置为空"))
 	}
 	return nil

@@ -32,9 +32,16 @@ func TestWatchControllerSocketsRestartsOnLostLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	defer close(done)
+	exited := make(chan struct{})
 	stop := make(chan os.Signal, 1)
-	go watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{}}, backend)
+	go func() {
+		defer close(exited)
+		watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{}}, backend)
+	}()
+	defer func() {
+		close(done)
+		<-exited
+	}()
 	select {
 	case <-stop:
 	case <-time.After(time.Second):
@@ -45,9 +52,16 @@ func TestWatchControllerSocketsRestartsOnLostLink(t *testing.T) {
 func TestWatchControllerSocketsRestartsOnLostBackend(t *testing.T) {
 	withWatchInterval(t, 5*time.Millisecond)
 	done := make(chan struct{})
-	defer close(done)
+	exited := make(chan struct{})
 	stop := make(chan os.Signal, 1)
-	go watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{intact: true}}, filepath.Join(t.TempDir(), "missing.sock"))
+	go func() {
+		defer close(exited)
+		watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{intact: true}}, filepath.Join(t.TempDir(), "missing.sock"))
+	}()
+	defer func() {
+		close(done)
+		<-exited
+	}()
 	select {
 	case <-stop:
 	case <-time.After(time.Second):
@@ -62,12 +76,19 @@ func TestWatchControllerSocketsKeepsHealthyDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	stop := make(chan os.Signal, 1)
-	go watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{intact: true}}, backend)
+	go func() {
+		defer close(exited)
+		watchControllerSockets(done, stop, &controllerServer{listener: &fakeListener{intact: true}}, backend)
+	}()
 	select {
 	case <-stop:
+		close(done)
+		<-exited
 		t.Fatal("healthy daemon requested a restart")
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(done)
+	<-exited
 }

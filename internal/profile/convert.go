@@ -710,7 +710,7 @@ func allocateUniqueName(used map[string]bool, nextSuffix map[string]int, base st
 			suffix = max(2, nextSuffix[base])
 		}
 		for used[candidate] {
-			candidate = fmt.Sprintf("%s (%d)", base, suffix)
+			candidate = base + " (" + strconv.Itoa(suffix) + ")"
 			suffix++
 		}
 		if nextSuffix != nil {

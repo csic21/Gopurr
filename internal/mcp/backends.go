@@ -153,8 +153,10 @@ func (c *CompositeBackend) Invoke(ctx context.Context, tool string, args json.Ra
 type DirectBackend struct {
 	Home string
 
-	mu     sync.Mutex
-	remote *kernel.Remote
+	mu          sync.Mutex
+	remote      *kernel.Remote
+	logsClient  *http.Client
+	logsSocket  string
 }
 
 func (b *DirectBackend) socketPath() string { return filepath.Join(b.Home, "core.sock") }
@@ -585,12 +587,18 @@ func (b *DirectBackend) logs(ctx context.Context, in toolArgs) (any, error) {
 		req.Header.Set("Authorization", "Bearer "+secret)
 	}
 	socket := b.socketPath()
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
+	b.mu.Lock()
+	if b.logsClient == nil || b.logsSocket != socket {
+		b.logsSocket = socket
+		b.logsClient = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
+		}}
+	}
+	client := b.logsClient
+	b.mu.Unlock()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("kernel logs unavailable: %w", err)

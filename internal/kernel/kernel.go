@@ -19,7 +19,6 @@ type Kernel struct {
 	r   *Remote
 
 	watchOnce  sync.Once
-	setupOnce  sync.Once
 	startMu    sync.Mutex
 	starting   atomic.Int32 // >0 while Start writes/ensures/reloads
 	mu         sync.Mutex
@@ -315,12 +314,14 @@ func (k *Kernel) Counts() (int, int, int) {
 func (k *Kernel) Shutdown() {
 	_ = k.mgr.Stop()
 	k.mgr.ReclaimStale()
+	k.r.Close()
 }
 
 // ShutdownForRelaunch detaches from an OS-managed service so active tunnels
 // stay up across an explicit update relaunch, while stopping user-owned cores.
 func (k *Kernel) ShutdownForRelaunch() {
 	_ = k.mgr.DetachForRelaunch()
+	k.r.Close()
 	k.invalidate()
 }
 

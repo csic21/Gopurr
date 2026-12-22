@@ -24,6 +24,7 @@ func NewController() Controller {
 
 func NewControllerAt(path string) Controller {
 	c := &sessionController{path: path, owner: os.Getpid(), started: processStart(os.Getpid()), current: Current, write: Restore,
+		writeWithBefore: func(state, before State) error { return writeWindowsOptions(state, &before) },
 		alive: func(pid int, start uint64) bool { return processStart(pid) == start }}
 	c.lock = func() (func(), error) { return lockWindowsJournal(path) }
 	c.watch = func() error {

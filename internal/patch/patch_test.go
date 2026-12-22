@@ -530,3 +530,16 @@ rules: ["MATCH,DIRECT"]
 		}
 	}
 }
+
+func TestApplyAndExportRejectNonStringRules(t *testing.T) {
+	for _, merge := range []string{"rules:\n  - 123\n", "rules:\n  - {bad: true}\n"} {
+		ov := Default()
+		ov.MergeYAML = merge
+		if _, err := Apply([]byte(sub), ov); err == nil {
+			t.Errorf("Apply accepted non-string rule %q", merge)
+		}
+		if _, err := ExportProfile([]byte(sub), nil, ProfileOverrides{MergeYAML: merge}); err == nil {
+			t.Errorf("ExportProfile accepted non-string rule %q", merge)
+		}
+	}
+}

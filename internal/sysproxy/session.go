@@ -34,9 +34,10 @@ type sessionController struct {
 	path    string
 	owner   int
 	started uint64
-	current func() (State, error)
-	write   func(State) error
-	lock    func() (func(), error)
+	current         func() (State, error)
+	write           func(State) error
+	writeWithBefore func(state, before State) error
+	lock            func() (func(), error)
 	alive   func(int, uint64) bool
 	watch   func() error
 	now     func() time.Time
@@ -91,6 +92,13 @@ func (c *sessionController) save(j *proxySessionJournal) error {
 	return securefs.WriteFile(c.path, raw, 0600)
 }
 
+func (c *sessionController) applyState(state, before State) error {
+	if c.writeWithBefore != nil {
+		return c.writeWithBefore(state, before)
+	}
+	return c.write(state)
+}
+
 func (c *sessionController) Enable(port int, previous *State) error {
 	if port < 1 || port > 65535 {
 		return errors.New(localize.Text("系统代理地址或端口无效"))
@@ -134,7 +142,7 @@ func (c *sessionController) Enable(port int, previous *State) error {
 		}
 		c.watched = true
 	}
-	if err := c.write(desired); err != nil {
+	if err := c.applyState(desired, current); err != nil {
 		// Keep the recovery journal if rollback fails: the watcher/next launch
 		// must still be able to release settings changed by a partial write.
 		if restoreErr := c.write(current); restoreErr != nil {
@@ -156,7 +164,7 @@ func (c *sessionController) restoreLocked(j *proxySessionJournal) error {
 	}
 	// Never overwrite a subsequent change made by the user, a VPN or policy.
 	if j.owns(current) {
-		if err := c.write(j.Original); err != nil {
+		if err := c.applyState(j.Original, current); err != nil {
 			return err
 		}
 		observed, err := c.current()

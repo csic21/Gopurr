@@ -405,9 +405,19 @@ func applyReloadPlan(root *yaml.Node, plan reloadPlan) error {
 }
 
 func sanitizeReloadLegacy(r *http.Request, payload string) error {
+	return sanitizeReloadLegacyNode(r, payload, nil)
+}
+
+func sanitizeReloadLegacyNode(r *http.Request, payload string, docNode *yaml.Node) error {
 	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(payload), &doc); err != nil {
-		return err
+	if docNode != nil {
+		if err := docNode.Decode(&doc); err != nil {
+			return err
+		}
+	} else {
+		if err := yaml.Unmarshal([]byte(payload), &doc); err != nil {
+			return err
+		}
 	}
 	if doc == nil {
 		return fmt.Errorf("配置不能为空")
@@ -431,6 +441,188 @@ func sanitizeReloadLegacy(r *http.Request, payload string) error {
 	return nil
 }
 
+// canFastPassCleanReload returns true only when payload is provably a single,
+// clean block-mapping YAML document that needs neither controller stripping nor
+// geo defaults. Any ambiguity falls back to the full yaml.Node parser.
+func canFastPassCleanReload(payload string) bool {
+	if payload == "" {
+		return false
+	}
+	seenTop := make(map[string]struct{}, 16)
+	var geoxSeen [4]bool
+	var hasGeoAutoUpdate, hasGeoUpdateInterval, hasGeoxURL, inGeoxURL bool
+	geoxIndent := -1
+	for pos := 0; pos < len(payload); {
+		end := pos
+		for end < len(payload) && payload[end] != '\n' {
+			end++
+		}
+		next := end
+		if next < len(payload) {
+			next++
+		}
+		line := payload[pos:end]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		pos = next
+		if len(line) == 0 {
+			continue
+		}
+		first := line[0]
+		if first == ' ' || first == '\t' {
+			if !hasBalancedFlowAndNoRef(line) {
+				return false
+			}
+			if inGeoxURL {
+				trimmed := strings.TrimLeft(line, " ")
+				if len(trimmed) == 0 || trimmed[0] == '#' {
+					continue
+				}
+				if line[0] == '\t' {
+					return false
+				}
+				indent := len(line) - len(trimmed)
+				if geoxIndent < 0 {
+					geoxIndent = indent
+				} else if indent != geoxIndent {
+					return false
+				}
+				colon := findYAMLKeyColon(trimmed)
+				if colon <= 0 {
+					return false
+				}
+				k := trimmed[:colon]
+				switch k {
+				case "asn":
+					if geoxSeen[0] {
+						return false
+					}
+					geoxSeen[0] = true
+				case "geoip":
+					if geoxSeen[1] {
+						return false
+					}
+					geoxSeen[1] = true
+				case "geosite":
+					if geoxSeen[2] {
+						return false
+					}
+					geoxSeen[2] = true
+				case "mmdb":
+					if geoxSeen[3] {
+						return false
+					}
+					geoxSeen[3] = true
+				default:
+					if k == "<<" || k[0] == '"' || k[0] == '\'' {
+						return false
+					}
+				}
+				val := strings.TrimSpace(trimmed[colon+1:])
+				if val == "" || val == "null" || val == "~" || val[0] == '{' || val[0] == '[' || val[0] == '|' || val[0] == '>' {
+					return false
+				}
+			}
+			continue
+		}
+		if first == '#' {
+			continue
+		}
+		if first == '-' || first == '%' || first == '.' || first == '{' || first == '[' ||
+			first == '&' || first == '*' || first == '!' || first == '?' || first == '"' || first == '\'' {
+			return false
+		}
+		colon := findYAMLKeyColon(line)
+		if colon <= 0 {
+			return false
+		}
+		key := line[:colon]
+		if key == "<<" || isStrippedControllerKey(key) {
+			return false
+		}
+		if _, dup := seenTop[key]; dup {
+			return false
+		}
+		seenTop[key] = struct{}{}
+		val := line[colon+1:]
+		if !hasBalancedFlowAndNoRef(val) {
+			return false
+		}
+		inGeoxURL = false
+		switch key {
+		case "geo-auto-update":
+			hasGeoAutoUpdate = true
+		case "geo-update-interval":
+			hasGeoUpdateInterval = true
+		case "geox-url":
+			if strings.TrimSpace(val) != "" {
+				return false
+			}
+			hasGeoxURL = true
+			inGeoxURL = true
+		}
+	}
+	return hasGeoAutoUpdate && hasGeoUpdateInterval && hasGeoxURL &&
+		geoxSeen[0] && geoxSeen[1] && geoxSeen[2] && geoxSeen[3]
+}
+
+func findYAMLKeyColon(line string) int {
+	for i := 0; i < len(line); i++ {
+		if line[i] == ':' && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t') {
+			return i
+		}
+	}
+	return -1
+}
+
+func hasBalancedFlowAndNoRef(s string) bool {
+	var brackets, braces int
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '#':
+			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' {
+				return brackets == 0 && braces == 0
+			}
+		case '\'', '"':
+			quote = c
+		case '&', '*':
+			return false
+		case '[':
+			brackets++
+		case ']':
+			brackets--
+			if brackets < 0 {
+				return false
+			}
+		case '{':
+			braces++
+		case '}':
+			braces--
+			if braces < 0 {
+				return false
+			}
+		case '<':
+			if i+1 < len(s) && s[i+1] == '<' {
+				return false
+			}
+		}
+	}
+	return quote == 0 && brackets == 0 && braces == 0
+}
+
 func sanitizeReload(r *http.Request) error {
 	const limit = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
@@ -450,6 +642,13 @@ func sanitizeReload(r *http.Request) error {
 	}
 	if request.Payload == "" || request.Path != "" {
 		return fmt.Errorf("只能通过 payload 重载配置")
+	}
+
+	if canFastPassCleanReload(request.Payload) {
+		r.Header.Set("X-Gopurr-Config-Digest", ConfigDigest([]byte(request.Payload)))
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		return nil
 	}
 
 	d := yaml.NewDecoder(strings.NewReader(request.Payload))
@@ -476,7 +675,7 @@ func sanitizeReload(r *http.Request) error {
 
 	plan, fallback := inspectReloadRoot(root)
 	if fallback {
-		return sanitizeReloadLegacy(r, request.Payload)
+		return sanitizeReloadLegacyNode(r, request.Payload, &doc)
 	}
 
 	r.Header.Set("X-Gopurr-Config-Digest", ConfigDigest([]byte(request.Payload)))

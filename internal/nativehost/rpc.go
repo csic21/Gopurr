@@ -222,7 +222,10 @@ func (e *Events) Add(kind string, value any) {
 	e.next++
 	e.list = append(e.list, Event{e.next, kind, value})
 	if len(e.list) > 128 {
-		e.list = e.list[len(e.list)-128:]
+		extra := len(e.list) - 128
+		copy(e.list, e.list[extra:])
+		clear(e.list[128:])
+		e.list = e.list[:128]
 	}
 	if e.notify != nil {
 		close(e.notify)
