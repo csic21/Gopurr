@@ -30,6 +30,45 @@ const CHANNELS: &[&str] = &[
     "desktop.window.repaint",
 ];
 
+const DEFAULT_WIDTH: i32 = 1060;
+const DEFAULT_HEIGHT: i32 = 720;
+const MIN_WIDTH: i32 = 840;
+const MIN_HEIGHT: i32 = 560;
+const MAX_WIDTH: i32 = 7680;
+const MAX_HEIGHT: i32 = 4320;
+
+fn displays() -> Vec<nsh_core::desktop::Display> {
+    use nsh_core::{
+        desktop::{Display, DisplayId},
+        geometry::{Bounds, Points, point, size},
+    };
+    let Some(display) = gtk::gdk::Display::default() else {
+        return Vec::new();
+    };
+    let monitors = display.monitors();
+    (0..monitors.n_items())
+        .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
+        .enumerate()
+        .map(|(i, monitor)| {
+            let g = monitor.geometry();
+            let bounds = Bounds::new(
+                point(Points(g.x() as f32), Points(g.y() as f32)),
+                size(Points(g.width() as f32), Points(g.height() as f32)),
+            );
+            Display::new(DisplayId::default(), bounds, bounds, i == 0)
+        })
+        .collect()
+}
+
+fn restored_size(placement: Option<nsh_core::desktop::WindowPlacement>) -> (i32, i32) {
+    placement.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |placement| {
+        (
+            (placement.bounds.size.width.0.round() as i32).clamp(MIN_WIDTH, MAX_WIDTH),
+            (placement.bounds.size.height.0.round() as i32).clamp(MIN_HEIGHT, MAX_HEIGHT),
+        )
+    })
+}
+
 struct Tray {
     sender: mpsc::Sender<Value>,
     path: PathBuf,
@@ -186,12 +225,19 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| "overview".into());
 
     let channel = connect(bridge.clone(), tx.clone(), &page, signed);
+    let data_dir = home.join("nsh/io.github.gopurr.nsh.preview");
+    let saved_placement = {
+        let mut config = nsh_engine::EngineConfig::new(App::Js(bundle.clone()));
+        config.data_dir = Some(data_dir.clone());
+        config.main_window_placement(&displays())
+    };
+    let size = restored_size(saved_placement);
     let options = AppOptions {
         title: "Gopurr".into(),
         app_id: "io.github.csic21.Gopurr".into(),
-        size: (1060, 720),
+        size,
         asset_base: Some(AssetBase::Directory(root.join("nsh/assets"))),
-        data_dir: Some(home.join("nsh/io.github.gopurr.nsh.preview")),
+        data_dir: Some(data_dir),
         host: channel.clone(),
         ..Default::default()
     };
@@ -212,11 +258,11 @@ fn main() -> Result<()> {
         let win = gtk::ApplicationWindow::builder()
             .application(app)
             .title("Gopurr")
-            .default_width(1060)
-            .default_height(720)
+            .default_width(size.0)
+            .default_height(size.1)
             .child(&view.widget())
             .build();
-        win.set_size_request(840, 560);
+        win.set_size_request(MIN_WIDTH, MIN_HEIGHT);
         let close = quit.clone();
         win.connect_close_request(move |_| {
             let _ = close.send(json!({"kind":if has_tray{"closeRequested"}else{"shutdown"}}));

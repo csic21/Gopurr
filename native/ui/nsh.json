@@ -1,13 +1,16 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.144",
+  "version": "0.6.145",
   "build": 1,
   "updater": {
     "github": "csic21/Gopurr",
     "publicKey": "ToB+ygOcp9k9Cftxlj/Vkj2iMNyy5hm3n2yNZLYvmdU="
   },
   "icon": "assets/icon-master.png",
+  "window": {
+    "restoreBounds": true
+  },
   "statusBar": {
     "foreground": "auto"
   },

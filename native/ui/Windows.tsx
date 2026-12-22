@@ -27,6 +27,7 @@ mount(() => (
     }}
     defaultSize={{ width: 1060, height: 720 }}
     minSize={{ width: 840, height: 560 }}
+    restoreBounds
     closeOnPress={false}
     onClosePress={() => {
       if (state().prefs.closeToTrayAcknowledged) {

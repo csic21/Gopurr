@@ -4,11 +4,13 @@ use crate::{
     tray::{TrayCallbacks, TrayController},
     window::{
         DEFAULT_HEIGHT, DEFAULT_WIDTH, TITLEBAR_HEIGHT, TITLEBAR_INSET, apply_appearance,
-        apply_chrome, create_window, focus_window, install_main_menu, parse_appearance,
+        apply_chrome, apply_mode, create_window, focus_window, install_main_menu, is_fullscreen,
+        parse_appearance, save_placement, window_placement,
     },
 };
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
+use nsh_core::desktop::{WindowMode, WindowPlacement};
 use nsh_engine::{HostChannel, Policy, parse_capabilities};
 use nsh_platform_macos::{App, AppOptions, AppView, AssetBase, Bundle, Limits};
 use objc2::{
@@ -23,7 +25,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSNotification, NSObject,
-    NSObjectProtocol, NSPoint, NSProcessInfo, NSString, NSTimer, NSURL,
+    NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSString, NSTimer, NSURL,
 };
 use serde_json::{Value, json};
 use std::{
@@ -304,19 +306,63 @@ define_class!(
             with_controller(|c| c.on_window_deminiaturized());
         }
 
+        #[unsafe(method(windowShouldZoom:toFrame:))]
+        fn window_should_zoom(&self, window: &NSWindow, _frame: NSRect) -> bool {
+            with_controller(|c| c.on_window_should_zoom(window.frame()));
+            true
+        }
+
+        #[unsafe(method(windowWillStartLiveResize:))]
+        fn window_will_start_live_resize(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_live_resize_started());
+        }
+
+        #[unsafe(method(windowDidEndLiveResize:))]
+        fn window_did_end_live_resize(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_live_resize_ended());
+        }
+
+        #[unsafe(method(windowDidMove:))]
+        fn window_did_move(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_window_frame_changed());
+        }
+
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
-            with_controller(|c| c.sync_chrome());
+            with_controller(|c| {
+                c.on_window_frame_changed();
+                c.sync_chrome();
+            });
+        }
+
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn window_will_enter_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.begin_window_transition());
         }
 
         #[unsafe(method(windowDidEnterFullScreen:))]
         fn window_did_enter_fullscreen(&self, _notification: &NSNotification) {
-            with_controller(|c| c.sync_chrome());
+            with_controller(|c| c.on_window_fullscreen_changed());
+        }
+
+        #[unsafe(method(windowDidFailToEnterFullScreen:))]
+        fn window_did_fail_to_enter_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_window_fullscreen_changed());
+        }
+
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn window_will_exit_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.begin_window_transition());
         }
 
         #[unsafe(method(windowDidExitFullScreen:))]
         fn window_did_exit_fullscreen(&self, _notification: &NSNotification) {
-            with_controller(|c| c.sync_chrome());
+            with_controller(|c| c.on_window_fullscreen_changed());
+        }
+
+        #[unsafe(method(windowDidFailToExitFullScreen:))]
+        fn window_did_fail_to_exit_fullscreen(&self, _notification: &NSNotification) {
+            with_controller(|c| c.on_window_fullscreen_changed());
         }
 
         #[unsafe(method(windowDidBecomeKey:))]
@@ -343,6 +389,13 @@ struct AppController {
     prefs: RefCell<Value>,
     last_page: RefCell<String>,
     window_visible: Cell<bool>,
+    window_shown: Cell<bool>,
+    restore_mode: Cell<WindowMode>,
+    windowed_frame: Cell<Option<NSRect>>,
+    window_transitioning: Cell<bool>,
+    live_resize: Cell<bool>,
+    placement_timer: RefCell<Option<Retained<NSTimer>>>,
+    last_saved_placement: RefCell<Option<WindowPlacement>>,
     launch_finished: Cell<bool>,
     initial_activation_pending: Cell<bool>,
     has_unsaved_drafts: Cell<bool>,
@@ -412,8 +465,10 @@ impl AppController {
         } else {
             self.ensure_view_mounted();
             self.window_visible.set(true);
+            self.window_shown.set(true);
             focus_window(&self.app, &self.window);
             self.sync_chrome();
+            self.apply_restore_mode();
             self.apply_dock_policy();
             self.bridge.visible(true);
         }
@@ -456,6 +511,8 @@ impl AppController {
     }
 
     fn on_window_miniaturized(&self) {
+        self.cancel_placement_timer();
+        self.save_window_placement();
         self.window_visible.set(false);
         self.bridge.visible(false);
         self.apply_dock_policy();
@@ -700,10 +757,118 @@ impl AppController {
         self.cancel_light_release();
         self.ensure_view_mounted();
         self.window_visible.set(true);
+        self.window_shown.set(true);
         self.apply_dock_policy();
         focus_window(&self.app, &self.window);
         self.sync_chrome();
+        self.apply_restore_mode();
         self.bridge.visible(true);
+    }
+
+    fn apply_restore_mode(&self) {
+        let mode = self.restore_mode.replace(WindowMode::Normal);
+        if mode == WindowMode::Normal {
+            return;
+        }
+        if mode == WindowMode::FullScreen && !self.window_visible.get() {
+            self.restore_mode.set(mode);
+            return;
+        }
+        apply_mode(&self.window, mode);
+    }
+
+    fn on_window_frame_changed(&self) {
+        if self.window_transitioning.get() {
+            return;
+        }
+        if !self.window.isZoomed() && !is_fullscreen(&self.window) {
+            self.windowed_frame.set(Some(self.window.frame()));
+        }
+        if !self.live_resize.get() && self.window_visible.get() {
+            self.schedule_placement_save(0.25, false);
+        }
+    }
+
+    fn on_window_should_zoom(&self, frame: NSRect) {
+        if !self.window.isZoomed() && !is_fullscreen(&self.window) {
+            self.windowed_frame.set(Some(frame));
+        }
+        self.window_transitioning.set(true);
+        self.schedule_placement_save(0.5, true);
+    }
+
+    fn on_live_resize_started(&self) {
+        self.live_resize.set(true);
+        self.cancel_placement_timer();
+    }
+
+    fn on_live_resize_ended(&self) {
+        self.live_resize.set(false);
+        if self.window_transitioning.get() {
+            return;
+        }
+        if !self.window.isZoomed() && !is_fullscreen(&self.window) {
+            self.windowed_frame.set(Some(self.window.frame()));
+        }
+        if self.window_visible.get() {
+            self.cancel_placement_timer();
+            self.save_window_placement();
+        }
+    }
+
+    fn begin_window_transition(&self) {
+        self.window_transitioning.set(true);
+        self.cancel_placement_timer();
+    }
+
+    fn on_window_fullscreen_changed(&self) {
+        self.window_transitioning.set(false);
+        self.cancel_placement_timer();
+        if !is_fullscreen(&self.window) && !self.window.isZoomed() {
+            self.windowed_frame.set(Some(self.window.frame()));
+        }
+        self.sync_chrome();
+        if self.window_visible.get() {
+            self.save_window_placement();
+        }
+    }
+
+    fn schedule_placement_save(&self, delay: f64, clear_transition: bool) {
+        self.cancel_placement_timer();
+        let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+            with_controller(|c| {
+                *c.placement_timer.borrow_mut() = None;
+                if clear_transition {
+                    c.window_transitioning.set(false);
+                }
+                if c.window_visible.get() {
+                    c.save_window_placement();
+                }
+            });
+        });
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay, false, &block) };
+        *self.placement_timer.borrow_mut() = Some(timer);
+    }
+
+    fn cancel_placement_timer(&self) {
+        if let Some(timer) = self.placement_timer.borrow_mut().take() {
+            timer.invalidate();
+        }
+    }
+
+    fn save_window_placement(&self) {
+        if !self.window_shown.get() {
+            return;
+        }
+        let placement =
+            window_placement(&self.window, self.windowed_frame.get(), self.mtm);
+        let mut last = self.last_saved_placement.borrow_mut();
+        if last.as_ref() == Some(&placement) {
+            return;
+        }
+        save_placement(&self.config.home_dir.join("ui"), &placement);
+        *last = Some(placement);
     }
 
     fn open_page(&self, page: &str) {
@@ -722,6 +887,8 @@ impl AppController {
         if self.tray.borrow().is_none() {
             return;
         }
+        self.cancel_placement_timer();
+        self.save_window_placement();
         self.window_visible.set(false);
         self.window.orderOut(None);
         self.bridge.visible(false);
@@ -930,6 +1097,8 @@ impl AppController {
         if self.torn_down.replace(true) {
             return;
         }
+        self.cancel_placement_timer();
+        self.save_window_placement();
         self.cancel_light_release();
         self.bridge.stop_events();
         if let Some(view) = self.view.borrow_mut().take() {
@@ -1149,7 +1318,7 @@ pub fn run() -> Result<(), String> {
             .unwrap_or_else(|| config.initial_page.clone())
     };
 
-    let bundle = match load_ui_bundle(&config.resources_dir) {
+    let mut bundle = match load_ui_bundle(&config.resources_dir) {
         Ok(b) => b,
         Err(err) => {
             let _ = bridge.shutdown(false);
@@ -1157,6 +1326,19 @@ pub fn run() -> Result<(), String> {
             return Err(err);
         }
     };
+    let saved_placement = {
+        let mut read_bundle = bundle.clone();
+        if let Some(window) = read_bundle.main_window.as_mut() {
+            window.restore_bounds = true;
+        }
+        let mut placement = nsh_engine::EngineConfig::new(App::Js(read_bundle));
+        placement.data_dir = Some(config.home_dir.join("ui"));
+        placement.main_window_placement(&crate::window::displays(mtm))
+    };
+    if let Some(window) = bundle.main_window.as_mut() {
+        window.restore_bounds = false;
+    }
+    let restore_mode = saved_placement.map_or(WindowMode::Normal, |placement| placement.mode);
     let signed_updates = updater_signed(&config.resources_dir, &bundle);
     let restart_after_exit = Rc::new(Cell::new(false));
 
@@ -1176,7 +1358,8 @@ pub fn run() -> Result<(), String> {
     install_main_menu(mtm, &app, "Gopurr", &app_delegate);
 
     let initial_appearance = parse_appearance(initial_prefs["appearance"].as_str());
-    let window = create_window(mtm, "Gopurr", initial_appearance);
+    let window = create_window(mtm, "Gopurr", initial_appearance, saved_placement);
+    let initial_windowed_frame = window.frame();
     let window_delegate = GopurrWindowDelegate::alloc(mtm).set_ivars(());
     let window_delegate: Retained<GopurrWindowDelegate> =
         unsafe { msg_send![super(window_delegate), init] };
@@ -1200,6 +1383,13 @@ pub fn run() -> Result<(), String> {
         channel: RefCell::new(None),
         prefs: RefCell::new(initial_prefs),
         window_visible: Cell::new(!initial_silent),
+        window_shown: Cell::new(false),
+        restore_mode: Cell::new(restore_mode),
+        windowed_frame: Cell::new(Some(initial_windowed_frame)),
+        window_transitioning: Cell::new(false),
+        live_resize: Cell::new(false),
+        placement_timer: RefCell::new(None),
+        last_saved_placement: RefCell::new(saved_placement),
         launch_finished: Cell::new(false),
         initial_activation_pending: Cell::new(false),
         has_unsaved_drafts: Cell::new(false),
