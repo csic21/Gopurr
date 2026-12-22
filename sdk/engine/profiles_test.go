@@ -203,6 +203,17 @@ func testDelayDoesNotBlockDisconnect(t *testing.T, e *Engine) {
 	case <-time.After(250 * time.Millisecond):
 		t.Fatal("status waited for latency test")
 	}
+	selectParams, _ := json.Marshal(map[string]string{"group": "出口", "member": "直连 A"})
+	selectDone := make(chan error, 1)
+	go func() { _, err := e.Call(context.Background(), "proxies.select", selectParams); selectDone <- err }()
+	select {
+	case err := <-selectDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("node selection waited for latency test")
+	}
 	stopDone := make(chan error, 1)
 	go func() { _, err := e.Call(context.Background(), "engine.stop", nil); stopDone <- err }()
 	select {

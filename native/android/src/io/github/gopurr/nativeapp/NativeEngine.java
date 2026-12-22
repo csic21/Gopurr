@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 public final class NativeEngine {
     public static final ExecutorService WORKER = Executors.newFixedThreadPool(3);
     public static final ExecutorService QUERIES = Executors.newSingleThreadExecutor();
+    public static final ExecutorService DELAYS = Executors.newFixedThreadPool(6);
     private static NativeEngine instance;
     private volatile long handle;
 

@@ -17,7 +17,7 @@ internal/app/native_*  桌面完整业务协议，复用现有事务、系统服
 internal/nativehost   私有 Unix socket、会话认证和托盘/快捷键事件
 ```
 
-手机业务调用 `host.call("engine.dispatch", {method, params})`。Android 用 `NshView.handle` 接入 JNI。Android 连接意图由进程级 SessionController 管理，状态查询、配置下载和连接控制分开调度；配置写入与内核应用仍保持串行，耗时下载/测速不阻塞 UI 状态和断开。
+手机业务调用 `host.call("engine.dispatch", {method, params})`。Android 用 `NshView.handle` 接入 JNI。Android 连接意图由进程级 SessionController 管理，状态查询、延迟测速、配置下载和连接控制分开调度；配置写入与内核应用仍保持串行，耗时下载/测速不阻塞 UI 状态、断开和节点切换。
 
 桌面界面调用 `desktop.dispatch`，macOS、Windows 与 Linux 的 Rust 宿主各自直接启动包内 `gopurr-desktop --native-backend` 并通过私有认证 Unix socket 通信，UI 进程不再嵌入第二个 Go 运行时。它保留原桌面的业务模型、托盘菜单逻辑、全局快捷键、特权服务与独立内核进程，但不创建旧窗口。每次会话使用随机认证令牌、0700 目录与 0600 Unix socket，不开放额外 TCP 控制口。文件选择、剪贴板与外部客户端调用通过单独授权的宿主通道。
 

@@ -134,7 +134,8 @@ public final class MainActivity extends Activity {
                     if ("engine.start".equals(method)) controller.connect(response -> resolve(reply, response));
                     else if ("engine.stop".equals(method)) controller.disconnect(response -> resolve(reply, response));
                     else {
-                        ExecutorService executor = readMethod(method) ? NativeEngine.QUERIES : NativeEngine.WORKER;
+                        ExecutorService executor = NativeCallLane.executorFor(
+                                method, NativeEngine.QUERIES, NativeEngine.DELAYS, NativeEngine.WORKER);
                         executor.execute(() -> {
                             try {
                                 String response = NativeEngine.get(this).dispatch(request.toString());
@@ -236,11 +237,6 @@ public final class MainActivity extends Activity {
         state.putIntArray("permissionCodes", codes); state.putLongArray("permissionTickets", tickets);
         state.putInt("nextPermissionCode", nextPermissionCode);
         super.onSaveInstanceState(state);
-    }
-
-    private static boolean readMethod(String method) {
-        return method.equals("engine.status") || method.equals("engine.traffic") || method.equals("mesh.status")
-                || method.equals("clipboard.status") || method.endsWith(".list") || method.endsWith(".get") || method.equals("proxies.groups");
     }
 
     private static JSONObject object(Object data) throws Exception {
