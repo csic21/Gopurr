@@ -4,6 +4,7 @@ import { setLocale } from "nsh/i18n";
 export type AppLanguage = "system" | "zh-Hans" | "en";
 
 export const language = signal<AppLanguage>("system");
+let appliedLocale: AppLanguage | null = null;
 
 function matchLanguage(preferred: readonly string[]): "zh-Hans" | "en" {
   for (const tag of preferred) {
@@ -33,6 +34,8 @@ export function tr(zh: string, en: string): string {
 }
 
 export function setAppLanguage(value: AppLanguage): void {
-  language.set(value);
+  if (language() !== value) language.set(value);
+  if (appliedLocale === value) return;
+  appliedLocale = value;
   setLocale(value === "system" ? null : value);
 }

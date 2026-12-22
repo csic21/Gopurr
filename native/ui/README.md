@@ -167,6 +167,8 @@ open upward so the menu stays inside the minimum window. YAML overrides,
 runtime YAML, rule lines and template YAML use NSH's `Editor`; release notes
 render Markdown with `TextView`; mobile status messages use
 `ToastManager`/`ToastStack`; mobile haptics use `nsh/mobile`'s `Haptics`.
+The desktop hosts enable `nsh-platform-*`'s `editor` and `highlight` features
+so the Editor and TextView code highlighting load in production bundles.
 Refresh the selector captures with:
 
 ```sh
