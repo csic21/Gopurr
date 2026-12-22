@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.6.148
+
+- 桌面端与移动端改用 NSH 原生组件收口重复实现：规则额外项、YAML 覆写、模板 YAML、运行时 YAML 与节点高级 YAML 全部改用 `Editor`，提供行号、语法高亮、折叠、自动缩进/括号与查找替换。
+- 桌面下拉选择改用 NSH `Select`（`presentation="popover"`），溢出菜单改用 `Menu` / `MenuItem` / `MenuSeparator`，恢复方向键、typeahead、焦点同步与完整菜单语义；概览页策略选择器向上展开，保证 840×560 最小窗口内完整显示。
+- 软件更新说明改用 `TextView` 渲染 Markdown；节点检查器折叠区改用 `Collapsible` 展开并声明 `accessibilityState.expanded`；移动端状态提示改用 `ToastManager` / `ToastStack`，支持堆叠、进出动效与读屏语义，同时保持点击穿透不遮挡底部操作。
+- 移动端触觉反馈改用 `nsh/mobile` 的 `Haptics`，移除 `android.haptic` 宿主通道与 Java 映射；语言切换统一调用 NSH `setLocale` 并按系统首选语言列表匹配，使内置控件与 `Intl` 格式与应用语言保持一致。
+- 同步更新中英文界面、原生检查器与规则页、更新说明、移动端页面及 Toast 的真实截图，并刷新桌面/移动端 NSH 发布包与 macOS 应用包。
+
 ## 0.6.147
 
 - 修复桌面端「代理」页节点编辑元数据缓存未刷新导致新追加的自建节点（如重名后缀 `vps (2)`）缺失「自建」标签、服务器地址、「编辑」及「删除节点」操作的问题：基于活跃订阅元数据生成版本键并在变更、主动失效或重新进入页面时自动刷新 `desktop.proxies.editor`（保留当前测速结果且失败不重复轮询）。

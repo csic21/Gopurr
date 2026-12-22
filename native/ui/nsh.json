@@ -1,7 +1,7 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.147",
+  "version": "0.6.148",
   "build": 1,
   "updater": {
     "github": "csic21/Gopurr",
@@ -58,8 +58,7 @@
       "android.clipboard.permissions",
       "android.clipboard.requestBackground",
       "android.clipboard.openPermissions",
-      "android.clipboard.saveFile",
-      "android.haptic"
+      "android.clipboard.saveFile"
     ],
     "statusBar": true
   },
