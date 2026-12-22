@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.146
+
+- 稳定性加固：清零 `internal/app` 在 `-race` 下的全部 16 处既有数据竞态；修复 `patch` 规则非字符串类型断言 panic、`app` 混合端口检查空指针、`native_snapshot` 基于 `unsafe.SliceData` 的缓存键失效、`Remote.Watch()` goroutine 泄漏及 `mesh` `NewEmbedded` 错误覆盖。
+- 剪贴板与多端宿主优化：修复 macOS `EncodeTIFF` 拒绝 JPEG/WebP/GIF 的缺陷，增加 GIF 多帧像素上限防护，消除 Windows 剪贴板写入双倍解码与接收端冗余 PNG 解码，支持多节点扇出单次归一化、`AEADConn.ReadPlain` 原地解密及移动端图像零拷贝传递；macOS 宿主改用精简快照事件并移除进程启动 `.expect` panic；Android 强化剪贴板图片过期释放、后台超时防双写与 JNI 校验，并缓存 `PendingIntent`/系统服务。
+- 性能与内存优化：`FeatureSettingsLargeConfig` 耗时降低 30.7×、分配内存降低 354×、分配次数降低 468×；核心配置重载新增干净快路径（`SanitizeReloadLarge` 提速 10.3×）；`NativeProxyEditorOpen` 耗时与分配次数各降约 26%；图标与品牌图改为懒加载降低非 UI 进程启动开销；日志缓冲环改用 `copy`+`clear` 防止滞留底层数组；`mesh` 空闲时暂停 1Hz 定时唤醒。
+- 界面与代码收敛：抽取 `internal/preview` 与 NSH 前端共享的 `shared/{proxy-edits,delay-queue,mesh}.ts`、`proxy-common.ts` 去重；修复更新进度条动画锁死、轮询丢弃导航/变更刷新、多处定时器与异步竞态；记忆化日志与筛选列表、虚拟化导入/聚合预览与应用选择列表，并优化远程 Web 控制台 `ResizeObserver` 与状态同步。
+
 ## 0.6.145
 
 - 修复桌面窗口尺寸在重启、更新或重装后丢失的问题：macOS 与 Windows 恢复上次窗口位置、大小及最大化/全屏状态，Linux 恢复窗口大小，不再每次回到固定的 1060×720 默认尺寸。
