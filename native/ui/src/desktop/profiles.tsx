@@ -17,6 +17,7 @@ import {
   ProfileProxyManagerModal, buildAppendNodesEdits,
   type ProxyEditorModel,
 } from "./proxy-editor-panel";
+import { invalidateProxyEditorCache } from "./proxies";
 import type { PageProps } from "./types";
 
 export function profileSource(value: any): string {
@@ -476,6 +477,7 @@ export function ProfilesPage(p: PageProps) {
           const defaultGroup = (model.groups ?? []).find((g: any) => !g.deleted && ["select", "selector"].includes(String(g.type).toLowerCase()) && g.name !== "GLOBAL")?.name;
           const { edits, addedNames } = buildAppendNodesEdits(model, nodes, defaultGroup ? [defaultGroup] : []);
           await p.call("desktop.proxies.save", { id: model.id, edits });
+          invalidateProxyEditorCache(model.id);
           showNotice(tr(`已将 ${addedNames.length} 个自建节点追加到“${activeProfile().name}”（更新订阅保留）`, `Appended ${addedNames.length} local proxies to “${activeProfile().name}” (survives refresh)`));
         } else {
           await p.call("desktop.profiles.createLocal", {

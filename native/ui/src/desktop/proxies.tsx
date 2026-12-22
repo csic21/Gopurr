@@ -42,7 +42,32 @@ const pageError = signal("");
 // Editor metadata & inspector state
 const editorModel = signal<ProxyEditorModel | null>(null);
 const editorProfileLoaded = signal("");
+const editorProfileRevision = signal("");
 let editorLoadSeq = 0;
+let editorLoadFailedKey = "";
+
+function activeProfileRevision(profile: any, activeId: string): string {
+  if (!activeId) return "";
+  if (!profile) return activeId;
+  return [
+    activeId,
+    String(profile.updated ?? ""),
+    String(profile.nodeCount ?? ""),
+    String(profile.localNodeCount ?? ""),
+    String(profile.editedNodeCount ?? ""),
+    String(profile.editedGroupCount ?? ""),
+    String(profile.extraRuleCount ?? ""),
+    String(profile.templateCount ?? ""),
+  ].join("|");
+}
+
+/** Invalidate cached proxy editor metadata so ProxiesPage reloads on next render. */
+export function invalidateProxyEditorCache(profileId?: string) {
+  if (!profileId || editorProfileLoaded() === profileId) {
+    editorProfileRevision.set("");
+    editorLoadFailedKey = "";
+  }
+}
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 let noticeToken = 0;
 function showNotice(msg: string) {
@@ -181,35 +206,52 @@ export function ProxiesPage(p: PageProps) {
   });
 
   // Load editor metadata for active profile (for local/edited badges, All Nodes view, and inline editing)
-  const loadEditorModel = async (profileId: string, force = false) => {
+  const loadEditorModel = async (profileId: string, force = false, revision?: string) => {
     if (!profileId) {
       editorModel.set(null);
       editorProfileLoaded.set("");
+      editorProfileRevision.set("");
+      editorLoadFailedKey = "";
       return;
     }
-    if (!force && editorProfileLoaded() === profileId && editorModel()?.id === profileId) return;
+    const nextRevision = revision ?? activeProfileRevision(activeProfile(), profileId);
+    if (!force && editorProfileLoaded() === profileId && editorProfileRevision() === nextRevision && editorModel()?.id === profileId) return;
     const seq = ++editorLoadSeq;
     try {
       const m = await p.call<ProxyEditorModel>("desktop.proxies.editor", { id: profileId });
       if (seq === editorLoadSeq) {
         editorModel.set(m);
         editorProfileLoaded.set(profileId);
+        editorProfileRevision.set(nextRevision);
+        editorLoadFailedKey = "";
       }
     } catch {
+      if (seq === editorLoadSeq) editorLoadFailedKey = nextRevision;
       // Non-fatal: runtime groups still work even if editor call fails
     }
   };
 
+  let refreshedOnMount = false;
   effect(() => {
     const activeId = String(p.snapshot().activeProfile ?? "");
+    const revision = activeProfileRevision(activeProfile(), activeId);
+    const shouldRefreshOnMount = !refreshedOnMount;
+    refreshedOnMount = true;
     if (activeId !== editorProfileLoaded()) {
+      editorLoadFailedKey = "";
       testRunSeq++;
       discardPendingDelays();
       batch(() => {
         if (testing().active) testing.set({ active: false, done: 0, total: 0 });
         liveDelays.set({});
       });
-      void loadEditorModel(activeId, true);
+      void loadEditorModel(activeId, true, revision);
+    } else if (
+      activeId &&
+      revision !== editorLoadFailedKey &&
+      (revision !== editorProfileRevision() || (shouldRefreshOnMount && !inspectorOpen()))
+    ) {
+      void loadEditorModel(activeId, true, revision);
     }
   });
 

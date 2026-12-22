@@ -312,3 +312,73 @@ test("desktop node editor supports Reality ML-KEM-768 toggle and preserves unkno
   const savedNode = (saveCall?.data as any)?.params?.edits?.nodes?.find((n: any) => n.name === "自建 VPS 节点");
   expect(savedNode?.options?.["reality-opts"]?.["support-x25519mlkem768"]).toBe(true);
 });
+
+test("proxies page refreshes editor metadata when active profile gets a new local node outside ProxiesPage", async () => {
+  const dispatch = desktopFixtureTransport("zh-Hans");
+  let snapshotCache: any = null;
+  let editorCache: any = null;
+  let editorCalls = 0;
+
+  const ensureInit = async () => {
+    if (snapshotCache) return;
+    snapshotCache = await dispatch("desktop.snapshot");
+    editorCache = await dispatch("desktop.proxies.editor", { id: "daily" });
+  };
+
+  const app = await open("../../Desktop.tsx", {
+    host: {
+      params: { page: "proxies" },
+      handlers: {
+        "desktop.window.dirty": () => {},
+        "desktop.dispatch": async (data: unknown) => {
+          await ensureInit();
+          const req = data as { method: string; params: any };
+          if (req.method === "desktop.snapshot") {
+            return { result: JSON.parse(JSON.stringify(snapshotCache)) };
+          }
+          if (req.method === "desktop.proxies.editor") {
+            editorCalls++;
+            return { result: JSON.parse(JSON.stringify(editorCache)) };
+          }
+          return { result: (await dispatch(req.method, req.params)) ?? {} };
+        },
+      },
+    },
+    width: 1060,
+    height: 720,
+    platform: "macos",
+    locale: "zh-CN",
+  });
+
+  await app.waitFor("id:desktop-proxies");
+  await app.waitUntil(() => editorCalls >= 1);
+  const callsBefore = editorCalls;
+
+  // Switch away to Subscriptions, then simulate appending "vps (2)" to the SAME active profile.
+  await app.press("id:desktop-nav-subs");
+  await app.waitFor("id:desktop-profiles");
+
+  const active = snapshotCache.profiles.find((p: any) => p.id === snapshotCache.activeProfile);
+  active.localNodeCount = (active.localNodeCount ?? 0) + 1;
+  active.nodeCount = (active.nodeCount ?? 0) + 1;
+  const firstGroup = snapshotCache.groups.find((g: any) => !g.hidden && g.name !== "GLOBAL");
+  firstGroup.members.push({ name: "vps (2)", type: "Vless", delay: 0, delayKnown: true });
+  editorCache.nodes.push({
+    source: "",
+    localId: "loc-vps-2",
+    name: "vps (2)",
+    type: "vless",
+    server: "107.172.58.97",
+    port: 443,
+    edited: false,
+    missing: false,
+    options: { type: "vless", uuid: "u-vps-2", tls: true },
+  });
+
+  await app.press("id:desktop-nav-proxies");
+  await app.waitFor("id:edit-proxy-vps (2)");
+  expect(editorCalls).toBeGreaterThan(callsBefore);
+  await app.press("id:proxy-menu-vps (2)");
+  await app.waitFor("text:删除节点");
+  expect(app.shows("text:删除节点")).toBe(true);
+});
