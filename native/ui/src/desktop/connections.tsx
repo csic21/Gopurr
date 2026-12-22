@@ -111,7 +111,7 @@ export function ConnectionsPage(p:PageProps) {
   </PressableRow>;};
   return <View testID="desktop-connections" style={{flex:1,minHeight:0}}>
     <View style={{flex:1,minHeight:0,paddingHorizontal:PAD(),paddingTop:compact()?10:20,paddingBottom:compact()?12:20,gap:compact()?10:16}}>
-    <Heading title={tr("连接","Connections")} description={paused()?tr(`已暂停 · ${all().length} 个连接保持快照`,`Paused · ${all().length} connections frozen`):tr(`${all().length} 个活跃连接 · 自动刷新`,`${all().length} active connections · auto-refresh`)} action={()=><Row gap={8}><Action label={paused()?tr("继续更新","Resume"):tr("暂停更新","Pause")} onPress={()=>{if(!paused())frozen.set([...all()]);paused.set(!paused());}}/><Action quiet danger label={tr("断开全部…","Disconnect all…")} disabled={!all().length||!!p.busy()} onPress={()=>confirm.set(true)}/></Row>}/>
+    <Heading title={tr("连接","Connections")} description={paused()?tr(`已暂停 · ${all().length} 个连接保持快照`,`Paused · ${all().length} connections frozen`):tr(`${all().length} 个活跃连接 · 自动刷新`,`${all().length} active connections · auto-refresh`)} action={()=><Row gap={8}><Action label={paused()?tr("继续更新","Resume"):tr("暂停更新","Pause")} onPress={()=>{if(!paused()){frozen.set([...all()]);paused.set(true);}else{paused.set(false);frozen.set([]);}}}/><Action quiet danger label={tr("断开全部…","Disconnect all…")} disabled={!all().length||!!p.busy()} onPress={()=>confirm.set(true)}/></Row>}/>
     <Row gap={10}>
       <View style={{width:compact()?260:320,maxWidth:"100%"}}><SearchField testID="connections-search" value={query()} onChange={v=>query.set(v)} placeholder={tr("搜索主机、进程、IP、规则或代理链","Search host, process, IP, rule or chain")}/></View>
       <View style={{flex:1,minWidth:0}}/>

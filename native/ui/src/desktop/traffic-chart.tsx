@@ -14,13 +14,39 @@ import type { TrafficRow, TrafficSample } from './traffic';
  * motion and reset histories snap.
  */
 export function TrafficChart(p: { history: () => TrafficSample[]; compact?: boolean }) {
-  let previous: TrafficRow[] = [], signature = '', scale = 1024;
+  let previous: TrafficRow[] = [], lastHistory: TrafficSample[] | null = null, lastLen = -1, lastUp = -1, lastDown = -1, firstUp = -1, firstDown = -1, scale = 1024;
   const rows = signal<TrafficRow[]>([]), smooth = signal<TrafficRow[]>([]), yMax = signal(scale), animate = signal(false), hover = signal<number | null>(null);
   effect(() => {
     const next = p.history();
-    const key = JSON.stringify(next);
-    if (key === signature) return;
-    signature = key;
+    const len = next.length;
+    const head = len > 0 ? next[0] : undefined;
+    const tail = len > 0 ? next[len - 1] : undefined;
+    if (
+      next === lastHistory &&
+      len === lastLen &&
+      (tail?.up ?? -1) === lastUp &&
+      (tail?.down ?? -1) === lastDown &&
+      (head?.up ?? -1) === firstUp &&
+      (head?.down ?? -1) === firstDown
+    ) return;
+    if (
+      lastLen === len &&
+      len > 0 &&
+      (tail?.up ?? -1) === lastUp &&
+      (tail?.down ?? -1) === lastDown &&
+      (head?.up ?? -1) === firstUp &&
+      (head?.down ?? -1) === firstDown &&
+      next.every((s, i) => s === lastHistory?.[i] || (s.up === lastHistory?.[i]?.up && s.down === lastHistory?.[i]?.down))
+    ) {
+      lastHistory = next;
+      return;
+    }
+    lastHistory = next;
+    lastLen = len;
+    lastUp = tail?.up ?? -1;
+    lastDown = tail?.down ?? -1;
+    firstUp = head?.up ?? -1;
+    firstDown = head?.down ?? -1;
     const series = trafficSeries(previous, next);
     previous = series.rows;
     scale = trafficScale(series.rows, scale);

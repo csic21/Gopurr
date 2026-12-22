@@ -24,6 +24,8 @@ export let scopeId = "";
 type Transport = (method:string,params:any)=>Promise<any>;
 let previewTransport:Transport|undefined;
 let refreshing=false;
+let refreshPending=false;
+let activeRefresh:Promise<void>|undefined;
 export function usePreviewTransport(transport:Transport) { previewTransport=transport; }
 export async function nativeCall<T=any>(method:string,params:any={}):Promise<T> {
   if(previewTransport) return previewTransport(method,params);
@@ -54,26 +56,41 @@ export function knownSnapshotRevisions(current: DesktopSnapshot | null | undefin
 }
 
 export async function refresh():Promise<void> {
-  if(refreshing) return;
+  if(refreshing && activeRefresh) {
+    refreshPending=true;
+    return activeRefresh;
+  }
   refreshing=true;
-  try {
-    const requestedPage=page();
-    const known=knownSnapshotRevisions(state(),requestedPage);
-    const params=known?{page:requestedPage,scopeId,known}:{page:requestedPage,scopeId};
-    const next=await call<DesktopSnapshot>("desktop.snapshot",params);
-    if(next.apiVersion!==2) throw new Error("The desktop service and UI versions do not match.");
-    // Object identities survive a JSON round trip only through this merge;
-    // unchanged rows and controls then remain the same NSH nodes.
-    if(updater) next.update=updater.snapshot(!!next.prefs?.checkAppUpdates);
-    const merged=mergeDesktopSnapshot(state(),next,requestedPage);
-    if(merged!==state())state.set(merged);
-    loaded.set(true);
-    if(transientFailure!==null){transientFailure=null;transientError.set("");}
-    const appearance=next.prefs?.appearance;
-    if(["system","light","dark"].includes(appearance)) setColorScheme(appearance);
-    const lang=next.prefs?.language;
-    if(["system","zh-Hans","en"].includes(lang)) language.set(lang);
-  } finally {refreshing=false;}
+  const task=(async()=>{
+    try {
+      while(true) {
+        refreshPending=false;
+        const requestedPage=page();
+        const known=knownSnapshotRevisions(state(),requestedPage);
+        const params=known?{page:requestedPage,scopeId,known}:{page:requestedPage,scopeId};
+        const next=await call<DesktopSnapshot>("desktop.snapshot",params);
+        if(next.apiVersion!==2) throw new Error("The desktop service and UI versions do not match.");
+        // Object identities survive a JSON round trip only through this merge;
+        // unchanged rows and controls then remain the same NSH nodes.
+        if(updater) next.update=updater.snapshot(!!next.prefs?.checkAppUpdates);
+        const merged=mergeDesktopSnapshot(state(),next,requestedPage);
+        if(merged!==state())state.set(merged);
+        loaded.set(true);
+        if(transientFailure!==null){transientFailure=null;transientError.set("");}
+        const appearance=next.prefs?.appearance;
+        if(["system","light","dark"].includes(appearance)) setColorScheme(appearance);
+        const lang=next.prefs?.language;
+        if(["system","zh-Hans","en"].includes(lang)) language.set(lang);
+        if(!refreshPending) return;
+      }
+    } finally {
+      refreshing=false;
+      activeRefresh=undefined;
+      refreshPending=false;
+    }
+  })();
+  activeRefresh=task;
+  return task;
 }
 function isTransientFailure(message:string) {
   return message==="EOF" || message.startsWith("transport:") || message.includes("Desktop backend exited") || message.includes("desktop service exited again");

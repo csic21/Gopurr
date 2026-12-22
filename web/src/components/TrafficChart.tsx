@@ -2,24 +2,57 @@ import { useEffect, useRef } from "react";
 import { useI18n } from "../i18n";
 import type { TrafficSample } from "../types";
 
+type ChartColors = { grid: string; down: string; up: string; faint: string };
+
+function readChartColors(): ChartColors {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    grid: styles.getPropertyValue("--border").trim() || "#ddd",
+    down: styles.getPropertyValue("--down").trim() || "#13745b",
+    up: styles.getPropertyValue("--up").trim() || "#315eac",
+    faint: styles.getPropertyValue("--faint").trim() || "#777",
+  };
+}
+
 export function TrafficChart({ samples, dark }: { samples: TrafficSample[]; dark: boolean }) {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const samplesRef = useRef(samples);
+  const tRef = useRef(t);
+  const colorsRef = useRef<ChartColors | null>(null);
+
+  samplesRef.current = samples;
+  tRef.current = t;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const draw = () => drawChart(canvas, samples, t);
-    draw();
+    const draw = () => {
+      if (!colorsRef.current) colorsRef.current = readChartColors();
+      drawChart(canvas, samplesRef.current, colorsRef.current, tRef.current);
+    };
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [samples, dark, t]);
+  }, []);
+
+  useEffect(() => {
+    colorsRef.current = readChartColors();
+    const canvas = canvasRef.current;
+    if (canvas) drawChart(canvas, samplesRef.current, colorsRef.current, tRef.current);
+  }, [dark]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (!colorsRef.current) colorsRef.current = readChartColors();
+    drawChart(canvas, samples, colorsRef.current, t);
+  }, [samples, t]);
 
   return <canvas ref={canvasRef} id="traffic-chart" height={96} />;
 }
 
-function drawChart(canvas: HTMLCanvasElement, samples: TrafficSample[], t: (key: string) => string) {
+function drawChart(canvas: HTMLCanvasElement, samples: TrafficSample[], palette: ChartColors, t: (key: string) => string) {
   const width = canvas.clientWidth || 320;
   const height = canvas.clientHeight || 96;
   const dpr = window.devicePixelRatio || 1;
@@ -31,11 +64,7 @@ function drawChart(canvas: HTMLCanvasElement, samples: TrafficSample[], t: (key:
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  const styles = getComputedStyle(document.documentElement);
-  const grid = styles.getPropertyValue("--border").trim() || "#ddd";
-  const down = styles.getPropertyValue("--down").trim() || "#13745b";
-  const up = styles.getPropertyValue("--up").trim() || "#315eac";
-  const faint = styles.getPropertyValue("--faint").trim() || "#777";
+  const { grid, down, up, faint } = palette;
   ctx.strokeStyle = grid;
   ctx.lineWidth = 1;
   for (let i = 1; i <= 3; i += 1) {

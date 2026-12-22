@@ -6,7 +6,7 @@ import type { NavigationLayout } from "./navigation";
 import type { Page } from "./types";
 import logo from "../../assets/sidebar.png";
 
-const items: { id: Page; zh: string; en: string }[] = [
+export const DESKTOP_NAV: { id: Page; zh: string; en: string }[] = [
   { id: "overview", zh: "概览", en: "Overview" },
   { id: "subs", zh: "订阅", en: "Profiles" },
   { id: "proxies", zh: "代理", en: "Proxies" },
@@ -16,6 +16,7 @@ const items: { id: Page; zh: string; en: string }[] = [
   { id: "logs", zh: "日志", en: "Logs" },
   { id: "settings", zh: "设置", en: "Settings" },
 ];
+const items = DESKTOP_NAV;
 
 // The visible half of the sidebar transition. The app's real navigation
 // commits once; this copy draws the old layout sliding and the new top bar

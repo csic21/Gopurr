@@ -12,13 +12,14 @@ import {
   groupsIncomplete, liveDelays, loadProxyEditor, message, mutationBusy, navigate,
   nodeFilterLocalOnly, openSubpage, popSubpage, profiles, proxyEditorData,
   query, reconnectVpn, refreshLists, saveProxyEdits, selectedGroup, showToast,
-  status, tasks, testNodeDelay, visibleGroups,
+  status, tasks, testingNodes, testNodeDelay, visibleGroups,
 } from "./store";
 import {
   buildAssignGroupsEdits, buildBatchAddNodesEdits, buildDeleteNodeEdits,
-  buildResetNodeEdits, cloneEdits, compactEdits, findDefaultTargetGroups, isBuiltinProxy,
+  buildResetNodeEdits, findDefaultTargetGroups, isBuiltinProxy,
   normalizeProtocolId, protocolLabel,
 } from "./proxy-helpers";
+import { buildBatchDeleteNodesEdits as sharedBuildBatchDeleteNodesEdits } from "../shared/proxy-edits";
 import { NodeEditorBody, nodeEditorIsDirty, openNodeEditor } from "./node-editor";
 import { openGroupsManager } from "./group-editor";
 import {
@@ -94,79 +95,9 @@ export function openParsePreview(result: ParseResult): void {
 }
 
 export function buildBatchDeleteNodesEdits(editor: ProxyEditorPayload, targets: ProxyEditorNode[]): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const localIds = new Set<string>();
-  const localNamesWithoutId = new Set<string>();
-  const sources = new Set<string>();
-  const targetNames = new Set<string>();
-
-  for (const node of targets) {
-    if (node.name) targetNames.add(node.name);
-    if (node.source) targetNames.add(node.source);
-    if (!node.source) {
-      if (node.localId) localIds.add(node.localId);
-      else if (node.name) localNamesWithoutId.add(node.name);
-    } else if (editor.isPureLocal) {
-      sources.add(node.source);
-    }
-  }
-
-  edits.nodes = (edits.nodes ?? []).filter(n => {
-    if (!n.source) {
-      if (n.localId && localIds.has(n.localId)) return false;
-      if (!n.localId && n.name && localNamesWithoutId.has(n.name)) return false;
-      return true;
-    }
-    return !sources.has(n.source);
-  });
-  for (const source of sources) {
-    edits.nodes.push({ source, delete: true });
-  }
-
-  if (targetNames.size > 0) {
-    const groupEdits = edits.groups ?? [];
-    for (const group of editor.groups) {
-      if (group.deleted || group.missing) continue;
-      const idx = groupEdits.findIndex(ge => (group.source ? ge.source === group.source : !ge.source && ge.name === group.name));
-      const existing: GroupEdit | undefined = idx >= 0 ? groupEdits[idx] : undefined;
-      const explicit = group.explicitMembers || group.explicit || !group.source || editor.isPureLocal || existing?.members !== undefined;
-
-      if (explicit) {
-        const currentMembers = existing?.members ? [...existing.members] : [...group.members];
-        if (!currentMembers.some(m => targetNames.has(m))) continue;
-        const nextMembers = currentMembers.filter(m => !targetNames.has(m));
-        const nextEdit: GroupEdit = existing
-          ? { ...existing, members: nextMembers }
-          : { source: group.source, ...(group.source ? {} : { name: group.name, type: group.type }), members: nextMembers };
-        if (idx >= 0) groupEdits[idx] = nextEdit;
-        else groupEdits.push(nextEdit);
-      } else {
-        const currentAppends = existing?.appendMembers ? [...existing.appendMembers] : [...group.appendMembers];
-        const hasInheritedHit = group.inheritedMembers.some(m => targetNames.has(m));
-        const hasAppendHit = currentAppends.some(m => targetNames.has(m));
-        if (!hasInheritedHit && !hasAppendHit) continue;
-        if (hasInheritedHit) {
-          const nextMembers = group.members.filter(m => !targetNames.has(m));
-          const nextEdit: GroupEdit = existing
-            ? { ...existing, members: nextMembers, appendMembers: undefined }
-            : { source: group.source, members: nextMembers };
-          if (idx >= 0) groupEdits[idx] = nextEdit;
-          else groupEdits.push(nextEdit);
-        } else {
-          const nextAppends = currentAppends.filter(m => !targetNames.has(m));
-          if (existing) {
-            const nextEdit: GroupEdit = { ...existing, appendMembers: nextAppends.length ? nextAppends : undefined };
-            const isEmptyEdit = !nextEdit.name && !nextEdit.type && !nextEdit.members && !(nextEdit.appendMembers?.length) && !nextEdit.delete;
-            if (isEmptyEdit) groupEdits.splice(idx, 1);
-            else groupEdits[idx] = nextEdit;
-          }
-        }
-      }
-    }
-    edits.groups = groupEdits;
-  }
-
-  return compactEdits(edits);
+  const res = sharedBuildBatchDeleteNodesEdits(editor, targets);
+  if (res.error) throw new Error(res.error);
+  return res.edits as ProxyEdits | null;
 }
 
 function cancelBatchTest(): void {
@@ -408,6 +339,22 @@ export function Proxies() {
     return list;
   });
 
+  // Preserve item identities across refreshes so virtualized List keeps scroll position.
+  const listNodes = computed<DisplayNode[]>((previous: DisplayNode[] | undefined): DisplayNode[] => {
+    const next = filteredNodes();
+    if (
+      previous &&
+      previous.length === next.length &&
+      previous.every((item, i) => {
+        const other = next[i];
+        return !!other && item.name === other.name && item.type === other.type && item.isLocal === other.isLocal && item.isEdited === other.isEdited && item.isMissing === other.isMissing;
+      })
+    ) {
+      return previous;
+    }
+    return next;
+  });
+
   const hasTestableNodes = computed(() => filteredNodes().some(n => !n.isBuiltin));
   const batchSelectedSet = computed(() => new Set(batchSelectedNames()));
   const isMutBusy = computed(() => mutationBusy());
@@ -553,13 +500,17 @@ export function Proxies() {
     }, false);
   };
 
+  let parseSeq = 0;
+  cleanup(() => { parseSeq++; });
   const parseAndOpenPreview = async (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
+    const seq = ++parseSeq;
     pasteParsing.set(true);
     pasteError.set("");
     try {
       const result = await call<ParseResult>("proxies.parse", { text: trimmed, mode: "nodes" });
+      if (seq !== parseSeq) return;
       if (result.nodes && result.nodes.length > 0) {
         pasteSheetOpen.set(false);
         pasteText.set("");
@@ -572,9 +523,9 @@ export function Proxies() {
       }
       pasteError.set(tr("未识别到有效的节点链接或 Clash 节点配置", "No valid proxy links or Clash nodes detected"));
     } catch (e) {
-      pasteError.set(message(e));
+      if (seq === parseSeq) pasteError.set(message(e));
     } finally {
-      pasteParsing.set(false);
+      if (seq === parseSeq) pasteParsing.set(false);
     }
   };
 
@@ -847,7 +798,7 @@ export function Proxies() {
       <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden", boxShadow: elevation("surface") }}>
       <List
         testID="node-list"
-        each={filteredNodes()}
+        each={listNodes()}
         keyExtractor={item => item.name}
         keyboardDismissMode="on-drag"
         style={{ flex: 1, backgroundColor: colors().surface }}
@@ -859,7 +810,7 @@ export function Proxies() {
         {m => {
           const isSelected = () => !isAllNodesView() && selectedGroup()?.now === m().name;
           const isInspected = () => wideMasterDetail() && activeInspectedName() === m().name;
-          const testing = () => !!tasks()[`delay-${m().name}`];
+          const testing = () => !!testingNodes()[m().name];
           const nodeDelay = () => {
             const live = liveDelays()[m().name];
             return live !== undefined ? live : m().delay;

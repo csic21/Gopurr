@@ -167,13 +167,10 @@ const PROBE_PRESETS = [
 
 const INBOUND_PRESETS = ["8080/tcp", "5555/tcp", "22/tcp", "3389/tcp", "5900/tcp"];
 
-function deviceIP(device?: MeshDevice): string {
-  const ips = device?.ips ?? [];
-  return ips.find(ip => !ip.includes(":")) ?? ips[0] ?? "";
-}
+import { deviceIP, formatClipBytes, serviceProtocol } from "../shared/mesh";
 
 function formatServices(services?: MeshService[]): string {
-  return (services ?? []).map(s => `${s.port}/${s.protocol}`).join(", ");
+  return serviceProtocol(services, ", ");
 }
 
 function defaultProbePort(device: MeshDevice): string {
@@ -208,13 +205,6 @@ function formatTime(iso?: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const min = String(d.getMinutes()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${min}`;
-}
-
-function formatClipBytes(n: number): string {
-  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(2)} GiB`;
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MiB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
-  return `${Math.max(0, n)} B`;
 }
 
 function appendServicePreset(current: string, preset: string): string {
@@ -500,6 +490,17 @@ export function MeshPage(props: { onBack: () => void }) {
       userInitiatedConnect = false;
       lastAutoOpenedAuthURL = "";
       fallbackAuthNotice.set("");
+      meshError.set("");
+      requestSeq++;
+      void call<MeshSnapshot>("mesh.action", { action: "disconnect" })
+        .then(next => {
+          if (!disposed) applySnapshot(next);
+          void refreshStatus().catch(() => {});
+        })
+        .catch(err => {
+          if (!disposed) { haptic("reject"); meshError.set(message(err)); }
+        });
+      return Promise.resolve();
     }
     return mutate(async () => {
       const next = await call<MeshSnapshot>("mesh.action", { action });
@@ -962,7 +963,7 @@ export function MeshPage(props: { onBack: () => void }) {
               <Action testID="mesh-login" primary={!status()?.running} size="compact" label={tr("浏览器登录", "Sign in via browser")} disabled={working()} onPress={() => void openLogin()} />
             </If>
             <If when={!!status()?.running || !!snap()?.busy || !!status()?.authURL}>
-              <Action testID="mesh-disconnect" size="compact" label={status()?.running ? tr("断开", "Disconnect") : tr("取消", "Cancel")} disabled={working()} onPress={() => { haptic("impact"); void runAction("disconnect"); }} />
+              <Action testID="mesh-disconnect" size="compact" label={status()?.running ? tr("断开", "Disconnect") : tr("取消", "Cancel")} onPress={() => { haptic("impact"); void runAction("disconnect"); }} />
             </If>
           </View>
         </View>

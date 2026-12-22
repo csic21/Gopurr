@@ -1,5 +1,5 @@
 import { PressableRow } from "./ui";
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 
 import { call } from "../client";
@@ -12,6 +12,7 @@ import {
   proxyEditorData, refreshLists, saveProxyEdits, selectedGroup, showToast, status,
 } from "./store";
 import type { Subpage } from "./store";
+import { applyTransportAndTlsOptions, extractExtraNodeOptions } from "../shared/proxy-common";
 import {
   buildDeleteNodeEdits, buildResetNodeEdits, buildSaveNodeEdits,
   extractTransportSummary, FINGERPRINTS, findDefaultTargetGroups,
@@ -129,43 +130,7 @@ export function draftFromNode(node: ProxyEditorNode, editor: ProxyEditorPayload,
   const realityOpts = (opts["reality-opts"] && typeof opts["reality-opts"] === "object") ? opts["reality-opts"] as Record<string, unknown> : {};
   const alpnList = Array.isArray(opts.alpn) ? opts.alpn.map(String).join(", ") : typeof opts.alpn === "string" ? opts.alpn : "";
 
-  const extra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(opts)) {
-    if (!MANAGED_OPTION_KEYS.has(k)) extra[k] = v;
-  }
-
-  const realityExtra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(realityOpts)) {
-    if (k !== "public-key" && k !== "short-id" && k !== "support-x25519mlkem768") realityExtra[k] = v;
-  }
-  if (Object.keys(realityExtra).length) extra["reality-opts"] = realityExtra;
-
-  const wsExtra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(wsOpts)) {
-    if (k === "path") continue;
-    if (k === "headers" && v && typeof v === "object" && !Array.isArray(v)) {
-      const extraHeaders: Record<string, unknown> = {};
-      for (const [hk, hv] of Object.entries(v as Record<string, unknown>)) {
-        if (hk !== "Host" && hk !== "host") extraHeaders[hk] = hv;
-      }
-      if (Object.keys(extraHeaders).length) wsExtra.headers = extraHeaders;
-    } else {
-      wsExtra[k] = v;
-    }
-  }
-  if (Object.keys(wsExtra).length) extra["ws-opts"] = wsExtra;
-
-  const grpcExtra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(grpcOpts)) {
-    if (k !== "grpc-service-name") grpcExtra[k] = v;
-  }
-  if (Object.keys(grpcExtra).length) extra["grpc-opts"] = grpcExtra;
-
-  const h2Extra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(h2Opts)) {
-    if (k !== "path" && k !== "host") h2Extra[k] = v;
-  }
-  if (Object.keys(h2Extra).length) extra["h2-opts"] = h2Extra;
+  const extra = extractExtraNodeOptions(opts, MANAGED_OPTION_KEYS);
 
   const memberGroups = editor.groups
     .filter(g => !g.deleted && !g.missing && g.members.includes(node.name))
@@ -264,63 +229,26 @@ export function buildOptionsFromDraft(d: NodeEditorDraft, advanced: Record<strin
   }
 
   const meta = PROTOCOLS.find(item => item.id === p);
-  if (meta?.supportsTls) {
-    if (p === "trojan" || p === "hysteria2" || p === "tuic" || d.tls) {
-      if (p !== "trojan" && p !== "hysteria2" && p !== "tuic") opts.tls = true;
-      const sni = d.sni.trim();
-      if (sni) {
-        if (p === "trojan" || p === "hysteria2" || p === "tuic") opts.sni = sni;
-        else opts.servername = sni;
-      }
-      if (d.fingerprint.trim()) opts["client-fingerprint"] = d.fingerprint.trim();
-      if (d.skipCertVerify) opts["skip-cert-verify"] = true;
-      if (d.alpn.trim()) opts.alpn = d.alpn.split(",").map(s => s.trim()).filter(Boolean);
-      if (p === "vless") {
-        const extraReality = (opts["reality-opts"] && typeof opts["reality-opts"] === "object" && !Array.isArray(opts["reality-opts"]))
-          ? { ...(opts["reality-opts"] as Record<string, unknown>) }
-          : {};
-        if (d.realityPublicKey.trim() || d.realityShortId.trim() || d.realitySupportX25519Mlkem768 || Object.keys(extraReality).length) {
-          const r: Record<string, unknown> = { ...extraReality };
-          if (d.realityPublicKey.trim()) r["public-key"] = d.realityPublicKey.trim();
-          if (d.realityShortId.trim()) r["short-id"] = d.realityShortId.trim();
-          if (d.realitySupportX25519Mlkem768) r["support-x25519mlkem768"] = true;
-          if (Object.keys(r).length) opts["reality-opts"] = r;
-        }
-      }
-    }
-  }
-
-  if (meta?.supportsTransport && d.network && d.network !== "tcp") {
-    opts.network = d.network;
-    if (d.network === "ws" || d.network === "httpupgrade") {
-      const extraWs = (opts["ws-opts"] && typeof opts["ws-opts"] === "object" && !Array.isArray(opts["ws-opts"]))
-        ? { ...(opts["ws-opts"] as Record<string, unknown>) }
-        : {};
-      const extraHeaders = (extraWs.headers && typeof extraWs.headers === "object" && !Array.isArray(extraWs.headers))
-        ? { ...(extraWs.headers as Record<string, unknown>) }
-        : {};
-      const wsOpts: Record<string, unknown> = { ...extraWs };
-      if (d.wsPath.trim()) wsOpts.path = d.wsPath.trim();
-      if (d.wsHost.trim()) wsOpts.headers = { ...extraHeaders, Host: d.wsHost.trim() };
-      else if (Object.keys(extraHeaders).length) wsOpts.headers = extraHeaders;
-      if (Object.keys(wsOpts).length) opts["ws-opts"] = wsOpts;
-    } else if (d.network === "grpc") {
-      const extraGrpc = (opts["grpc-opts"] && typeof opts["grpc-opts"] === "object" && !Array.isArray(opts["grpc-opts"]))
-        ? { ...(opts["grpc-opts"] as Record<string, unknown>) }
-        : {};
-      const grpcOpts: Record<string, unknown> = { ...extraGrpc };
-      if (d.grpcServiceName.trim()) grpcOpts["grpc-service-name"] = d.grpcServiceName.trim();
-      if (Object.keys(grpcOpts).length) opts["grpc-opts"] = grpcOpts;
-    } else if (d.network === "h2") {
-      const extraH2 = (opts["h2-opts"] && typeof opts["h2-opts"] === "object" && !Array.isArray(opts["h2-opts"]))
-        ? { ...(opts["h2-opts"] as Record<string, unknown>) }
-        : {};
-      const h2Opts: Record<string, unknown> = { ...extraH2 };
-      if (d.wsPath.trim()) h2Opts.path = d.wsPath.trim();
-      if (d.wsHost.trim()) h2Opts.host = d.wsHost.split(",").map(s => s.trim()).filter(Boolean);
-      if (Object.keys(h2Opts).length) opts["h2-opts"] = h2Opts;
-    }
-  }
+  applyTransportAndTlsOptions(opts, {
+    type: p,
+    tls: d.tls,
+    sni: d.sni,
+    fingerprint: d.fingerprint,
+    alpn: d.alpn,
+    skipCertVerify: d.skipCertVerify,
+    realityPublicKey: d.realityPublicKey,
+    realityShortId: d.realityShortId,
+    realitySupportX25519Mlkem768: d.realitySupportX25519Mlkem768,
+    network: d.network,
+    wsPath: d.wsPath,
+    wsHost: d.wsHost,
+    grpcServiceName: d.grpcServiceName,
+    h2Path: d.wsPath,
+    h2Host: d.wsHost,
+    allowTls: !!meta?.supportsTls,
+    allowTransport: !!meta?.supportsTransport,
+    deleteDisabledTls: false,
+  });
 
   return opts;
 }
@@ -407,12 +335,13 @@ export function NodeEditorBody(props: {
   const canDelete = () => !!node() && (!node()!.source || !!editor()?.isPureLocal);
 
   const protoMeta = () => PROTOCOLS.find(p => p.id === draft().protocol) ?? PROTOCOLS[0];
-  const parsedYaml = () => parseAdvancedYaml(draft().advancedYaml);
-  const transportSummary = () => {
+  const parsedYaml = computed(() => parseAdvancedYaml(draft().advancedYaml));
+  const transportSummary = computed(() => {
     const d = draft();
-    const yamlObj = parsedYaml().ok ? (parsedYaml() as { ok: true; value: Record<string, unknown> }).value : {};
+    const parsed = parsedYaml();
+    const yamlObj = parsed.ok ? parsed.value : {};
     return extractTransportSummary(buildOptionsFromDraft(d, yamlObj), d.protocol);
-  };
+  });
 
   const activeGroups = () => (editor()?.groups ?? []).filter(g => !g.deleted && !g.missing);
 

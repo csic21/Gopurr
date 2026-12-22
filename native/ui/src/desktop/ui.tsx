@@ -82,7 +82,6 @@ export function Label(p: { text: string; muted?: boolean; faint?: boolean; size?
  */
 export function Action(p: { label: string; onPress: () => void; primary?: boolean; danger?: boolean; quiet?: boolean; disabled?: boolean; testID?: string; bold?: boolean; icon?: string; size?: "regular" | "small" }) {
   const filled = () => !!p.primary, plain = () => !filled() && (p.quiet || p.danger);
-  const dark = () => colorScheme() === "dark";
   const fill = () => accentFill();
   const fg = () => filled() ? fill().fg : p.danger ? colors().danger : colors().text;
   const height = p.size === "small" ? 26 : CONTROL_HEIGHT;
@@ -189,7 +188,6 @@ export function switchThumbTransform(checked: boolean): string {
 
 export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean; testID?: string; showLabel?: boolean }) {
   const duration = reduceMotion() ? 0 : 240;
-  const dark = () => colorScheme() === "dark";
   const checkedBg = () => accentFill().bg;
   return <Row><If when={!!p.label && p.showLabel !== false}><Label text={p.label ?? ""} /></If>
     <Switch testID={p.testID} checked={p.checked} disabled={p.disabled} accessibilityLabel={p.label} onChange={({ checked }) => p.onChange(checked)} style={{ width: 36, height: 20, opacity: p.disabled ? 0.38 : 1 }}
@@ -202,7 +200,6 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
  * indicator moves natively; text and press targets stay fixed.
  */
 export function Tabs(p: { items: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean; testIDPrefix?: string; fit?: boolean }) {
-  const dark = () => colorScheme() === "dark";
   // fit: full-width equal segments (page-level tab bars) so uneven label
   // widths do not crowd or strand the selected pill. Hugging tabs keep a
   // minimum width and fixed line box so short labels (rule/global/direct)

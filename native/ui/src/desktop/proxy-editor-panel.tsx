@@ -1,4 +1,4 @@
-import { colorScheme, computed, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
+import { cleanup, colorScheme, computed, effect, List, Scroll, signal, Text, View, windowSize } from "nsh";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 import {
@@ -8,9 +8,21 @@ import {
 } from "./ui";
 import {
   FINGERPRINTS, PROTOCOLS, SS_CIPHERS, TRANSPORTS, VMESS_CIPHERS,
-  buildNodeValue, extractNodeForm, mergeDiff, transportSummary,
+  buildNodeValue, extractNodeForm, transportSummary,
   type StructuredNodeForm,
 } from "./proxy-helpers";
+import {
+  buildBatchAddNodesEdits,
+  buildDeleteGroupEdits,
+  buildDeleteNodeEdits,
+  buildResetGroupEdits,
+  buildResetNodeEdits,
+  buildSaveGroupEdits,
+  buildSaveNodeEdits,
+  cloneEdits,
+  groupsContainingNode,
+  upsertGroupMembership,
+} from "../shared/proxy-edits";
 import type { PageProps } from "./types";
 
 const MOTION = { transitionProperty: "background-color, border-color, color", transitionDuration: 140, transitionTimingFunction: "ease-out" } as const;
@@ -29,24 +41,7 @@ export interface ProxyEditorModel {
   providerNodes?: { provider: string; name: string; type: string }[];
 }
 
-export function cloneEdits(edits: any): { nodes: any[]; groups: any[] } {
-  return {
-    nodes: JSON.parse(JSON.stringify(edits?.nodes ?? [])),
-    groups: JSON.parse(JSON.stringify(edits?.groups ?? [])),
-  };
-}
-
-/** Determine which groups currently include a node name (from editor model). */
-export function groupsContainingNode(model: ProxyEditorModel | null, nodeName: string): string[] {
-  if (!model || !nodeName) return [];
-  const out: string[] = [];
-  for (const g of model.groups ?? []) {
-    if (g.deleted) continue;
-    const members: string[] = g.members ?? [];
-    if (members.includes(nodeName)) out.push(g.name);
-  }
-  return out;
-}
+export { cloneEdits, groupsContainingNode };
 
 /** Update group membership in edits cleanly using AppendMembers when following subscription. */
 export function updateGroupMembershipsInEdits(
@@ -59,66 +54,11 @@ export function updateGroupMembershipsInEdits(
   const effectiveOld = oldNodeName || nodeName;
   for (const g of model.groups ?? []) {
     if (g.deleted) continue;
-    const gKey = g.source || g.name;
     const want = targetGroupNames.has(g.name);
-    const currentMembers: string[] = g.members ?? [];
-    const inherited: string[] = g.inheritedMembers ?? (g.source ? (g.base?.members ?? []) : []);
-    const currentlyHas = currentMembers.includes(effectiveOld) || currentMembers.includes(nodeName);
+    const members: string[] = g.members ?? [];
+    const currentlyHas = members.includes(effectiveOld) || members.includes(nodeName);
     if (want === currentlyHas && (effectiveOld === nodeName || !currentlyHas)) continue;
-
-    let idx = edits.groups.findIndex((e: any) => (g.source ? e.source === g.source : e.name === g.name));
-    let entry: any = idx >= 0 ? { ...edits.groups[idx] } : { source: g.source ?? "" };
-    if (!g.source) {
-      entry.name = entry.name ?? g.name;
-      entry.type = entry.type ?? g.type;
-    }
-
-    const isExplicit = Boolean(g.explicitMembers || g.explicit || entry.members != null || !g.source);
-    if (want) {
-      if (isExplicit) {
-        const list = [...(entry.members ?? currentMembers)];
-        const oldIdx = list.indexOf(effectiveOld);
-        if (oldIdx >= 0) list[oldIdx] = nodeName;
-        else if (!list.includes(nodeName)) list.push(nodeName);
-        entry.members = list;
-        delete entry.appendMembers;
-      } else {
-        // Subscription group following upstream: use AppendMembers!
-        const app: string[] = [...(entry.appendMembers ?? g.appendMembers ?? [])];
-        if (!inherited.includes(nodeName) && !app.includes(nodeName)) {
-          app.push(nodeName);
-        }
-        entry.appendMembers = app;
-      }
-    } else {
-      if (isExplicit) {
-        const list = [...(entry.members ?? currentMembers)].filter((m) => m !== effectiveOld && m !== nodeName);
-        if (list.length > 0) entry.members = list;
-      } else {
-        const app: string[] = [...(entry.appendMembers ?? g.appendMembers ?? [])].filter((m) => m !== effectiveOld && m !== nodeName);
-        if (inherited.includes(effectiveOld) || inherited.includes(nodeName)) {
-          // Removing an inherited member requires explicit list
-          const list = currentMembers.filter((m) => m !== effectiveOld && m !== nodeName);
-          if (list.length > 0) {
-            entry.members = list;
-            delete entry.appendMembers;
-          }
-        } else {
-          if (app.length) entry.appendMembers = app;
-          else delete entry.appendMembers;
-        }
-      }
-    }
-
-    const hasMeaningfulChange = Boolean(
-      !g.source || entry.name != null || entry.type != null || entry.members != null || (entry.appendMembers && entry.appendMembers.length > 0) || entry.delete,
-    );
-    if (idx >= 0) {
-      if (hasMeaningfulChange) edits.groups[idx] = entry;
-      else edits.groups.splice(idx, 1);
-    } else if (hasMeaningfulChange) {
-      edits.groups.push(entry);
-    }
+    upsertGroupMembership(edits, g, nodeName, oldNodeName, want, model.isPureLocal);
   }
 }
 
@@ -130,48 +70,14 @@ export function buildNodeSaveEdits(
   selectedGroups: Set<string>,
 ): { edits: { nodes: any[]; groups: any[] }; savedName: string } {
   const value = buildNodeValue(form);
-  const edits = cloneEdits(model.edits);
-  const isNew = !row || (!row.source && !row.localId);
-  const isLocal = !row?.source;
-  const localId = row?.localId || (isLocal ? `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` : "");
-  const base = row?.base ?? {};
-  const prevIdx = edits.nodes.findIndex((v: any) => (localId ? v.localId === localId : v.source === row.source));
-  const previous = prevIdx >= 0 ? edits.nodes[prevIdx] : null;
-  const aliases = [
-    ...new Set([
-      ...(previous?.aliases ?? []),
-      ...(row?.source && row.name !== row.source && row.name !== value.name ? [row.name] : []),
-    ]),
-  ];
-
-  const entry: any = {
-    source: row?.source ?? "",
-    ...(localId ? { localId } : {}),
-    ...(aliases.length ? { aliases } : {}),
-  };
-
-  if (isLocal) {
-    entry.name = value.name;
-    entry.server = value.server;
-    entry.port = value.port;
-    entry.options = value.options;
-  } else {
-    for (const key of ["name", "server", "port", "options"] as const) {
-      const diff = mergeDiff(base[key], (value as any)[key]);
-      if (diff !== undefined) entry[key] = diff;
-    }
-  }
-
-  const unchanged = !isLocal && entry.name === undefined && entry.server === undefined && entry.port === undefined && entry.options === undefined;
-  if (prevIdx >= 0) {
-    if (unchanged) edits.nodes.splice(prevIdx, 1);
-    else edits.nodes[prevIdx] = entry;
-  } else if (!unchanged || isNew) {
-    edits.nodes.push(entry);
-  }
-
-  updateGroupMembershipsInEdits(model, edits, value.name, row?.name ?? "", selectedGroups);
-  return { edits, savedName: value.name };
+  return buildSaveNodeEdits(model, {
+    editingNode: row ?? null,
+    name: value.name,
+    server: value.server,
+    port: value.port,
+    options: value.options,
+    targetGroups: [...selectedGroups],
+  });
 }
 
 /** Build updated ProxyEdits for appending one or more parsed/local nodes into target groups. */
@@ -180,36 +86,7 @@ export function buildAppendNodesEdits(
   nodes: { name: string; type?: string; server: string; port: number; options?: Record<string, any> }[],
   targetGroups: string[],
 ): { edits: { nodes: any[]; groups: any[] }; addedNames: string[] } {
-  const edits = cloneEdits(model.edits);
-  const existingNames = new Set<string>((model.nodes ?? []).map((n: any) => n.name));
-  const addedNames: string[] = [];
-
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    let candidate = (n.name || `${n.type || "proxy"}-${n.server}`).trim();
-    if (existingNames.has(candidate)) {
-      let suffix = 2;
-      while (existingNames.has(`${candidate} (${suffix})`)) suffix++;
-      candidate = `${candidate} (${suffix})`;
-    }
-    existingNames.add(candidate);
-    addedNames.push(candidate);
-    const opts = { ...(n.options ?? {}), type: (n.options?.type ?? n.type ?? "vless") };
-    edits.nodes.push({
-      source: "",
-      localId: `local-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-      name: candidate,
-      server: n.server,
-      port: n.port,
-      options: opts,
-    });
-  }
-
-  const targetSet = new Set(targetGroups);
-  for (const name of addedNames) {
-    updateGroupMembershipsInEdits(model, edits, name, "", targetSet);
-  }
-  return { edits, addedNames };
+  return buildBatchAddNodesEdits(model, nodes, targetGroups);
 }
 
 /** Build updated ProxyEdits for deleting a local/pure-local node, scrubbing group references. */
@@ -217,48 +94,12 @@ export function buildNodeDeleteEdits(
   model: ProxyEditorModel,
   row: any,
 ): { edits: { nodes: any[]; groups: any[] }; error?: string } {
-  const edits = cloneEdits(model.edits);
-  const nodeName = row.name;
-
-  // Pre-check empty group constraint
-  for (const g of model.groups ?? []) {
-    if (g.deleted) continue;
-    const members: string[] = g.members ?? [];
-    if (members.includes(nodeName) && members.filter((m) => m !== nodeName).length === 0) {
-      return {
-        edits,
-        error: tr(
-          `无法删除“${nodeName}”：它是策略组“${g.name}”的唯一成员，请先向该策略组添加其他成员。`,
-          `Cannot delete “${nodeName}”: it is the only member of group “${g.name}”. Add another member first.`,
-        ),
-      };
-    }
-  }
-
-  if (row.source && model.isPureLocal) {
-    edits.nodes = edits.nodes.filter((v: any) => v.source !== row.source);
-    edits.nodes.push({ source: row.source, delete: true });
-  } else {
-    edits.nodes = edits.nodes.filter((v: any) => (row.localId ? v.localId !== row.localId : v.source !== row.source));
-  }
-
-  // Clean references from group edits
-  for (let i = edits.groups.length - 1; i >= 0; i--) {
-    const g = edits.groups[i];
-    if (Array.isArray(g.members)) g.members = g.members.filter((m: string) => m !== nodeName);
-    if (Array.isArray(g.appendMembers)) {
-      g.appendMembers = g.appendMembers.filter((m: string) => m !== nodeName);
-      if (!g.appendMembers.length) delete g.appendMembers;
-    }
-  }
-  return { edits };
+  return buildDeleteNodeEdits(model, row);
 }
 
 /** Build updated ProxyEdits for restoring a modified subscription node (or removing an orphan edit). */
 export function buildNodeRestoreEdits(model: ProxyEditorModel, row: any): { nodes: any[]; groups: any[] } {
-  const edits = cloneEdits(model.edits);
-  edits.nodes = edits.nodes.filter((v: any) => (row.localId ? v.localId !== row.localId : v.source !== row.source));
-  return edits;
+  return buildResetNodeEdits(model, row);
 }
 
 export interface GroupFormState {
@@ -291,68 +132,23 @@ export function buildGroupSaveEdits(
   row: any,
   form: GroupFormState,
 ): { edits: { nodes: any[]; groups: any[] }; savedName: string } {
-  const trimmedName = form.name.trim();
-  if (!trimmedName) throw new Error(tr("请填写策略组名称", "Policy group name is required"));
-  const effectiveMembers = form.explicitMembers ? form.members : [...form.inheritedMembers, ...form.appendMembers];
-  if (effectiveMembers.length === 0) {
-    throw new Error(tr("策略组至少需要一个成员", "A policy group must contain at least one member"));
-  }
-  const edits = cloneEdits(model.edits);
-  const isLocal = !row?.source;
-  const base = row?.base ?? {};
-  const prevIdx = edits.groups.findIndex((v: any) => (row?.source ? v.source === row.source : v.name === row?.name));
-  const previous = prevIdx >= 0 ? edits.groups[prevIdx] : null;
-  const aliases = [
-    ...new Set([
-      ...(previous?.aliases ?? []),
-      ...(row?.source && row.name !== row.source && row.name !== trimmedName ? [row.name] : []),
-    ]),
-  ];
-
-  const entry: any = {
-    source: row?.source ?? "",
-    ...(aliases.length ? { aliases } : {}),
-  };
-
-  if (isLocal) {
-    entry.name = trimmedName;
-    entry.type = form.type || "select";
-    entry.members = [...form.members];
-  } else {
-    if (trimmedName !== base.name) entry.name = trimmedName;
-    if ((form.type || "select") !== String(base.type ?? "select").toLowerCase()) entry.type = form.type || "select";
-    if (form.explicitMembers) {
-      if (JSON.stringify(form.members) !== JSON.stringify(base.members ?? [])) {
-        entry.members = [...form.members];
-      }
-    } else if (form.appendMembers.length > 0) {
-      entry.appendMembers = [...form.appendMembers];
-    }
-  }
-
-  const unchanged = !isLocal && entry.name === undefined && entry.type === undefined && entry.members === undefined && entry.appendMembers === undefined;
-  if (prevIdx >= 0) {
-    if (unchanged) edits.groups.splice(prevIdx, 1);
-    else edits.groups[prevIdx] = entry;
-  } else if (!unchanged) {
-    edits.groups.push(entry);
-  }
-  return { edits, savedName: trimmedName };
+  return buildSaveGroupEdits(model, {
+    editingGroup: row ?? null,
+    name: form.name,
+    type: form.type,
+    explicitMode: form.explicitMembers,
+    members: form.members,
+    appendMembers: form.appendMembers,
+    inheritedMembers: form.inheritedMembers,
+  });
 }
 
 export function buildGroupDeleteEdits(model: ProxyEditorModel, row: any): { nodes: any[]; groups: any[] } {
-  const edits = cloneEdits(model.edits);
-  edits.groups = edits.groups.filter((v: any) => (row.source ? v.source !== row.source : v.name !== row.name));
-  if (row.source) {
-    edits.groups.push({ source: row.source, delete: true });
-  }
-  return edits;
+  return buildDeleteGroupEdits(model, row);
 }
 
 export function buildGroupRestoreEdits(model: ProxyEditorModel, row: any): { nodes: any[]; groups: any[] } {
-  const edits = cloneEdits(model.edits);
-  edits.groups = edits.groups.filter((v: any) => (row.source ? v.source !== row.source : v.name !== row.name));
-  return edits;
+  return buildResetGroupEdits(model, row);
 }
 
 /** Structured Node Editor fields (zero raw JSON!). */
@@ -824,6 +620,7 @@ export function QuickAddNodeModal(p: {
 
   let parseTimer: any = null;
   let parseSeq = 0;
+  cleanup(() => { parseSeq++; clearTimeout(parseTimer); });
 
   effect(() => {
     if (!p.open) return;
@@ -1058,24 +855,37 @@ export function ProfileProxyManagerModal(p: {
   const err = signal("");
   const editingNode = signal<any | null>(null);
   const nodeForm = signal<StructuredNodeForm>(extractNodeForm({}));
+  const nodeBase = signal("");
   const nodeGroups = signal<Set<string>>(new Set());
+  const nodeGroupsBase = signal("");
   const editingGroup = signal<any | null>(null);
   const groupForm = signal<GroupFormState>(extractGroupForm({}));
-  const dirty = signal(false);
+  const groupBase = signal("");
+  const dirty = computed(() => {
+    if (editingNode()) {
+      return JSON.stringify(nodeForm()) !== nodeBase() || JSON.stringify([...nodeGroups()].sort()) !== nodeGroupsBase();
+    }
+    if (editingGroup()) {
+      return JSON.stringify(groupForm()) !== groupBase();
+    }
+    return false;
+  });
 
+  let loadSeq = 0;
+  cleanup(() => { loadSeq++; });
   const load = async (id: string) => {
+    const seq = ++loadSeq;
     loading.set(true);
     err.set("");
     editingNode.set(null);
     editingGroup.set(null);
-    dirty.set(false);
     try {
       const res = await p.page.call<ProxyEditorModel>("desktop.proxies.editor", { id });
-      model.set(res);
+      if (seq === loadSeq) model.set(res);
     } catch (e) {
-      err.set(e instanceof Error ? e.message : String(e));
+      if (seq === loadSeq) err.set(e instanceof Error ? e.message : String(e));
     } finally {
-      loading.set(false);
+      if (seq === loadSeq) loading.set(false);
     }
   };
 
@@ -1087,30 +897,37 @@ export function ProfileProxyManagerModal(p: {
   });
 
   const startEditNode = (row: any) => {
+    const form = extractNodeForm(row);
+    const gs = new Set(groupsContainingNode(model(), row.name));
     editingGroup.set(null);
     editingNode.set(row);
-    nodeForm.set(extractNodeForm(row));
-    nodeGroups.set(new Set(groupsContainingNode(model(), row.name)));
-    dirty.set(false);
+    nodeForm.set(form);
+    nodeBase.set(JSON.stringify(form));
+    nodeGroups.set(gs);
+    nodeGroupsBase.set(JSON.stringify([...gs].sort()));
     err.set("");
   };
 
   const startNewNode = () => {
     const m = model();
     const defGroup = m?.groups?.find((g: any) => ["select", "selector"].includes(String(g.type).toLowerCase()))?.name;
+    const form = extractNodeForm({ type: "vless", port: 443 });
+    const gs = new Set(defGroup ? [defGroup] : []);
     editingGroup.set(null);
     editingNode.set({ source: "", localId: "", name: "", type: "vless", server: "", port: 443, options: { type: "vless" } });
-    nodeForm.set(extractNodeForm({ type: "vless", port: 443 }));
-    nodeGroups.set(new Set(defGroup ? [defGroup] : []));
-    dirty.set(false);
+    nodeForm.set(form);
+    nodeBase.set("");
+    nodeGroups.set(gs);
+    nodeGroupsBase.set(JSON.stringify([...gs].sort()));
     err.set("");
   };
 
   const startEditGroup = (row: any) => {
+    const form = extractGroupForm(row);
     editingNode.set(null);
     editingGroup.set(row);
-    groupForm.set(extractGroupForm(row));
-    dirty.set(false);
+    groupForm.set(form);
+    groupBase.set(JSON.stringify(form));
     err.set("");
   };
 
@@ -1218,7 +1035,7 @@ export function ProfileProxyManagerModal(p: {
     error={err()}
     footer={() => <Row justify="space-between" gap={8}>
       <If when={inDetail()}>
-        <Action quiet label={tr("← 返回列表", "← Back to list")} onPress={() => { editingNode.set(null); editingGroup.set(null); dirty.set(false); err.set(""); }} />
+        <Action quiet label={tr("← 返回列表", "← Back to list")} onPress={() => { editingNode.set(null); editingGroup.set(null); err.set(""); }} />
       </If>
       <If when={!inDetail()}><View style={{ flex: 1 }} /></If>
       <Row gap={8}>
@@ -1299,14 +1116,13 @@ export function ProfileProxyManagerModal(p: {
     <If when={!!editingNode()}>
       <NodeEditorFields
         form={nodeForm}
-        setForm={(next) => { nodeForm.set(next); dirty.set(true); }}
+        setForm={(next) => nodeForm.set(next)}
         groups={model()?.groups ?? []}
         selectedGroups={nodeGroups}
         onToggleGroup={(name, checked) => {
           const next = new Set(nodeGroups());
           if (checked) next.add(name); else next.delete(name);
           nodeGroups.set(next);
-          dirty.set(true);
         }}
         showSubscriptionHint={model()?.profileKind === "url"}
       />
@@ -1316,7 +1132,7 @@ export function ProfileProxyManagerModal(p: {
       <GroupEditorFields
         row={editingGroup()}
         form={groupForm}
-        setForm={(next) => { groupForm.set(next); dirty.set(true); }}
+        setForm={(next) => groupForm.set(next)}
         available={availableMembers()}
         inModal={true}
       />

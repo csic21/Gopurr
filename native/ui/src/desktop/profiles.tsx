@@ -1,5 +1,5 @@
 import { PressableRow } from "./ui";
-import { colorScheme, effect, Scroll, Text, View, signal, windowSize } from "nsh";
+import { cleanup, colorScheme, computed, effect, List, Scroll, Text, View, signal, windowSize } from "nsh";
 
 import { colors } from "../theme";
 import { tr } from "../i18n";
@@ -109,12 +109,12 @@ export function ProfilesPage(p: PageProps) {
 
   watchDesktopDraft("profiles", () => isAddingDirty() || isEditingDirty() || isAggDirty());
 
-  const rows = () => p.snapshot().profiles ?? [];
-  const activeRows = () => rows().filter((v: any) => !!v.active);
-  const otherRows = () => rows().filter((v: any) => !v.active);
+  const rows = computed<any[]>(() => p.snapshot().profiles ?? []);
+  const activeRows = computed<any[]>(() => rows().filter((v: any) => !!v.active));
+  const otherRows = computed<any[]>(() => rows().filter((v: any) => !v.active));
   const activeProfile = () => activeRows()[0] ?? null;
-  const nonAggregateRows = () => rows().filter((v: any) => v.id !== aggId() && v.kind !== "aggregate");
-  const hasUrlProfiles = () => rows().some((v: any) => v.kind === "url");
+  const nonAggregateRows = computed<any[]>(() => rows().filter((v: any) => v.id !== aggId() && v.kind !== "aggregate"));
+  const hasUrlProfiles = computed(() => rows().some((v: any) => v.kind === "url"));
   const globalAutoHours = () => Number(p.snapshot().prefs?.autoUpdateHours ?? 0);
 
   const compact = () => windowSize().height < 660;
@@ -124,9 +124,16 @@ export function ProfilesPage(p: PageProps) {
   const gap = () => compact() ? 12 : 16;
   const dark = () => colorScheme() === "dark";
 
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let noticeToken = 0;
   const showNotice = (msg: string) => {
+    if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+    const token = ++noticeToken;
     pageNotice.set(msg);
-    setTimeout(() => { if (pageNotice() === msg) pageNotice.set(""); }, 4500);
+    noticeTimer = setTimeout(() => {
+      noticeTimer = undefined;
+      if (token === noticeToken && pageNotice() === msg) pageNotice.set("");
+    }, 4500);
   };
 
   const resetModals = () => {
@@ -325,8 +332,11 @@ export function ProfilesPage(p: PageProps) {
   };
 
   // Profile Settings open & auto-update preset wiring
+  let editLoadSeq = 0;
   const editProfile = (id: string) => void p.run("edit-load", async () => {
+    const seq = ++editLoadSeq;
     const v = await p.call("desktop.profiles.get", { id });
+    if (seq !== editLoadSeq) return;
     if (v.aggregate) { openAgg(v); return; }
     draft.set({ ...v });
     content.set(v.content ?? "");
@@ -374,15 +384,31 @@ export function ProfilesPage(p: PageProps) {
     if (res?.path) showNotice(tr("配置已导出", "Configuration exported"));
   });
 
+  let yamlPreviewSeq = 0;
+  cleanup(() => {
+    parseSeq++;
+    aggPreviewSeq++;
+    editLoadSeq++;
+    yamlPreviewSeq++;
+    noticeToken++;
+    clearTimeout(parseTimer);
+    clearTimeout(aggPreviewTimer);
+    if (noticeTimer !== undefined) { clearTimeout(noticeTimer); noticeTimer = undefined; }
+  });
   const toggleConfigYaml = () => {
     if (showConfigYaml()) {
+      yamlPreviewSeq++;
       showConfigYaml.set(false);
       return;
     }
+    const targetId = draft().id;
+    const seq = ++yamlPreviewSeq;
     showConfigYaml.set(true);
     void p.run("profile-export-preview", async () => {
-      const exported = await fetchProfileExport(draft().id);
-      exportPreviewYaml.set(exported.content ?? "");
+      const exported = await fetchProfileExport(targetId);
+      if (seq === yamlPreviewSeq && draft().id === targetId && showConfigYaml()) {
+        exportPreviewYaml.set(exported.content ?? "");
+      }
     });
   };
 
@@ -402,7 +428,6 @@ export function ProfilesPage(p: PageProps) {
           await p.call("desktop.profiles.edit", { profile: { ...full, useProxy: true } });
         }
         await p.call("desktop.profiles.update", { id: item.id });
-        await p.refresh();
         const after = (p.snapshot().profiles ?? []).find((x: any) => x.id === item.id);
         const afterCount = Number(after?.nodeCount ?? beforeCount);
         const delta = afterCount - beforeCount;
@@ -792,21 +817,25 @@ export function ProfilesPage(p: PageProps) {
           </View>
         </If>
 
-        <View style={{ maxHeight: 150, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
-          <Scroll style={{ maxHeight: 150 }}>
-            <Each of={parsedImportNodes()}>{(node, idx) => <View style={{ borderBottomWidth: 1, borderColor: colors().grid }}>
-              <CheckRow
-                checked={parseSelected().has(idx())}
-                onChange={() => {
-                  const next = new Set(parseSelected());
-                  if (next.has(idx())) next.delete(idx()); else next.add(idx());
-                  parseSelected.set(next);
-                }}
-                label={node().name || `${node().type}-${node().server}`}
-                subtitle={`${String(node().type ?? "").toUpperCase()} · ${node().server}:${node().port}`}
-              />
-            </View>}</Each>
-          </Scroll>
+        <View style={{ height: Math.min(150, parsedImportNodes().length * 52), borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
+          <List
+            each={parsedImportNodes()}
+            keyExtractor={(node: any, idx: number) => `${idx}-${node.name ?? ""}-${node.server ?? ""}`}
+            estimatedItemSize={52}
+            style={{ flex: 1 }}
+            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+          >
+            {(node, idx) => <CheckRow
+              checked={parseSelected().has(idx())}
+              onChange={() => {
+                const next = new Set(parseSelected());
+                if (next.has(idx())) next.delete(idx()); else next.add(idx());
+                parseSelected.set(next);
+              }}
+              label={node().name || `${node().type}-${node().server}`}
+              subtitle={`${String(node().type ?? "").toUpperCase()} · ${node().server}:${node().port}`}
+            />}
+          </List>
         </View>
 
         <If when={importFailures().length > 0}>
@@ -868,7 +897,7 @@ export function ProfilesPage(p: PageProps) {
       footer={() => <Row justify="space-between" gap={8}>
         <Row gap={6}>
           <If when={draft().kind === "url" && !!draft().url}>
-            <Action quiet icon="copy" label={tr("复制链接", "Copy URL")} onPress={() => void nativeCall("desktop.clipboard.write", { text: draft().url }).then(() => showNotice(tr("已复制订阅链接", "Subscription URL copied")))} />
+            <Action quiet icon="copy" label={tr("复制链接", "Copy URL")} onPress={() => void nativeCall("desktop.clipboard.write", { text: draft().url }).then(() => showNotice(tr("已复制订阅链接", "Subscription URL copied"))).catch((e) => localError.set(e instanceof Error ? e.message : String(e)))} />
           </If>
           <Action quiet label={showConfigYaml() ? tr("隐藏配置", "Hide YAML") : tr("查看导出内容", "View export")} onPress={toggleConfigYaml} />
           <Action quiet icon="download" testID="export-profile-settings" label={tr("导出 YAML…", "Export YAML…")} disabled={!!p.busy()} onPress={() => exportProfile(draft())} />
@@ -1013,12 +1042,17 @@ export function ProfilesPage(p: PageProps) {
           <Label text={tr("勾选至少一个来源即可实时预览合并结果。", "Select at least one source to preview matched nodes live.")} faint size={11.5} />
         </If>
         <If when={!!aggPreview() && aggPreview()!.names.length > 0}>
-          <View style={{ maxHeight: 116, borderRadius: 8, borderWidth: 1, borderColor: colors().grid, backgroundColor: colors().surface, overflow: "hidden" }}>
-            <Scroll style={{ maxHeight: 116 }} contentStyle={{ paddingHorizontal: 10, paddingVertical: 6, gap: 3 }}>
-              <Each of={aggPreview()!.names}>{(n) => <Label text={n()} size={11.5} lines={1} tooltip={n()} />}</Each>
-              <If when={aggPreview()!.truncated}><Label text={tr("仅展示前 200 条预览…", "Showing first 200 preview items…")} faint size={11} /></If>
-            </Scroll>
+          <View style={{ height: Math.min(116, aggPreview()!.names.length * 22 + 12), borderRadius: 8, borderWidth: 1, borderColor: colors().grid, backgroundColor: colors().surface, overflow: "hidden" }}>
+            <List
+              each={aggPreview()!.names}
+              keyExtractor={(n: string, idx: number) => `${idx}-${n}`}
+              estimatedItemSize={22}
+              style={{ flex: 1 }}
+            >
+              {(n) => <View style={{ paddingHorizontal: 10, minHeight: 22, justifyContent: "center" }}><Label text={n()} size={11.5} lines={1} tooltip={n()} /></View>}
+            </List>
           </View>
+          <If when={aggPreview()!.truncated}><Label text={tr("仅展示前 200 条预览…", "Showing first 200 preview items…")} faint size={11} /></If>
         </If>
         <Label text={tr("聚合仅读取各来源的基底缓存，不含订阅内局部修改。", "Aggregation reads each source's cached base config and excludes per-profile local edits.")} faint size={10.5} />
       </View>

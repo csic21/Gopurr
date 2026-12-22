@@ -77,19 +77,10 @@ export function elevation(kind: "surface" | "popover" = "surface"): BoxShadowLay
 
 export function bytes(value: number, rate = false): string { return foundationBytes(value, rate); }
 
+import { fmtExpiryCountdown, fmtRelativeTime } from "../shared/proxy-common";
+
 export function formatUpdated(iso?: string): string {
-  if (!iso) return "";
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts) || ts <= 0) return "";
-  const diffMin = Math.floor((Date.now() - ts) / 60000);
-  if (diffMin >= 0 && diffMin < 1) return tr("刚刚更新", "Updated just now");
-  if (diffMin >= 1 && diffMin < 60) return tr(`${diffMin} 分钟前更新`, `Updated ${diffMin}m ago`);
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr >= 1 && diffHr < 24) return tr(`${diffHr} 小时前更新`, `Updated ${diffHr}h ago`);
-  const d = new Date(ts);
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return tr(`更新于 ${mm}-${dd}`, `Updated ${mm}-${dd}`);
+  return fmtRelativeTime(iso, "");
 }
 
 export function hasQuotaInfo(info?: ProfileInfo | null): boolean {
@@ -104,21 +95,9 @@ export function quotaPercent(info?: ProfileInfo | null): number {
 }
 
 export function formatExpiry(expireUnixSec?: number): { label: string; expired: boolean; soon: boolean } | null {
-  if (!expireUnixSec || expireUnixSec <= 0) return null;
-  const ms = expireUnixSec * 1000;
-  const now = Date.now();
-  const d = new Date(ms);
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const diffDays = Math.ceil((ms - now) / 86400000);
-  if (diffDays <= 0) {
-    return { label: tr(`已过期 (${mm}-${dd})`, `Expired (${mm}-${dd})`), expired: true, soon: false };
-  }
-  return {
-    label: tr(`剩余 ${diffDays} 天 · ${mm}-${dd} 到期`, `${diffDays}d left · ${mm}-${dd}`),
-    expired: false,
-    soon: diffDays <= 7,
-  };
+  const res = fmtExpiryCountdown(expireUnixSec);
+  if (!res) return null;
+  return { label: res.text, expired: res.expired, soon: res.soon };
 }
 
 export function delayTone(delay: number): Tone {
@@ -370,7 +349,6 @@ export function MoreButton(props: { label: string; onPress: () => void; disabled
 
 export function ToggleSwitch(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean; testID?: string }) {
   const duration = () => reduceMotion() ? 0 : 240;
-  const dark = () => colorScheme() === "dark";
   const checkedBg = () => accentFill().bg;
   return <Switch
     testID={props.testID}
@@ -407,7 +385,6 @@ export interface SegmentedItem {
 }
 
 export function Segmented(props: { items: SegmentedItem[]; value: string; onChange: (id: string) => void; disabled?: boolean; testIDPrefix?: string }) {
-  const dark = () => colorScheme() === "dark";
   return <NativeTabs
     style={{
       flexDirection: "row", width: "100%", gap: 2, padding: 3, borderRadius: 12,
@@ -507,7 +484,6 @@ export function GroupRow(props: {
   children?: JSX.Element;
   testID?: string;
 }) {
-  const dark = () => colorScheme() === "dark";
   const hasSide = () => !!props.value || !!props.trailing;
   const content = () => <View android={props.onPress ? { ripple: { color: tint(colors().accent, "1a") } } : undefined} style={{
     paddingHorizontal: 16, paddingVertical: 12, minHeight: 54, gap: props.children ? 10 : 0,

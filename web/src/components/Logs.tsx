@@ -31,6 +31,7 @@ export const Logs = memo(function Logs({
 
   useEffect(() => {
     if (paused) setFrozen(logsRef.current);
+    else setFrozen([]);
   }, [paused]);
 
   const source = paused ? frozen : logs;

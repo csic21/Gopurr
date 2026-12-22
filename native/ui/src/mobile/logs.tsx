@@ -1,4 +1,4 @@
-import { List, signal, Text, View } from "nsh";
+import { cleanup, computed, List, signal, Text, View } from "nsh";
 import { call } from "../client";
 import { colors } from "../theme";
 import { tr } from "../i18n";
@@ -15,22 +15,29 @@ export function LogsPage() {
   const levelFilter = signal<"all" | "warn" | "error">("all");
   const logError = signal("");
   const refreshing = signal(false);
+  let disposed = false;
+  let loadSeq = 0;
+  cleanup(() => { disposed = true; loadSeq++; });
 
   const reload = () => {
+    const seq = ++loadSeq;
     refreshing.set(true);
     void call<{ logs: { at: string; level: string; text: string }[] }>("logs.list")
-      .then(r => { logs.set(r.logs); logError.set(""); })
-      .catch(e => logError.set(message(e)))
-      .finally(() => refreshing.set(false));
+      .then(r => { if (!disposed && seq === loadSeq) { logs.set(r.logs); logError.set(""); } })
+      .catch(e => { if (!disposed && seq === loadSeq) logError.set(message(e)); })
+      .finally(() => { if (!disposed && seq === loadSeq) refreshing.set(false); });
   };
   reload();
 
-  const filtered = () => logs().filter(l => {
-    const lv = l.level.toLowerCase();
-    if (levelFilter() === "warn" && !lv.includes("warn")) return false;
-    if (levelFilter() === "error" && !lv.includes("err") && !lv.includes("fatal")) return false;
+  const filtered = computed(() => {
+    const lf = levelFilter();
     const q = search().trim().toLowerCase();
-    return !q || `${l.level} ${l.text}`.toLowerCase().includes(q);
+    return logs().filter(l => {
+      const lv = l.level.toLowerCase();
+      if (lf === "warn" && !lv.includes("warn")) return false;
+      if (lf === "error" && !lv.includes("err") && !lv.includes("fatal")) return false;
+      return !q || `${l.level} ${l.text}`.toLowerCase().includes(q);
+    });
   });
 
   const copyLogs = () => {

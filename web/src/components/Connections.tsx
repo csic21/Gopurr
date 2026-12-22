@@ -17,8 +17,12 @@ export const Connections = memo(function Connections({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Connection | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
+  const selected = useMemo(
+    () => (selectedId ? connections.find((c) => c.id === selectedId) ?? null : null),
+    [connections, selectedId],
+  );
   const filtered = useMemo(() => {
     const value = query.trim().toLowerCase();
     if (!value) return connections;
@@ -35,7 +39,7 @@ export const Connections = memo(function Connections({
   }, [connections, query]);
 
   async function disconnect(id: string) {
-    setSelected(null);
+    setSelectedId(null);
     await onDisconnect(id);
   }
 
@@ -91,7 +95,7 @@ export const Connections = memo(function Connections({
                 ↑ {formatBytes(connection.up)}
                 <br />↓ {formatBytes(connection.down)}
               </span>
-              <button type="button" className="btn conn-open" onClick={() => setSelected(connection)}>
+              <button type="button" className="btn conn-open" onClick={() => setSelectedId(connection.id)}>
                 {t("连接详情")}
               </button>
             </div>
@@ -102,10 +106,10 @@ export const Connections = memo(function Connections({
       {selected ? (
         <Modal
           title={t("连接详情")}
-          onClose={() => setSelected(null)}
+          onClose={() => setSelectedId(null)}
           footer={
             <>
-              <button type="button" className="btn" onClick={() => setSelected(null)}>
+              <button type="button" className="btn" onClick={() => setSelectedId(null)}>
                 {t("关闭")}
               </button>
               <button type="button" className="btn danger" onClick={() => void disconnect(selected.id)}>

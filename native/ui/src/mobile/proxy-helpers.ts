@@ -1,8 +1,51 @@
-import type { GroupEdit, NodeEdit, ParsedProxyNode, ProxyEditorGroup, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
+import type { ParsedProxyNode, ProxyEditorGroup, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
-import { FINGERPRINTS, mergeDiff, NETWORK_TYPES, SS_CIPHERS, stripYamlComment, VMESS_CIPHERS } from "../shared/proxy-common";
+import {
+  FINGERPRINTS,
+  mergeDiff,
+  NETWORK_TYPES,
+  normalizeProtocolId,
+  parseSimpleYamlResult,
+  serializeSimpleYaml,
+  SS_CIPHERS,
+  VMESS_CIPHERS,
+} from "../shared/proxy-common";
+import {
+  buildAssignGroupsEdits as sharedBuildAssignGroupsEdits,
+  buildBatchAddNodesEdits as sharedBuildBatchAddNodesEdits,
+  buildDeleteGroupEdits as sharedBuildDeleteGroupEdits,
+  buildDeleteNodeEdits as sharedBuildDeleteNodeEdits,
+  buildGroupCycleGraph,
+  buildResetGroupEdits as sharedBuildResetGroupEdits,
+  buildResetNodeEdits as sharedBuildResetNodeEdits,
+  buildSaveGroupEdits as sharedBuildSaveGroupEdits,
+  buildSaveNodeEdits as sharedBuildSaveNodeEdits,
+  cloneEdits,
+  compactEdits,
+  findDefaultTargetGroups,
+  generateLocalId,
+  uniqueNodeName,
+  wouldCreateGroupCycle,
+  wouldCreateGroupCycleFromGraph,
+} from "../shared/proxy-edits";
 
-export { FINGERPRINTS, mergeDiff, NETWORK_TYPES, SS_CIPHERS, VMESS_CIPHERS };
+export {
+  buildGroupCycleGraph,
+  cloneEdits,
+  compactEdits,
+  FINGERPRINTS,
+  findDefaultTargetGroups,
+  generateLocalId,
+  mergeDiff,
+  NETWORK_TYPES,
+  normalizeProtocolId,
+  serializeSimpleYaml,
+  SS_CIPHERS,
+  uniqueNodeName,
+  VMESS_CIPHERS,
+  wouldCreateGroupCycle,
+  wouldCreateGroupCycleFromGraph,
+};
 
 export const BUILTIN_PROXIES = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "PASS-RULE", "GLOBAL"]);
 
@@ -32,36 +75,12 @@ export const PROTOCOLS: ProtocolMeta[] = [
 
 export function protocolLabel(type?: string): string {
   const key = String(type ?? "").toLowerCase();
-  const found = PROTOCOLS.find(p => p.id === key);
+  const found = PROTOCOLS.find((p) => p.id === key);
   if (found) return found.label;
   if (key === "shadowsocks") return "Shadowsocks";
   if (key === "hy2") return "Hysteria2";
   if (key === "wg") return "WireGuard";
   return type || "Proxy";
-}
-
-export function normalizeProtocolId(type?: string): string {
-  const key = String(type ?? "").toLowerCase();
-  if (key === "shadowsocks") return "ss";
-  if (key === "hy2") return "hysteria2";
-  if (key === "wg") return "wireguard";
-  return key || "vless";
-}
-
-export function cloneEdits(edits?: ProxyEdits | null): ProxyEdits {
-  if (!edits) return { nodes: [], groups: [] };
-  const cloned = JSON.parse(JSON.stringify(edits)) as ProxyEdits;
-  return {
-    nodes: Array.isArray(cloned.nodes) ? cloned.nodes : [],
-    groups: Array.isArray(cloned.groups) ? cloned.groups : [],
-  };
-}
-
-export function compactEdits(edits: ProxyEdits): ProxyEdits | null {
-  const nodes = (edits.nodes ?? []).filter(Boolean);
-  const groups = (edits.groups ?? []).filter(Boolean);
-  if (!nodes.length && !groups.length) return null;
-  return { ...(nodes.length ? { nodes } : {}), ...(groups.length ? { groups } : {}) };
 }
 
 export function extractTransportSummary(opts: Record<string, unknown>, protocol: string): string {
@@ -81,221 +100,8 @@ export function extractTransportSummary(opts: Record<string, unknown>, protocol:
   return parts.length ? parts.join(" · ") : tr("默认传输", "Default transport");
 }
 
-// Lightweight YAML / JSON parser & serializer for the collapsible Advanced YAML Override section.
-export function serializeSimpleYaml(obj: Record<string, unknown>, indent = 0): string {
-  const keys = Object.keys(obj);
-  if (!keys.length) return "";
-  const pad = "  ".repeat(indent);
-  const lines: string[] = [];
-  for (const key of keys) {
-    const val = obj[key];
-    if (val === undefined) continue;
-    if (val === null) {
-      lines.push(`${pad}${key}: null`);
-    } else if (typeof val === "boolean" || typeof val === "number") {
-      lines.push(`${pad}${key}: ${String(val)}`);
-    } else if (typeof val === "string") {
-      const needsQuote = val === "" || /[:#\n\r\t]|^\s|\s$|^(true|false|null|~|\d+(\.\d+)?)$/i.test(val);
-      lines.push(`${pad}${key}: ${needsQuote ? JSON.stringify(val) : val}`);
-    } else if (Array.isArray(val)) {
-      if (!val.length) {
-        lines.push(`${pad}${key}: []`);
-      } else if (val.every(item => typeof item !== "object" || item === null)) {
-        lines.push(`${pad}${key}: [${val.map(v => typeof v === "string" ? JSON.stringify(v) : String(v)).join(", ")}]`);
-      } else {
-        lines.push(`${pad}${key}: ${JSON.stringify(val)}`);
-      }
-    } else if (typeof val === "object") {
-      const nested = val as Record<string, unknown>;
-      if (!Object.keys(nested).length) {
-        lines.push(`${pad}${key}: {}`);
-      } else {
-        lines.push(`${pad}${key}:`);
-        lines.push(serializeSimpleYaml(nested, indent + 1));
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
-function parseYamlScalar(raw: string): unknown {
-  const s = raw.trim();
-  if (s === "" || s === "null" || s === "~") return null;
-  if (s === "true") return true;
-  if (s === "false") return false;
-  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    if (s.startsWith('"')) {
-      try { return JSON.parse(s); } catch { return s.slice(1, -1); }
-    }
-    return s.slice(1, -1);
-  }
-  if ((s.startsWith("[") && s.endsWith("]")) || (s.startsWith("{") && s.endsWith("}"))) {
-    try { return JSON.parse(s); } catch {
-      if (s.startsWith("[") && s.endsWith("]")) {
-        const inner = s.slice(1, -1).trim();
-        if (!inner) return [];
-        return inner.split(",").map(part => parseYamlScalar(part));
-      }
-    }
-  }
-  return s;
-}
-
 export function parseAdvancedYaml(text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
-  const trimmed = text.trim();
-  if (!trimmed) return { ok: true, value: {} };
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { ok: false, error: tr("高级覆写必须是键值映射对象", "Advanced override must be a key-value map") };
-      }
-      return { ok: true, value: parsed as Record<string, unknown> };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : tr("JSON/YAML 格式无效", "Invalid JSON/YAML syntax") };
-    }
-  }
-  const lines = text.split(/\r?\n/);
-  const root: Record<string, unknown> = {};
-  const stack: { indent: number; target: Record<string, unknown> | unknown[]; key?: string }[] = [{ indent: -1, target: root }];
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const clean = stripYamlComment(rawLine);
-    if (!clean.trim()) continue;
-    const indent = rawLine.search(/\S/);
-    const trimmedLine = clean.trim();
-    while (stack.length > 1 && stack[stack.length - 1].indent >= indent) {
-      stack.pop();
-    }
-    const parent = stack[stack.length - 1];
-    if (trimmedLine.startsWith("- ")) {
-      const val = parseYamlScalar(trimmedLine.slice(2));
-      if (Array.isArray(parent.target)) {
-        parent.target.push(val);
-      } else if (parent.key && parent.target && typeof parent.target === "object") {
-        if (!Array.isArray(parent.target[parent.key])) parent.target[parent.key] = [];
-        (parent.target[parent.key] as unknown[]).push(val);
-      } else {
-        return { ok: false, error: tr(`第 ${i + 1} 行 YAML 列表缺少父键`, `Line ${i + 1}: YAML list has no parent key`) };
-      }
-      continue;
-    }
-    const colon = trimmedLine.indexOf(":");
-    if (colon <= 0) {
-      return { ok: false, error: tr(`第 ${i + 1} 行缺少冒号分隔符`, `Line ${i + 1}: missing ':' separator`) };
-    }
-    const key = trimmedLine.slice(0, colon).trim().replace(/^["']|["']$/g, "");
-    const rest = trimmedLine.slice(colon + 1).trim();
-    if (!key) {
-      return { ok: false, error: tr(`第 ${i + 1} 行键名不能为空`, `Line ${i + 1}: key cannot be empty`) };
-    }
-    if (key === "name" || key === "server" || key === "port") {
-      return { ok: false, error: tr(`请在基础表单中填写 ${key}，不要放入高级覆写`, `Edit "${key}" in Basic info instead of Advanced YAML`) };
-    }
-    if (Array.isArray(parent.target)) {
-      return { ok: false, error: tr(`第 ${i + 1} 行 YAML 缩进无效`, `Line ${i + 1}: invalid YAML indentation`) };
-    }
-    const current = parent.target;
-    if (rest === "") {
-      let nextIsList = false;
-      for (let j = i + 1; j < lines.length; j++) {
-        const nextClean = stripYamlComment(lines[j]).trim();
-        if (!nextClean) continue;
-        nextIsList = nextClean.startsWith("- ");
-        break;
-      }
-      const child: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
-      current[key] = child;
-      stack.push({ indent, target: child, key });
-    } else {
-      current[key] = parseYamlScalar(rest);
-    }
-  }
-  return { ok: true, value: root };
-}
-
-export function generateLocalId(): string {
-  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-export function uniqueNodeName(desired: string, existingNames: Set<string>): string {
-  const base = desired.trim() || "Node";
-  if (!existingNames.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base} (${i})`;
-    if (!existingNames.has(candidate)) return candidate;
-  }
-  return `${base}-${Date.now()}`;
-}
-
-export function findDefaultTargetGroups(editor: ProxyEditorPayload | null, currentGroupName?: string): string[] {
-  if (!editor) return [];
-  const activeGroups = editor.groups.filter(g => !g.deleted && !g.missing);
-  if (currentGroupName) {
-    const found = activeGroups.find(g => g.name === currentGroupName && g.type.toLowerCase() === "select");
-    if (found) return [found.name];
-  }
-  const firstSelect = activeGroups.find(g => g.type.toLowerCase() === "select");
-  if (firstSelect) return [firstSelect.name];
-  return activeGroups[0] ? [activeGroups[0].name] : [];
-}
-
-function upsertGroupMembership(
-  edits: ProxyEdits,
-  group: ProxyEditorGroup,
-  nodeName: string,
-  include: boolean,
-  isPureLocal: boolean,
-): void {
-  const list = edits.groups ?? [];
-  const idx = list.findIndex(ge => (group.source ? ge.source === group.source : !ge.source && ge.name === group.name));
-  const existing: GroupEdit | undefined = idx >= 0 ? list[idx] : undefined;
-
-  const explicit = group.explicitMembers || group.explicit || !group.source || isPureLocal || existing?.members !== undefined;
-  if (explicit) {
-    const currentMembers = existing?.members ? [...existing.members] : [...group.members];
-    const has = currentMembers.includes(nodeName);
-    if (include === has) return;
-    const nextMembers = include ? [...currentMembers, nodeName] : currentMembers.filter(m => m !== nodeName);
-    const nextEdit: GroupEdit = existing ? { ...existing, members: nextMembers } : { source: group.source, ...(group.source ? {} : { name: group.name, type: group.type }), members: nextMembers };
-    if (idx >= 0) list[idx] = nextEdit;
-    else list.push(nextEdit);
-    edits.groups = list;
-    return;
-  }
-
-  // Mode A: AppendMembers (preserves subscription updates)
-  const inheritedSet = new Set(group.inheritedMembers);
-  const currentAppends = existing?.appendMembers ? [...existing.appendMembers] : [...group.appendMembers];
-  if (include) {
-    if (inheritedSet.has(nodeName) || currentAppends.includes(nodeName)) return;
-    const nextAppends = [...currentAppends, nodeName];
-    const nextEdit: GroupEdit = existing ? { ...existing, appendMembers: nextAppends } : { source: group.source, appendMembers: nextAppends };
-    if (idx >= 0) list[idx] = nextEdit;
-    else list.push(nextEdit);
-    edits.groups = list;
-  } else {
-    if (currentAppends.includes(nodeName)) {
-      const nextAppends = currentAppends.filter(m => m !== nodeName);
-      if (existing) {
-        const nextEdit: GroupEdit = { ...existing, appendMembers: nextAppends.length ? nextAppends : undefined };
-        const isEmptyEdit = !nextEdit.name && !nextEdit.type && !nextEdit.members && !(nextEdit.appendMembers?.length) && !nextEdit.delete;
-        if (isEmptyEdit) list.splice(idx, 1);
-        else list[idx] = nextEdit;
-        edits.groups = list;
-      }
-    } else if (inheritedSet.has(nodeName)) {
-      // Removing an inherited member requires converting this group to explicit custom members
-      const nextMembers = group.members.filter(m => m !== nodeName);
-      const nextEdit: GroupEdit = existing
-        ? { ...existing, members: nextMembers, appendMembers: undefined }
-        : { source: group.source, members: nextMembers };
-      if (idx >= 0) list[idx] = nextEdit;
-      else list.push(nextEdit);
-      edits.groups = list;
-    }
-  }
+  return parseSimpleYamlResult(text, { rejectReservedKeys: true });
 }
 
 export function buildSaveNodeEdits(
@@ -309,77 +115,7 @@ export function buildSaveNodeEdits(
     targetGroups: string[];
   },
 ): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const editing = params.editingNode;
-  const finalName = params.name.trim();
-  const finalServer = params.server.trim();
-  const finalPort = params.port;
-
-  if (!editing) {
-    // Creating a new local node
-    const localId = generateLocalId();
-    const entry: NodeEdit = {
-      source: "",
-      localId,
-      name: finalName,
-      server: finalServer,
-      port: finalPort,
-      options: params.options,
-    };
-    edits.nodes = [...(edits.nodes ?? []), entry];
-  } else if (!editing.source) {
-    // Updating an existing local node
-    const localId = editing.localId || generateLocalId();
-    const prev = (edits.nodes ?? []).find(n => n.localId === localId);
-    const aliases = editing.name !== finalName
-      ? [...new Set([...(prev?.aliases ?? []), editing.name])].filter(a => a !== finalName)
-      : prev?.aliases;
-    const entry: NodeEdit = {
-      source: "",
-      localId,
-      ...(aliases?.length ? { aliases } : {}),
-      name: finalName,
-      server: finalServer,
-      port: finalPort,
-      options: params.options,
-    };
-    edits.nodes = [...(edits.nodes ?? []).filter(n => n.localId !== localId), entry];
-  } else {
-    // Editing an existing subscription or pure-local base node
-    const base = editing.base;
-    const prev = (edits.nodes ?? []).find(n => n.source === editing.source);
-    const aliases = editing.name !== editing.source && editing.name !== finalName
-      ? [...new Set([...(prev?.aliases ?? []), editing.name])].filter(a => a !== finalName && a !== editing.source)
-      : prev?.aliases;
-    const entry: NodeEdit = {
-      source: editing.source,
-      ...(aliases?.length ? { aliases } : {}),
-    };
-    if (!base || base.name !== finalName) entry.name = finalName;
-    if (!base || base.server !== finalServer) entry.server = finalServer;
-    if (!base || base.port !== finalPort) entry.port = finalPort;
-    const optDiff = mergeDiff(base?.options ?? {}, params.options);
-    if (optDiff && typeof optDiff === "object" && !Array.isArray(optDiff)) {
-      entry.options = optDiff as Record<string, unknown>;
-    }
-    const hasChanges = entry.name !== undefined || entry.server !== undefined || entry.port !== undefined || entry.options !== undefined;
-    edits.nodes = (edits.nodes ?? []).filter(n => n.source !== editing.source);
-    if (hasChanges) edits.nodes.push(entry);
-  }
-
-  // Update group memberships for target groups
-  const desiredGroups = new Set(params.targetGroups);
-  for (const group of editor.groups) {
-    if (group.deleted || group.missing) continue;
-    const shouldInclude = desiredGroups.has(group.name);
-    const prevName = editing?.name;
-    const currentlyIncluded = prevName ? group.members.includes(prevName) : false;
-    if (!editing && !shouldInclude) continue;
-    if (editing && currentlyIncluded === shouldInclude) continue;
-    upsertGroupMembership(edits, group, finalName, shouldInclude, editor.isPureLocal);
-  }
-
-  return compactEdits(edits);
+  return compactEdits(sharedBuildSaveNodeEdits(editor, params).edits) as ProxyEdits | null;
 }
 
 export function buildBatchAddNodesEdits(
@@ -387,89 +123,26 @@ export function buildBatchAddNodesEdits(
   nodes: ParsedProxyNode[],
   targetGroups: string[],
 ): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const existingNames = new Set(editor.nodes.map(n => n.name));
-  for (const g of editor.groups) existingNames.add(g.name);
-  const addedNames: string[] = [];
-
-  for (const node of nodes) {
-    const name = uniqueNodeName(node.name || `${protocolLabel(node.type)}-${node.server}`, existingNames);
-    existingNames.add(name);
-    addedNames.push(name);
-    const opts: Record<string, unknown> = { ...(node.options ?? {}), type: node.type };
-    delete opts.name;
-    delete opts.server;
-    delete opts.port;
-    edits.nodes = [...(edits.nodes ?? []), {
-      source: "",
-      localId: generateLocalId(),
-      name,
-      server: node.server,
-      port: node.port,
-      options: opts,
-    }];
-  }
-
-  const desiredGroups = new Set(targetGroups);
-  for (const group of editor.groups) {
-    if (group.deleted || group.missing || !desiredGroups.has(group.name)) continue;
-    for (const nodeName of addedNames) {
-      upsertGroupMembership(edits, group, nodeName, true, editor.isPureLocal);
-    }
-  }
-
-  return compactEdits(edits);
+  return compactEdits(sharedBuildBatchAddNodesEdits(editor, nodes, targetGroups, protocolLabel).edits) as ProxyEdits | null;
 }
 
 export function buildDeleteNodeEdits(editor: ProxyEditorPayload, node: ProxyEditorNode): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  if (!node.source) {
-    edits.nodes = (edits.nodes ?? []).filter(n => n.localId !== node.localId);
-  } else if (editor.isPureLocal) {
-    edits.nodes = [
-      ...(edits.nodes ?? []).filter(n => n.source !== node.source),
-      { source: node.source, delete: true },
-    ];
-  }
-  // Clean group references for immediate consistency (backend also prunes transactionally)
-  const targetNames = new Set([node.name, node.source].filter(Boolean));
-  for (const group of editor.groups) {
-    if (group.deleted || group.missing) continue;
-    if (group.members.some(m => targetNames.has(m)) || group.appendMembers.some(m => targetNames.has(m))) {
-      for (const n of targetNames) {
-        upsertGroupMembership(edits, group, n, false, editor.isPureLocal);
-      }
-    }
-  }
-  return compactEdits(edits);
+  const res = sharedBuildDeleteNodeEdits(editor, node);
+  if (res.error) throw new Error(res.error);
+  return compactEdits(res.edits) as ProxyEdits | null;
 }
 
 export function buildResetNodeEdits(editor: ProxyEditorPayload, node: ProxyEditorNode): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  edits.nodes = (edits.nodes ?? []).filter(n => (node.source ? n.source !== node.source : n.localId !== node.localId));
-  return compactEdits(edits);
+  return compactEdits(sharedBuildResetNodeEdits(editor, node)) as ProxyEdits | null;
 }
 
-export function buildAssignGroupsEdits(editor: ProxyEditorPayload, nodeNames: string[], groupNames: string[], mode: "set" | "add"): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const selectedGroups = new Set(groupNames);
-  for (const group of editor.groups) {
-    if (group.deleted || group.missing) continue;
-    for (const nodeName of nodeNames) {
-      if (mode === "add") {
-        if (selectedGroups.has(group.name)) {
-          upsertGroupMembership(edits, group, nodeName, true, editor.isPureLocal);
-        }
-      } else {
-        const shouldInclude = selectedGroups.has(group.name);
-        const currentlyIncluded = group.members.includes(nodeName);
-        if (shouldInclude !== currentlyIncluded) {
-          upsertGroupMembership(edits, group, nodeName, shouldInclude, editor.isPureLocal);
-        }
-      }
-    }
-  }
-  return compactEdits(edits);
+export function buildAssignGroupsEdits(
+  editor: ProxyEditorPayload,
+  nodeNames: string[],
+  groupNames: string[],
+  mode: "set" | "add",
+): ProxyEdits | null {
+  return compactEdits(sharedBuildAssignGroupsEdits(editor, nodeNames, groupNames, mode)) as ProxyEdits | null;
 }
 
 export function buildSaveGroupEdits(
@@ -483,99 +156,13 @@ export function buildSaveGroupEdits(
     appendMembers: string[];
   },
 ): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const editing = params.editingGroup;
-  const finalName = params.name.trim();
-  const list = edits.groups ?? [];
-
-  if (!editing) {
-    list.push({
-      source: "",
-      name: finalName,
-      type: params.type,
-      members: params.members,
-    });
-    edits.groups = list;
-    return compactEdits(edits);
-  }
-
-  const prev = list.find(g => (editing.source ? g.source === editing.source : !g.source && g.name === editing.name));
-  const filtered = list.filter(g => !(editing.source ? g.source === editing.source : !g.source && g.name === editing.name));
-
-  if (!editing.source) {
-    filtered.push({
-      source: "",
-      name: finalName,
-      type: params.type,
-      members: params.members,
-    });
-    edits.groups = filtered;
-    return compactEdits(edits);
-  }
-
-  const base = editing.base;
-  const aliases = editing.name !== editing.source && editing.name !== finalName
-    ? [...new Set([...(prev?.aliases ?? []), editing.name])].filter(a => a !== finalName && a !== editing.source)
-    : prev?.aliases;
-
-  const entry: GroupEdit = {
-    source: editing.source,
-    ...(aliases?.length ? { aliases } : {}),
-  };
-  if (!base || base.name !== finalName) entry.name = finalName;
-  if (!base || base.type !== params.type) entry.type = params.type;
-
-  if (params.explicitMode) {
-    entry.members = params.members;
-  } else if (params.appendMembers.length > 0) {
-    entry.appendMembers = params.appendMembers;
-  }
-
-  const hasChanges = entry.name !== undefined || entry.type !== undefined || entry.members !== undefined || (entry.appendMembers?.length ?? 0) > 0;
-  if (hasChanges) filtered.push(entry);
-  edits.groups = filtered;
-  return compactEdits(edits);
+  return compactEdits(sharedBuildSaveGroupEdits(editor, params).edits) as ProxyEdits | null;
 }
 
 export function buildDeleteGroupEdits(editor: ProxyEditorPayload, group: ProxyEditorGroup): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  const list = (edits.groups ?? []).filter(g => !(group.source ? g.source === group.source : !g.source && g.name === group.name));
-  if (group.source) {
-    list.push({ source: group.source, delete: true });
-  }
-  edits.groups = list;
-  return compactEdits(edits);
+  return compactEdits(sharedBuildDeleteGroupEdits(editor, group)) as ProxyEdits | null;
 }
 
 export function buildResetGroupEdits(editor: ProxyEditorPayload, group: ProxyEditorGroup): ProxyEdits | null {
-  const edits = cloneEdits(editor.edits);
-  edits.groups = (edits.groups ?? []).filter(g => !(group.source ? g.source === group.source : !g.source && g.name === group.name));
-  return compactEdits(edits);
-}
-
-// Cycle detection: returns true if adding `candidate` into `groupName` creates a cycle.
-export function wouldCreateGroupCycle(
-  groups: ProxyEditorGroup[],
-  groupName: string,
-  candidate: string,
-): boolean {
-  if (!groupName || !candidate) return false;
-  if (candidate === groupName) return true;
-  const byName = new Map<string, string[]>();
-  for (const g of groups) {
-    if (!g.deleted && !g.missing) byName.set(g.name, g.members);
-  }
-  const visited = new Set<string>();
-  const queue = [candidate];
-  while (queue.length) {
-    const cur = queue.shift()!;
-    if (cur === groupName) return true;
-    if (visited.has(cur)) continue;
-    visited.add(cur);
-    const next = byName.get(cur);
-    if (next) {
-      for (const m of next) queue.push(m);
-    }
-  }
-  return false;
+  return compactEdits(sharedBuildResetGroupEdits(editor, group)) as ProxyEdits | null;
 }

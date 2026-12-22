@@ -2,6 +2,7 @@ import { cleanup, effect, host, lifecycle, signal } from "nsh";
 import { bridgeAvailable, call } from "../client";
 import type { Group, Profile, ProfileMutation, ProxyEditorPayload, ProxyEdits, Status } from "../client";
 import { tr } from "../i18n";
+import { createDelayQueue } from "../shared/delay-queue";
 import { androidCall, androidHost, haptic } from "./platform";
 import type { AndroidSession, AppUpdate } from "./platform";
 
@@ -19,6 +20,7 @@ export const profiles = signal<Profile[]>([]);
 export const groups = signal<Group[]>([]);
 export const groupsIncomplete = signal(false);
 export const tasks = signal<Record<string, boolean>>({});
+export const testingNodes = signal<Record<string, boolean>>({});
 export const error = signal("");
 export const loaded = signal(false);
 export const groupName = signal("");
@@ -40,45 +42,30 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let connectionGeneration = 0;
 let isPreviewMode = false;
 const sessionListeners = new Set<(next: AndroidSession) => void>();
-let pendingDelays: Record<string, number> = {};
-let hasPendingDelays = false;
-let pendingDelayTimer: ReturnType<typeof setTimeout> | undefined;
 let liveDelayEpoch = 0;
+let proxyEditorSeq = 0;
 let touchedDuringGroupsFetch: Set<string> | null = null;
-
-function clearPendingDelayTimer(): void {
-  if (pendingDelayTimer !== undefined) {
-    clearTimeout(pendingDelayTimer);
-    pendingDelayTimer = undefined;
-  }
-}
-
-export function flushLiveDelays(): void {
-  clearPendingDelayTimer();
-  if (!hasPendingDelays) return;
-  const chunk = pendingDelays;
-  pendingDelays = {};
-  hasPendingDelays = false;
+const delayQueue = createDelayQueue<number>((chunk) => {
   for (const name in chunk) touchedDuringGroupsFetch?.add(name);
   liveDelays.set({ ...liveDelays(), ...chunk });
+}, 80);
+
+export function flushLiveDelays(): void {
+  delayQueue.flush();
 }
 
 export function discardPendingDelays(): void {
-  clearPendingDelayTimer();
-  pendingDelays = {};
-  hasPendingDelays = false;
+  delayQueue.discard();
 }
 
 export function resetLiveDelays(): void {
   liveDelayEpoch++;
-  discardPendingDelays();
+  delayQueue.discard();
   if (Object.keys(liveDelays()).length > 0) liveDelays.set({});
 }
 
 function setLiveDelayImmediate(name: string, delay: number): void {
-  if (hasPendingDelays && Object.prototype.hasOwnProperty.call(pendingDelays, name)) {
-    delete pendingDelays[name];
-  }
+  delayQueue.remove(name);
   touchedDuringGroupsFetch?.add(name);
   const current = liveDelays();
   if (current[name] === delay) return;
@@ -86,15 +73,8 @@ function setLiveDelayImmediate(name: string, delay: number): void {
 }
 
 function queueLiveDelay(name: string, delay: number): void {
-  pendingDelays[name] = delay;
-  hasPendingDelays = true;
   touchedDuringGroupsFetch?.add(name);
-  if (pendingDelayTimer === undefined) {
-    pendingDelayTimer = setTimeout(() => {
-      pendingDelayTimer = undefined;
-      flushLiveDelays();
-    }, 80);
-  }
+  delayQueue.queue(name, delay);
 }
 
 export const activeProfile = () => profiles().find(p => p.id === status()?.activeProfile);
@@ -248,8 +228,7 @@ export async function refreshGroups(): Promise<void> {
       groups.set(result.groups); groupsIncomplete.set(!!result.incomplete);
       if (liveDelayEpoch === startEpoch) reconcileLiveDelays(result.groups, touched);
     } catch (value) {
-      groups.set([]); groupsIncomplete.set(false);
-      resetLiveDelays();
+      // Keep the last usable groups/delays on transient refresh failure.
       throw value;
     } finally {
       if (touchedDuringGroupsFetch === touched) touchedDuringGroupsFetch = null;
@@ -261,18 +240,22 @@ export async function refreshGroups(): Promise<void> {
 export async function loadProxyEditor(profileId?: string): Promise<ProxyEditorPayload | null> {
   const targetId = profileId || status()?.activeProfile || "";
   if (!targetId) {
+    proxyEditorSeq++;
     proxyEditorData.set(null);
     proxyEditorProfileId.set("");
+    proxyEditorLoading.set(false);
     return null;
   }
+  const seq = ++proxyEditorSeq;
   proxyEditorLoading.set(true);
   try {
     const data = await call<ProxyEditorPayload>("proxies.editor", { id: targetId });
+    if (seq !== proxyEditorSeq) return data;
     proxyEditorData.set(data);
     proxyEditorProfileId.set(data.profileId || data.id || targetId);
     return data;
   } finally {
-    proxyEditorLoading.set(false);
+    if (seq === proxyEditorSeq) proxyEditorLoading.set(false);
   }
 }
 
@@ -333,22 +316,29 @@ function waitForAndroidDisconnected(timeoutMs = 15000): Promise<void> {
   });
 }
 
+async function disconnectAndroidAndWait(failMsg: string, stillConnectedMsg: string): Promise<void> {
+  const disconnected = await androidCall<AndroidSession>("android.disconnect");
+  acceptSession(disconnected);
+  if (disconnected.phase === "failed" || disconnected.error) {
+    throw new Error(disconnected.error?.message || failMsg);
+  }
+  if (disconnected.phase === "disconnecting" || disconnected.connected || disconnected.busy) {
+    await waitForAndroidDisconnected();
+  }
+  if (session()?.connected) {
+    throw new Error(stillConnectedMsg);
+  }
+}
+
 // Strict serialized reconnect for Android VPN safety (disconnect -> wait idle -> connect).
 export async function reconnectVpn(): Promise<boolean> {
   return await action("connection", async () => {
     haptic("impact");
     if (androidHost()) {
-      const disconnected = await androidCall<AndroidSession>("android.disconnect");
-      acceptSession(disconnected);
-      if (disconnected.phase === "failed" || disconnected.error) {
-        throw new Error(disconnected.error?.message || tr("断开当前 VPN 失败，请手动断开后重试。", "Failed to disconnect VPN. Disconnect manually and try again."));
-      }
-      if (disconnected.phase === "disconnecting" || disconnected.connected || disconnected.busy) {
-        await waitForAndroidDisconnected();
-      }
-      if (session()?.connected) {
-        throw new Error(tr("当前 VPN 尚未断开，已中止重连。", "VPN is still connected. Reconnect cancelled."));
-      }
+      await disconnectAndroidAndWait(
+        tr("断开当前 VPN 失败，请手动断开后重试。", "Failed to disconnect VPN. Disconnect manually and try again."),
+        tr("当前 VPN 尚未断开，已中止重连。", "VPN is still connected. Reconnect cancelled."),
+      );
       const reconnected = await androidCall<AndroidSession>("android.connect");
       acceptSession(reconnected);
       if (reconnected.phase === "failed" || reconnected.error) {
@@ -378,17 +368,10 @@ export async function switchProfile(id: string, options: { name?: string; reconn
   return await action("activate", async () => {
     if (shouldReconnectVpn) {
       if (androidHost()) {
-        const disconnected = await androidCall<AndroidSession>("android.disconnect");
-        acceptSession(disconnected);
-        if (disconnected.phase === "failed" || disconnected.error) {
-          throw new Error(disconnected.error?.message || tr("断开当前 VPN 失败，已中止切换。", "Failed to disconnect VPN. Profile switch cancelled."));
-        }
-        if (disconnected.phase === "disconnecting" || disconnected.connected || disconnected.busy) {
-          await waitForAndroidDisconnected();
-        }
-        if (session()?.connected) {
-          throw new Error(tr("当前 VPN 尚未断开，已中止切换。", "VPN is still connected. Profile switch cancelled."));
-        }
+        await disconnectAndroidAndWait(
+          tr("断开当前 VPN 失败，已中止切换。", "Failed to disconnect VPN. Profile switch cancelled."),
+          tr("当前 VPN 尚未断开，已中止切换。", "VPN is still connected. Profile switch cancelled."),
+        );
         acceptStatus(await call<Status>("profiles.activate", { id }));
         resetLiveDelays();
         await refreshLists();
@@ -468,10 +451,9 @@ export async function testNodeDelay(
   name: string,
   options?: { buffered?: boolean; isCancelled?: () => boolean },
 ): Promise<number | null> {
-  const key = `delay-${name}`;
-  if (tasks()[key]) return null;
+  if (testingNodes()[name]) return null;
   const epoch = liveDelayEpoch;
-  tasks.set({ ...tasks(), [key]: true });
+  testingNodes.set({ ...testingNodes(), [name]: true });
   try {
     const res = await call<{ name?: string; delay?: number }>("proxies.delay", { name });
     const delay = typeof res?.delay === "number" ? res.delay : 0;
@@ -487,9 +469,9 @@ export async function testNodeDelay(
     }
     return 0;
   } finally {
-    const next = { ...tasks() };
-    delete next[key];
-    tasks.set(next);
+    const next = { ...testingNodes() };
+    delete next[name];
+    testingNodes.set(next);
   }
 }
 

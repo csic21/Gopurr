@@ -1,4 +1,4 @@
-import { computed, effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
+import { cleanup, computed, effect, List, Scroll, Text, View, signal, windowSize } from 'nsh';
 import type { PageProps } from './types';
 import { Action, Column, Empty, Feedback, Field, Heading, Label, Modal, Panel, Row, SearchField, Select, Tabs, Toggle, TYPE } from './ui';
 import { colors } from '../theme';
@@ -36,10 +36,15 @@ function Card(p:{children?:any;style?:any}) { return <Panel padding={0} gap={0} 
   const extra=signal(''),yaml=signal(''),extraBase=signal(''),yamlBase=signal(''),kind=signal('DOMAIN-SUFFIX'),value=signal(''),target=signal('DIRECT');
   const apps=signal<any[]>([]),appsBase=signal('[]'),appsReady=signal(false),appQuery=signal(''),picker=signal(false),catalog=signal<any[]>([]),scanning=signal(false),pickerQuery=signal(''),appEdit=signal<any>(null),appIndex=signal(-1);
   const libraryOpen=signal(false),libraryTab=signal('library'),library=signal<any[]>([]),libraryBase=signal('[]'),ids=signal<string[]>([]),idsBase=signal('[]'),templateID=signal(''),templateName=signal(''),templateYAML=signal(''),deleteTemplate=signal(''),libraryClose=signal(false);
-  const drafts=new Map<string,{extra:string;yaml:string;extraBase:string;yamlBase:string}>();let loadedScope='\u0000',seq=0;
+  const drafts=new Map<string,{extra:string;yaml:string;extraBase:string;yamlBase:string}>();let loadedScope='\u0000',seq=0,librarySeq=0;
 
 export function RulesPage(p:PageProps){
-  watchDesktopDraft('rules',()=>extra()!==extraBase()||yaml()!==yamlBase()||JSON.stringify(apps())!==appsBase()||!!appEdit()||!!value().trim()||libraryOpen()&& (JSON.stringify(library())!==libraryBase()||JSON.stringify(ids())!==idsBase()||templateName()!==(library().find(v=>v.id===templateID())?.name??'')||templateYAML()!==(library().find(v=>v.id===templateID())?.yaml??''))||[...drafts.entries()].some(([id,v])=>id!==loadedScope&&(v.extra!==v.extraBase||v.yaml!==v.yamlBase)));
+  cleanup(()=>{seq++;librarySeq++;});
+  const appsDirty=computed(()=>JSON.stringify(apps())!==appsBase());
+  const libraryDirty=computed(()=>JSON.stringify(library())!==libraryBase());
+  const idsDirty=computed(()=>JSON.stringify(ids())!==idsBase());
+  const templateDirty=computed(()=>{const current=library().find(v=>v.id===templateID());return templateName()!==(current?.name??'')||templateYAML()!==(current?.yaml??'');});
+  watchDesktopDraft('rules',()=>extra()!==extraBase()||yaml()!==yamlBase()||appsDirty()||!!appEdit()||!!value().trim()||libraryOpen()&&(libraryDirty()||idsDirty()||templateDirty())||[...drafts.entries()].some(([id,v])=>id!==loadedScope&&(v.extra!==v.extraBase||v.yaml!==v.yamlBase)));
   const profiles=computed(()=>p.snapshot().profiles??EMPTY_ARRAY);const rules=computed(()=>p.snapshot().effectiveRules??EMPTY_ARRAY);
   const groups=computed(()=>[...new Set<string>(['DIRECT','REJECT',...(p.snapshot().groups??EMPTY_ARRAY).map((v:any)=>v.name),...rules().map((v:any)=>v.adapter??v.Adapter).filter(Boolean)])]);
   const visible=computed(()=>filterRules(rules(),query(),adapter()));
@@ -51,13 +56,12 @@ export function RulesPage(p:PageProps){
   function editApp(application:any,index=-1){appEdit.set(index<0?{application,target:'DIRECT',includeHelpers:application.path?.endsWith('.app')??false}:copy(apps()[index]));appIndex.set(index);picker.set(false);err.set('');}
   async function chooseApp(){const r=await nativeCall<any>('desktop.file.open',{kind:'application'});if(r.path){const application=await p.call<any>('desktop.applications.inspect',{path:r.path});editApp(application);}}
   function commitApp(){if(!appEdit()?.application?.path||!appEdit()?.target)return;const list=copy(apps());const index=appIndex()<0?list.findIndex(v=>v.application.path===appEdit().application.path):appIndex();if(index<0)list.push(copy(appEdit()));else list[index]=copy(appEdit());apps.set(list);appEdit.set(null);}
-  async function openLibrary(){err.set('');const s=await p.call<any>('desktop.snapshot',{page:'rules',scopeId:scope()});library.set(copy(s.library??[]));libraryBase.set(JSON.stringify(library()));templateName.set('');templateYAML.set('');ids.set([...(s.scope?.templateIds??[])]);idsBase.set(JSON.stringify(ids()));templateID.set('');libraryOpen.set(true);}
+  async function openLibrary(){const current=++librarySeq;const reqScope=scope();err.set('');const s=await p.call<any>('desktop.snapshot',{page:'rules',scopeId:reqScope});if(current!==librarySeq||reqScope!==scope())return;library.set(copy(s.library??[]));libraryBase.set(JSON.stringify(library()));templateName.set('');templateYAML.set('');ids.set([...(s.scope?.templateIds??[])]);idsBase.set(JSON.stringify(ids()));templateID.set('');libraryOpen.set(true);}
   function pickTemplate(id:string){const v=library().find(v=>v.id===id);templateID.set(id);templateName.set(v?.name??'');templateYAML.set(v?.yaml??'');}
   function updateTemplate(){if(!templateName().trim()){err.set(tr('请输入模板名称','Enter a template name'));return;}const id=templateID()||`template-${Date.now().toString(16)}-${Math.random().toString(16).slice(2,10)}`;const next={id,name:templateName().trim(),yaml:templateYAML()};library.set([...library().filter(v=>v.id!==id),next]);templateID.set(id);err.set('');}
   function moveTemplate(index:number,direction:number){const next=[...ids()];if(index+direction<0||index+direction>=next.length)return;[next[index],next[index+direction]]=[next[index+direction],next[index]];ids.set(next);}
-  const templateDirty=()=>{const current=library().find(v=>v.id===templateID());return templateName()!==(current?.name??'')||templateYAML()!==(current?.yaml??'');};
   const currentLibrary=()=>{if(!templateDirty())return library();if(!templateName().trim())throw Error(tr('请输入模板名称','Enter a template name'));const id=templateID()||`template-${Date.now().toString(16)}-${Math.random().toString(16).slice(2,10)}`;return [...library().filter(v=>v.id!==id),{id,name:templateName().trim(),yaml:templateYAML()}];};
-  const closeLibrary=()=>{if(JSON.stringify(library())!==libraryBase()||JSON.stringify(ids())!==idsBase()||templateDirty())libraryClose.set(true);else libraryOpen.set(false);};
+  const closeLibrary=()=>{if(libraryDirty()||idsDirty()||templateDirty())libraryClose.set(true);else libraryOpen.set(false);};
   const scopeName=()=>scope()?profiles().find((v:any)=>v.id===scope())?.name??scope():tr('全局','Global');
   const selectedCatalog=computed(()=>{const list=catalog();const q=pickerQuery().toLowerCase();if(!q)return list;return list.filter(v=>[v.name,v.path,v.executable].join(' ').toLowerCase().includes(q));});
   const filteredApps=computed(()=>{const list=apps();const q=appQuery().toLowerCase();const out:{rule:any;index:number}[]=[];for(let index=0;index<list.length;index++){const rule=list[index];if(q&&![rule.application?.name,rule.application?.path,rule.target].join(' ').toLowerCase().includes(q))continue;out.push({rule,index});}return out;});
@@ -129,7 +133,7 @@ export function RulesPage(p:PageProps){
             <If when={!filteredApps().length}><Empty icon="search" title={apps().length?tr('没有匹配的应用','No matching applications'):tr('尚未添加应用','No application rules')} description={tr('选择已安装应用，或手动选择应用与可执行文件。','Choose an installed app, or select an app or executable manually.')}/></If>
           </Card>
         </Scroll>
-        <View style={{paddingHorizontal:PAD(),paddingTop:compact()?8:10,paddingBottom:compact()?8:16}}><SaveBar floating dirty={JSON.stringify(apps())!==appsBase()} busy={saving()} onDiscard={()=>apps.set(JSON.parse(appsBase()))} onSave={()=>void work(async()=>{await p.call('desktop.rules.save',{appRules:apps()});appsBase.set(JSON.stringify(apps()));notice.set(tr('应用分流已应用','Application rules applied'));})}/></View>
+        <View style={{paddingHorizontal:PAD(),paddingTop:compact()?8:10,paddingBottom:compact()?8:16}}><SaveBar floating dirty={appsDirty()} busy={saving()} onDiscard={()=>apps.set(JSON.parse(appsBase()))} onSave={()=>void work(async()=>{await p.call('desktop.rules.save',{appRules:apps()});appsBase.set(JSON.stringify(apps()));notice.set(tr('应用分流已应用','Application rules applied'));})}/></View>
       </View>
     </If>
     <If when={tab()==='extra'||tab()==='yaml'}>
@@ -178,10 +182,10 @@ export function RulesPage(p:PageProps){
       <If when={picker()}><View style={{gap:12}}>
         <SearchField value={pickerQuery()} onChange={v=>pickerQuery.set(v)} placeholder={tr('搜索应用或路径','Search app or path')}/>
         <If when={scanning()}><Label text={tr('正在扫描已安装应用…','Scanning installed applications…')} muted/></If>
-        <If when={!scanning()}><Card>
+        <If when={!scanning()}><Card style={{height:selectedCatalog().length>0?Math.min(340,Math.max(160,selectedCatalog().length*56)):undefined}}>
           <If when={selectedCatalog().length>0}>
-            <Each of={selectedCatalog()} key={(app:any)=>app.path||app.name}>{(app,index)=>
-              <View style={{minHeight:52,paddingHorizontal:16,paddingVertical:10,borderTopWidth:index()>0?1:0,borderColor:colors().grid,backgroundColor:colors().surface,transitionProperty:"background-color",transitionDuration:140}} hoverStyle={{backgroundColor:colors().hover}}>
+            <List each={selectedCatalog()} keyExtractor={(app:any)=>app.path||app.name} estimatedItemSize={56} style={{flex:1}} separator={<View style={{height:1,backgroundColor:colors().grid}}/>}>{(app)=>
+              <View style={{minHeight:52,paddingHorizontal:16,paddingVertical:10,backgroundColor:colors().surface,transitionProperty:"background-color",transitionDuration:140}} hoverStyle={{backgroundColor:colors().hover}}>
                 <Row justify="space-between" gap={12}>
                   <View style={{flex:1,minWidth:0,gap:3}}>
                     <Label text={app().name} weight={500} size={13} lines={1}/>
@@ -190,7 +194,7 @@ export function RulesPage(p:PageProps){
                   <Action quiet label={tr('选择','Choose')} onPress={()=>editApp(app())}/>
                 </Row>
               </View>}
-            </Each>
+            </List>
           </If>
           <If when={!selectedCatalog().length}><Empty icon="search" title={tr('没有找到应用','No applications found')} description={tr('可以手动选择应用或可执行文件','Select an application or executable manually')}/></If>
         </Card></If>
@@ -209,7 +213,7 @@ export function RulesPage(p:PageProps){
         <Label text={tr('确认后加入页面草稿，再点击保存并应用。','Confirm adds the rule to the page draft. Save and apply when ready.')} muted/>
       </View></If>
     </Modal>
-    <Modal title={`${tr('YAML 模板','YAML templates')} · ${scopeName()}`} open={libraryOpen()} onClose={closeLibrary} width={740} height={400} error={err()} footer={()=><Row justify="space-between"><Action label={tr('放弃更改','Discard')} disabled={saving()} onPress={()=>{library.set(JSON.parse(libraryBase()));ids.set(JSON.parse(idsBase()));libraryOpen.set(false);}}/><Action primary label={libraryTab()==='library'?tr('保存模板库','Save library'):tr('保存应用顺序','Save order')} disabled={saving()||(libraryTab()==='library'?JSON.stringify(library())===libraryBase()&&!templateDirty():JSON.stringify(ids())===idsBase())} onPress={()=>void work(async()=>{if(libraryTab()==='library'){const next=currentLibrary();await p.call('desktop.library.save',{library:next});library.set(next);libraryBase.set(JSON.stringify(next));if(templateName().trim()){const v=next.find(v=>v.name===templateName().trim());if(v)templateID.set(v.id);}}else{await p.call('desktop.rules.save',{id:scope(),templateIds:ids()});idsBase.set(JSON.stringify(ids()));}notice.set(tr('模板设置已保存','Template settings saved'));})}/></Row>}><Tabs value={libraryTab()} onChange={v=>libraryTab.set(v)} items={[{id:'library',label:tr('模板库','Library')},{id:'order',label:tr('应用顺序','Apply order')}]}/><If when={libraryTab()==='library'}>
+    <Modal title={`${tr('YAML 模板','YAML templates')} · ${scopeName()}`} open={libraryOpen()} onClose={closeLibrary} width={740} height={400} error={err()} footer={()=><Row justify="space-between"><Action label={tr('放弃更改','Discard')} disabled={saving()} onPress={()=>{library.set(JSON.parse(libraryBase()));ids.set(JSON.parse(idsBase()));libraryOpen.set(false);}}/><Action primary label={libraryTab()==='library'?tr('保存模板库','Save library'):tr('保存应用顺序','Save order')} disabled={saving()||(libraryTab()==='library'?!libraryDirty()&&!templateDirty():!idsDirty())} onPress={()=>void work(async()=>{if(libraryTab()==='library'){const next=currentLibrary();await p.call('desktop.library.save',{library:next});library.set(next);libraryBase.set(JSON.stringify(next));if(templateName().trim()){const v=next.find(v=>v.name===templateName().trim());if(v)templateID.set(v.id);}}else{await p.call('desktop.rules.save',{id:scope(),templateIds:ids()});idsBase.set(JSON.stringify(ids()));}notice.set(tr('模板设置已保存','Template settings saved'));})}/></Row>}><Tabs value={libraryTab()} onChange={v=>libraryTab.set(v)} items={[{id:'library',label:tr('模板库','Library')},{id:'order',label:tr('应用顺序','Apply order')}]}/><If when={libraryTab()==='library'}>
         <Row wrap gap={8} style={{alignItems:'center'}}>
           <Select value={templateID()} onChange={pickTemplate} items={[{value:'',title:tr('新建模板','New template')},...library().map(v=>({value:v.id,title:v.name}))]}/>
           <Action label={tr('新建','New')} onPress={()=>pickTemplate('')}/>

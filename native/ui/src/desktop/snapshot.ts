@@ -2,28 +2,6 @@ import type { Page } from "./types";
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
-function sameValue(a: any, b: any): boolean {
-  if (a === b) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  const aIsArray = Array.isArray(a);
-  if (aIsArray !== Array.isArray(b)) return false;
-  if (aIsArray) {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (!sameValue(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  const ak = Object.keys(a);
-  const bk = Object.keys(b);
-  if (ak.length !== bk.length) return false;
-  for (let i = 0; i < ak.length; i++) {
-    const key = ak[i];
-    if (!hasOwn.call(b, key) || !sameValue(a[key], b[key])) return false;
-  }
-  return true;
-}
-
 function mergeValue(previous: any, next: any): any {
   if (previous === next) return previous;
   if (previous === null || next === null || typeof previous !== "object" || typeof next !== "object") {
@@ -32,11 +10,21 @@ function mergeValue(previous: any, next: any): any {
   const prevIsArray = Array.isArray(previous);
   if (prevIsArray !== Array.isArray(next)) return next;
   if (prevIsArray) {
-    if (previous.length !== next.length) return next;
-    for (let i = 0; i < previous.length; i++) {
-      if (!sameValue(previous[i], next[i])) return next;
+    if (previous.length !== next.length) {
+      const mergedArr = new Array(next.length);
+      for (let i = 0; i < next.length; i++) {
+        mergedArr[i] = i < previous.length ? mergeValue(previous[i], next[i]) : next[i];
+      }
+      return mergedArr;
     }
-    return previous;
+    let same = true;
+    const mergedArr = new Array(next.length);
+    for (let i = 0; i < previous.length; i++) {
+      const merged = mergeValue(previous[i], next[i]);
+      mergedArr[i] = merged;
+      if (same && merged !== previous[i]) same = false;
+    }
+    return same ? previous : mergedArr;
   }
   const nextKeys = Object.keys(next);
   const prevKeys = Object.keys(previous);

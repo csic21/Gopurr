@@ -1,17 +1,18 @@
-import { List, Text, View, signal, windowSize } from "nsh";
+import { computed, List, Text, View, signal, windowSize } from "nsh";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 import { nativeCall } from "./client";
 import { Action, Empty, Heading, Label, Modal, RADIUS, Row, SearchField, Select, elevation, fmtTime, tint } from "./ui";
 import type { PageProps } from "./types";
 
-const query=signal(""),level=signal("all"),paused=signal(false),frozen=signal<any[]>([]),confirm=signal(false);
-type LogEntry={at:string;level:string;text:string};
+const query=signal(""),level=signal("all"),paused=signal(false),frozen=signal<LogEntry[]>([]),confirm=signal(false);
+type LogEntry={at:string;level:string;levelLower:string;text:string;displayTime:string};
 const normalize=(entry:any):LogEntry=>{
   const at=typeof entry?.at==="string"?entry.at:"";
   const entryLevel=typeof entry?.level==="string"&&entry.level?entry.level:"debug";
   const text=typeof entry?.text==="string"?entry.text:String(entry?.text??"");
-  return {at,level:entryLevel,text};
+  const displayTime=at?new Date(at).toLocaleTimeString():"";
+  return {at,level:entryLevel,levelLower:entryLevel.toLowerCase(),text,displayTime};
 };
 
 const levelTone=(value:string)=>value==="error"?colors().danger:value==="warning"?colors().warn:value==="info"?colors().muted:colors().faint;
@@ -21,13 +22,18 @@ const levelRail=(value:string)=>value==="error"?tint(colors().danger,"a6"):value
 export function LogsPage(p:PageProps) {
   const compact=()=>windowSize().width<960||windowSize().height<660;
   const pad=()=>compact()?16:24;
-  const all=():LogEntry[]=>(paused()?frozen():p.snapshot().logs??[]).map(normalize);
-  const filtered=()=>all().filter(v=>(level()==="all"||v.level.toLowerCase()===level())&&(v.level+" "+v.text).toLowerCase().includes(query().toLowerCase()));
+  const all=computed(():LogEntry[]=>paused()?frozen():(p.snapshot().logs??[]).map(normalize));
+  const filtered=computed(():LogEntry[]=>{
+    const lv=level();
+    const q=query().toLowerCase();
+    const list=all();
+    if(lv==="all"&&!q)return list;
+    return list.filter(v=>(lv==="all"||v.levelLower===lv)&&(!q||(v.levelLower+" "+v.text.toLowerCase()).includes(q)));
+  });
   const body=()=>filtered().map(v=>fmtTime(v.at)+" ["+v.level+"] "+v.text).join("\n");
   const filtering=()=>!!query().trim()||level()!=="all";
   const reset=()=>{query.set("");level.set("all");};
-  const pause=()=>{if(!paused())frozen.set([...all()]);paused.set(!paused());};
-  const time=(at:string)=>new Date(at).toLocaleTimeString();
+  const pause=()=>{if(!paused()){frozen.set([...all()]);paused.set(true);}else{paused.set(false);frozen.set([]);}};
   return <View testID="desktop-logs" class="flex-1 min-w-0 min-h-0">
     <View style={{flex:1,minWidth:0,minHeight:0,paddingHorizontal:pad(),paddingTop:compact()?10:20,paddingBottom:compact()?10:16,gap:compact()?8:14}}>
     <Heading title={tr("日志","Logs")} description={tr("内核运行记录与网络事件","Kernel activity and network events")}/>
@@ -41,13 +47,13 @@ export function LogsPage(p:PageProps) {
           <Action quiet danger label={tr("清空…","Clear…")} onPress={()=>confirm.set(true)}/>
         </Row>
       </View>
-      <List testID="logs-list" each={filtered()} keyExtractor={(v:any,i:number)=>v.at+"-"+i} class="flex-1 min-h-0" empty={<View class="flex-1 justify-center"><Empty icon={filtering()?"search":"logs"} title={tr("暂无日志","No logs")} description={filtering()?tr("没有日志匹配当前条件。","No logs match the current filters."):tr("内核事件会显示在这里。","Kernel events appear here.")} action={filtering()?()=><Action label={tr("重置筛选","Reset filters")} onPress={reset}/>:undefined}/></View>}>
-        {item=>{const entry=()=>normalize(item());return <View class="flex-row items-start border-b border-grid bg-surface hover:bg-hover" style={{gap:10,paddingLeft:12,paddingRight:16,paddingVertical:8,minHeight:36,transitionProperty:"background-color, border-color",transitionDuration:120,transitionTimingFunction:"ease-out"}}>
+      <List testID="logs-list" each={filtered()} keyExtractor={(v:LogEntry,i:number)=>v.at+"-"+i} class="flex-1 min-h-0" empty={<View class="flex-1 justify-center"><Empty icon={filtering()?"search":"logs"} title={tr("暂无日志","No logs")} description={filtering()?tr("没有日志匹配当前条件。","No logs match the current filters."):tr("内核事件会显示在这里。","Kernel events appear here.")} action={filtering()?()=><Action label={tr("重置筛选","Reset filters")} onPress={reset}/>:undefined}/></View>}>
+        {entry=><View class="flex-row items-start border-b border-grid bg-surface hover:bg-hover" style={{gap:10,paddingLeft:12,paddingRight:16,paddingVertical:8,minHeight:36,transitionProperty:"background-color, border-color",transitionDuration:120,transitionTimingFunction:"ease-out"}}>
           <View style={{width:2.5,alignSelf:"stretch",marginVertical:2,borderRadius:2,backgroundColor:levelRail(entry().level)}}/>
-          <View style={{width:compact()?62:68,paddingTop:2}}><Label text={time(entry().at)} muted size={10.5} mono tabular lines={1}/></View>
+          <View style={{width:compact()?62:68,paddingTop:2}}><Label text={entry().displayTime} muted size={10.5} mono tabular lines={1}/></View>
           <Row gap={5} style={{width:compact()?58:64,paddingTop:2}}><View class="bg-transparent" style={{width:5,height:5,borderRadius:2.5,backgroundColor:levelTone(entry().level)}}/><Label text={entry().level} size={10.5} weight={600} color={levelTone(entry().level)} lines={1}/></Row>
           <Text class="flex-1 min-w-0 font-mono text-text" style={{fontSize:12,lineHeight:17}}>{entry().text}</Text>
-        </View>;}}
+        </View>}
       </List>
       <View class="flex-row items-center justify-between gap-3 border-t border-border" style={{height:30,minHeight:30,paddingHorizontal:14}}>
         <Row gap={6} style={{flexShrink:1,minWidth:0}}><If when={paused()}><View class="bg-warn" style={{width:6,height:6,borderRadius:3}}/><Label text={tr("已暂停显示，内核仍在记录","Display paused; the kernel continues logging")} color={colors().warn} size={11.5} lines={1}/></If></Row>

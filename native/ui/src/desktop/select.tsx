@@ -11,14 +11,17 @@ import check from '../../assets/icons/check.svg';
 // and preserves highlight across 1s snapshot refreshes.
 export function Select(p:{items:{value:string;title:string}[];value:string;onChange:(v:string)=>void;label?:string;disabled?:boolean;testID?:string}) {
   const open=signal(false),width=signal(116),items=signal<CommandItem[]>([]);
-  let signature='',trigger:ViewRef|undefined,alive=true;
-  cleanup(()=>{alive=false;});
+  let lastItems:CommandItem[]=[],lastValue='',trigger:ViewRef|undefined;
   effect(()=>{
-    const next=p.items.map(item=>({id:item.value,label:item.title,checked:item.value===p.value}));
-    const key=JSON.stringify(next);
+    const src=p.items;
+    const val=p.value;
     // Snapshots arrive each second. Identical options must not rebuild the
     // native rows, reset their highlight or replay an opening animation.
-    if(key!==signature){signature=key;items.set(next);}
+    if(val===lastValue && src.length===lastItems.length && src.every((item,i)=>lastItems[i].id===item.value && lastItems[i].label===item.title)) return;
+    const next=src.map(item=>({id:item.value,label:item.title,checked:item.value===val}));
+    lastItems=next;
+    lastValue=val;
+    items.set(next);
   });
   effect(()=>{if(p.disabled)open.set(false);});
   const close=()=>open.set(false);

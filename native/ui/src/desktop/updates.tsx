@@ -16,11 +16,11 @@ function UpdateProgress(p:{value:number;indeterminate:()=>boolean}) {
     void animation.start();
   });
   cleanup(()=>animation?.stop());
-  const shift=position.interpolate({inputRange:[0,1],outputRange:[-.3*width(),width()]});
+  const shift=()=>position.interpolate({inputRange:[0,1],outputRange:[-.3*width(),width()]});
   return <View onLayout={({bounds})=>width.set(bounds.size.width)}>
     <Meter testID="desktop-update-progress" value={p.value} indeterminate={p.indeterminate()} accessibilityLabel={tr('更新进度','Update progress')}
       trackStyle={{height:6,borderRadius:3,backgroundColor:colors().border,overflow:'hidden'}}
-      indicatorStyle={{height:6,borderRadius:3,backgroundColor:colors().accent,...(p.indeterminate()?{width:'30%',transform:[{translateX:shift}]}:{})}}/>
+      indicatorStyle={{height:6,borderRadius:3,backgroundColor:colors().accent,...(p.indeterminate()?{width:'30%',transform:[{translateX:shift()}]}:{})}}/>
   </View>;
 }
 

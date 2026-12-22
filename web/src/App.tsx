@@ -184,6 +184,18 @@ function Console({
   const groupsLoadedRef = useRef(false);
   const logCursorRef = useRef(0);
   const logsEpochRef = useRef(0);
+  const mountedRef = useRef(true);
+  const pageRef = useRef<Page>(page);
+  const logLevelRef = useRef<LogLevel>(logLevel);
+  const mutationEpochRef = useRef(0);
+  pageRef.current = page;
+  logLevelRef.current = logLevel;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const notify = useCallback((text: string, bad = false) => {
     setToast({ text, bad });
@@ -254,32 +266,36 @@ function Console({
     busyRef.current = true;
     setBusy(true);
     try {
+      const reqPage = page;
+      const reqLogLevel = logLevel;
+      const epoch = mutationEpochRef.current;
       const logEpoch = logsEpochRef.current;
       const usedAfter = logCursorRef.current;
       const [nextStatus, groupsRes, connsRes, logsRes] = await Promise.all([
         api.status(),
         api.groups(),
-        page === "connections" ? api.connections() : Promise.resolve(null),
-        page === "logs"
-          ? api.logs(logLevel, usedAfter > 0 ? usedAfter : undefined)
+        reqPage === "connections" ? api.connections() : Promise.resolve(null),
+        reqPage === "logs"
+          ? api.logs(reqLogLevel, usedAfter > 0 ? usedAfter : undefined)
           : Promise.resolve(null),
       ]);
+      if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
       applyStatus(nextStatus);
       groupsLoadedRef.current = true;
       if (!groupsRes.unchanged) {
         applyGroups(groupsRes.data.groups, nextStatus.mode);
       }
-      if (connsRes && !connsRes.unchanged) {
+      if (connsRes && !connsRes.unchanged && pageRef.current === "connections") {
         setConnections(connsRes.data.connections);
       }
-      if (logsRes) {
+      if (logsRes && pageRef.current === "logs" && logLevelRef.current === reqLogLevel) {
         applyLogsResult(logsRes, usedAfter, logEpoch);
       }
     } catch (error) {
-      notify(errorText(error), true);
+      if (mountedRef.current) notify(errorText(error), true);
     } finally {
       busyRef.current = false;
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }, [applyGroups, applyLogsResult, applyStatus, errorText, logLevel, notify, page]);
 
@@ -287,21 +303,24 @@ function Console({
     let cancelled = false;
     let ticking = false;
     const tick = async () => {
-      if (cancelled || document.hidden || ticking) return;
+      if (cancelled || document.hidden || ticking || busyRef.current) return;
       ticking = true;
       try {
-        const needGroups = !groupsLoadedRef.current || page === "overview" || page === "proxies";
+        const reqPage = page;
+        const reqLogLevel = logLevel;
+        const epoch = mutationEpochRef.current;
+        const needGroups = !groupsLoadedRef.current || reqPage === "overview" || reqPage === "proxies";
         const logEpoch = logsEpochRef.current;
         const usedAfter = logCursorRef.current;
         const [nextStatus, groupsRes, connsRes, logsRes] = await Promise.all([
           api.status(),
           needGroups ? api.groups() : Promise.resolve(null),
-          page === "connections" ? api.connections() : Promise.resolve(null),
-          page === "logs"
-            ? api.logs(logLevel, usedAfter > 0 ? usedAfter : undefined)
+          reqPage === "connections" ? api.connections() : Promise.resolve(null),
+          reqPage === "logs"
+            ? api.logs(reqLogLevel, usedAfter > 0 ? usedAfter : undefined)
             : Promise.resolve(null),
         ]);
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current || epoch !== mutationEpochRef.current || busyRef.current) return;
         applyStatus(nextStatus);
         if (groupsRes) {
           groupsLoadedRef.current = true;
@@ -309,10 +328,10 @@ function Console({
             applyGroups(groupsRes.data.groups, nextStatus.mode);
           }
         }
-        if (connsRes && !connsRes.unchanged) {
+        if (connsRes && !connsRes.unchanged && pageRef.current === "connections") {
           setConnections(connsRes.data.connections);
         }
-        if (logsRes) {
+        if (logsRes && pageRef.current === "logs" && logLevelRef.current === reqLogLevel) {
           applyLogsResult(logsRes, usedAfter, logEpoch);
         }
       } catch (error) {
@@ -338,27 +357,32 @@ function Console({
     async (action: () => Promise<unknown>, success?: string) => {
       if (busyRef.current) return;
       busyRef.current = true;
+      mutationEpochRef.current += 1;
       setBusy(true);
       try {
         await action();
+        const epoch = ++mutationEpochRef.current;
         const [nextStatus, groupsRes, connsRes] = await Promise.all([
           api.status(),
           api.groups(),
-          page === "connections" ? api.connections() : Promise.resolve(null),
+          pageRef.current === "connections" ? api.connections() : Promise.resolve(null),
         ]);
+        if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
         applyStatus(nextStatus);
         groupsLoadedRef.current = true;
         if (!groupsRes.unchanged) {
           applyGroups(groupsRes.data.groups, nextStatus.mode);
         }
-        if (connsRes && !connsRes.unchanged) {
+        if (connsRes && !connsRes.unchanged && pageRef.current === "connections") {
           setConnections(connsRes.data.connections);
         }
         notify(success || t("操作成功"));
       } catch (error) {
-        notify(errorText(error), true);
+        if (mountedRef.current) notify(errorText(error), true);
         try {
+          const epoch = mutationEpochRef.current;
           const [nextStatus, groupsRes] = await Promise.all([api.status(), api.groups()]);
+          if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
           applyStatus(nextStatus);
           groupsLoadedRef.current = true;
           if (!groupsRes.unchanged) {
@@ -369,10 +393,10 @@ function Console({
         }
       } finally {
         busyRef.current = false;
-        setBusy(false);
+        if (mountedRef.current) setBusy(false);
       }
     },
-    [applyGroups, applyStatus, errorText, notify, page, t],
+    [applyGroups, applyStatus, errorText, notify, t],
   );
 
   const handleMode = useCallback(
@@ -415,16 +439,18 @@ function Console({
 
   const handleDelay = useCallback(
     async (group: string, names: string[]) => {
+      const epoch = mutationEpochRef.current;
       try {
         await api.delay(group, names);
         const groupsRes = await api.groups();
+        if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
         groupsLoadedRef.current = true;
         if (!groupsRes.unchanged) {
           applyGroups(groupsRes.data.groups, statusRef.current?.mode ?? "rule");
         }
         notify(t("测试完成"));
       } catch (error) {
-        notify(errorText(error), true);
+        if (mountedRef.current) notify(errorText(error), true);
       }
     },
     [applyGroups, errorText, notify, t],

@@ -7,16 +7,13 @@ import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
 import { tr } from '../i18n';
+import { deviceIP, directionFlags, formatClipBytes, peerDirection, serviceProtocol } from "../shared/mesh";
 import checkMark from '../../assets/icons/check.svg';
 
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-const deviceIP=(d:any)=>(d?.ips??[]).find((ip:string)=>!ip.includes(':'))??d?.ips?.[0]??'';
-const formatClipBytes=(n:number)=>n>=(1<<30)?`${(n/(1<<30)).toFixed(2)} GiB`:n>=(1<<20)?`${(n/(1<<20)).toFixed(1)} MiB`:n>=1024?`${(n/1024).toFixed(1)} KiB`:`${Math.max(0,n)} B`;
-const peerDirection=(p:{allowSend?:boolean;allowReceive?:boolean})=>p.allowSend&&p.allowReceive?'both':p.allowSend?'send':p.allowReceive?'receive':'paused';
-const directionFlags=(dir:string)=>({allowSend:dir==='both'||dir==='send',allowReceive:dir==='both'||dir==='receive'});
 const peerClipStatus=(peer:any)=>peer.pinMismatch?tr('指纹不匹配，已拒绝同步','Fingerprint mismatch · sync refused'):peer.blocked?tr('组网已封禁','Blocked'):`${peer.online?tr('在线','Online'):tr('离线','Offline')}${peer.fingerprint?` · ${tr('指纹','Fingerprint')} ${peer.fingerprint}`:''}`;
 export function filterDevices(devices:any[],query:string){const q=query.trim().toLowerCase();return devices.filter(d=>!q||[d.name,d.dnsName,d.owner,d.login,...(d.ips??[])].join(' ').toLowerCase().includes(q));}
-export function serviceProtocol(services:{protocol:string;port:number}[]){return services.map(s=>`${s.port}/${s.protocol}`).join(',');}
+export { serviceProtocol };
 
 const tab=signal('devices'),query=signal(''),error=signal(''),notice=signal(''),working=signal(false),guide=signal(false),prepare=signal(false),detail=signal<any>(null),portsOpen=signal(false),portDraft=signal(''),allowAfterSave=signal(false),clear=signal(false),quick=signal<any>(null),quickKind=signal('ssh'),quickPort=signal('22'),quickUser=signal(''),remember=signal(true),probe=signal<any>(null),quickError=signal(''),loginPending=signal(false);
 
@@ -65,7 +62,15 @@ export function MeshPage(p:PageProps){
   const allowed=()=>s().shieldsKnown&&!s().shieldsUp;
   const services=()=>s().services??[];const blocked=()=>s().blocked??[];
   async function work(fn:()=>Promise<void>,quickContext=false){if(working())return;working.set(true);if(quickContext){quickError.set('');quickNotice.set('');}else error.set('');notice.set('');try{await fn();await p.refresh();}catch(e){(quickContext?quickError:error).set(errorText(e));}finally{working.set(false);}}
-  const action=(action:string)=>{if(action==='disconnect')loginPending.set(false);void work(async()=>{await p.call('desktop.mesh.action',{action});});};
+  const action=(action:string)=>{
+    if(action==='disconnect'){
+      loginPending.set(false);
+      error.set('');notice.set('');
+      void p.call('desktop.mesh.action',{action:'disconnect'}).then(()=>p.refresh()).catch(e=>error.set(errorText(e)));
+      return;
+    }
+    void work(async()=>{await p.call('desktop.mesh.action',{action});});
+  };
   async function beginConnect(){loginPending.set(true);try{await p.call('desktop.mesh.action',{action:'connect'});}catch(e){loginPending.set(false);throw e;}}
   effect(()=>{if(loginPending()&&s().authURL&&m().managed&&s().shieldsKnown&&s().shieldsUp&&!m().busy&&!working()){loginPending.set(false);void work(login);}});
   async function login(){const r=await p.call<any>('desktop.mesh.action',{action:'login'});if(r.url)await nativeCall('desktop.openURL',{url:r.url});}
@@ -110,7 +115,7 @@ export function MeshPage(p:PageProps){
           </View>
           <Row gap={6} style={{flexShrink:0}}>
             <If when={s().running&&!accessReady()}><Action label={tr('准备访问','Prepare access')} disabled={busy()} onPress={()=>prepare.set(true)}/></If>
-            <Action label={s().running||s().authURL||m().busy?tr('断开组网','Disconnect'):tr('连接组网','Connect')} primary={!s().running} disabled={working()} onPress={()=>s().running||s().authURL||m().busy?action('disconnect'):guide.set(true)}/>
+            <Action label={s().running||s().authURL||m().busy?tr('断开组网','Disconnect'):tr('连接组网','Connect')} primary={!s().running} disabled={!(s().running||s().authURL||m().busy)&&working()} onPress={()=>s().running||s().authURL||m().busy?action('disconnect'):guide.set(true)}/>
           </Row>
         </View>
         <View style={{height:1,backgroundColor:colors().grid}}/>

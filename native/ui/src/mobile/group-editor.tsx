@@ -1,5 +1,5 @@
 import { PressableRow } from "./ui";
-import { cleanup, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, List, Scroll, signal, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 
 import type { ProxyEditorGroup, ProxyEditorNode } from "../client";
@@ -12,8 +12,8 @@ import {
 } from "./store";
 import type { Subpage } from "./store";
 import {
-  buildDeleteGroupEdits, buildResetGroupEdits, buildSaveGroupEdits,
-  protocolLabel, wouldCreateGroupCycle,
+  buildDeleteGroupEdits, buildGroupCycleGraph, buildResetGroupEdits, buildSaveGroupEdits,
+  protocolLabel, wouldCreateGroupCycleFromGraph,
 } from "./proxy-helpers";
 import { openNodeEditor } from "./node-editor";
 import {
@@ -307,7 +307,7 @@ export function GroupEditorPage() {
   };
 
   // Candidate members for picker (with cycle prevention & inherited dedup)
-  const allCandidateItems = () => {
+  const allCandidateItems = computed(() => {
     const ed = editor();
     if (!ed) return [];
     const curGroupName = gName().trim() || group()?.name || "";
@@ -316,12 +316,13 @@ export function GroupEditorPage() {
     for (const n of ed.nodes) nodeTypeMap.set(n.name, protocolLabel(n.type));
     const groupTypeMap = new Map<string, string>();
     for (const g of ed.groups) if (!g.deleted && !g.missing) groupTypeMap.set(g.name, groupTypeLabel(g.type));
+    const cycleGraph = buildGroupCycleGraph(ed.groups);
 
     const out: { name: string; kind: string; proto: string; disabled: boolean; reason?: string }[] = [];
     for (const name of ed.availableNames ?? ed.options ?? []) {
       if (inheritedSet.has(name)) continue;
       const isGroup = groupTypeMap.has(name);
-      const createsCycle = isGroup && wouldCreateGroupCycle(ed.groups, curGroupName, name);
+      const createsCycle = isGroup && wouldCreateGroupCycleFromGraph(cycleGraph, curGroupName, name);
       const proto = name === "DIRECT" || name === "REJECT" ? tr("内置", "Built-in") : (nodeTypeMap.get(name) ?? groupTypeMap.get(name) ?? tr("节点", "Node"));
       out.push({
         name,
@@ -332,17 +333,17 @@ export function GroupEditorPage() {
       });
     }
     return out;
-  };
+  });
 
-  const pickerProtocols = () => {
+  const pickerProtocols = computed(() => {
     const set = new Set<string>();
     for (const item of allCandidateItems()) {
       if (item.proto !== "builtin" && item.proto !== "group") set.add(item.proto);
     }
     return ["all", ...Array.from(set).slice(0, 6)];
-  };
+  });
 
-  const filteredCandidates = () => {
+  const filteredCandidates = computed(() => {
     const q = memberPickerSearch().trim().toLowerCase();
     const p = memberPickerProto();
     return allCandidateItems().filter(item => {
@@ -350,7 +351,7 @@ export function GroupEditorPage() {
       if (q && !`${item.name} ${item.kind}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  };
+  });
 
   const toggleCandidate = (name: string) => {
     const list = currentList();

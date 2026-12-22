@@ -11,6 +11,7 @@ import {
 } from "./ui";
 import { SaveBar } from "./settings";
 import { watchDesktopDraft } from "./drafts";
+import { createDelayQueue } from "../shared/delay-queue";
 import {
   extractNodeForm, isBuiltinNode, mergeDiff, runConcurrentPool,
   type StructuredNodeForm,
@@ -41,13 +42,47 @@ const pageError = signal("");
 // Editor metadata & inspector state
 const editorModel = signal<ProxyEditorModel | null>(null);
 const editorProfileLoaded = signal("");
+let editorLoadSeq = 0;
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let noticeToken = 0;
+function showNotice(msg: string) {
+  if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+  const token = ++noticeToken;
+  notice.set(msg);
+  noticeTimer = setTimeout(() => {
+    noticeTimer = undefined;
+    if (token === noticeToken) notice.set("");
+  }, 4000);
+}
 const inspectorTarget = signal<{ kind: "node" | "group"; row: any; isNew?: boolean } | null>(null);
 const nodeForm = signal<StructuredNodeForm>(extractNodeForm({}));
-const nodeBase = signal("");
+const nodeBase = signal<StructuredNodeForm | null>(null);
 const nodeGroups = signal<Set<string>>(new Set());
-const nodeGroupsBase = signal("");
+const nodeGroupsBase = signal<Set<string> | null>(null);
 const groupForm = signal<GroupFormState>(extractGroupForm({}));
-const groupBase = signal("");
+const groupBase = signal<GroupFormState | null>(null);
+function sameForm(a: Record<string, any> | null, b: Record<string, any>): boolean {
+  if (!a) return false;
+  const keys = Object.keys(b);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const av = a[k];
+    const bv = b[k];
+    if (av === bv) continue;
+    if (Array.isArray(av) && Array.isArray(bv)) {
+      if (av.length !== bv.length) return false;
+      for (let j = 0; j < av.length; j++) if (av[j] !== bv[j]) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+function sameSet(a: Set<string> | null, b: Set<string>): boolean {
+  if (!a || a.size !== b.size) return false;
+  for (const v of b) if (!a.has(v)) return false;
+  return true;
+}
 const inspectorError = signal("");
 const inspectorSaving = signal(false);
 const memberPickerOpen = signal(false);
@@ -57,41 +92,20 @@ const focusedNode = signal("");
 const liveDelays = signal<Record<string, { delay: number; delayKnown: boolean }>>({});
 const testing = signal<{ active: boolean; done: number; total: number }>({ active: false, done: 0, total: 0 });
 let testRunSeq = 0;
-let pendingDelays: Record<string, { delay: number; delayKnown: boolean }> = {};
-let hasPendingDelays = false;
-let pendingDelayTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearPendingDelayTimer() {
-  if (pendingDelayTimer !== null) {
-    clearTimeout(pendingDelayTimer);
-    pendingDelayTimer = null;
-  }
-}
+const delayQueue = createDelayQueue<{ delay: number; delayKnown: boolean }>((chunk) => {
+  liveDelays.set({ ...liveDelays(), ...chunk });
+}, 80);
 
 function flushPendingDelays() {
-  clearPendingDelayTimer();
-  if (!hasPendingDelays) return;
-  const chunk = pendingDelays;
-  pendingDelays = {};
-  hasPendingDelays = false;
-  liveDelays.set({ ...liveDelays(), ...chunk });
+  delayQueue.flush();
 }
 
 function discardPendingDelays() {
-  clearPendingDelayTimer();
-  pendingDelays = {};
-  hasPendingDelays = false;
+  delayQueue.discard();
 }
 
 function queueDelayResult(name: string, delay: number) {
-  pendingDelays[name] = { delay, delayKnown: true };
-  hasPendingDelays = true;
-  if (pendingDelayTimer === null) {
-    pendingDelayTimer = setTimeout(() => {
-      pendingDelayTimer = null;
-      flushPendingDelays();
-    }, 80);
-  }
+  delayQueue.queue(name, { delay, delayKnown: true });
 }
 
 function delayLabel(item: any): string {
@@ -145,14 +159,14 @@ export function ProxiesPage(p: PageProps) {
   // Auto-collapse left group rail into a native Select at top of node list when 800 <= contentWidth < 960 and inspector is open!
   const collapseRailToSelect = () => inlineInspector() && contentWidth() < 960;
 
-  const inspectorDirty = () => {
+  const inspectorDirty = computed(() => {
     const t = inspectorTarget();
     if (!t) return false;
     if (t.kind === "node") {
-      return JSON.stringify(nodeForm()) !== nodeBase() || JSON.stringify([...nodeGroups()].sort()) !== nodeGroupsBase();
+      return !sameForm(nodeBase(), nodeForm()) || !sameSet(nodeGroupsBase(), nodeGroups());
     }
-    return JSON.stringify(groupForm()) !== groupBase();
-  };
+    return !sameForm(groupBase(), groupForm());
+  });
 
   watchDesktopDraft("proxies", () => inspectorDirty() || inspectorSaving());
 
@@ -167,7 +181,6 @@ export function ProxiesPage(p: PageProps) {
   });
 
   // Load editor metadata for active profile (for local/edited badges, All Nodes view, and inline editing)
-  let editorLoadSeq = 0;
   const loadEditorModel = async (profileId: string, force = false) => {
     if (!profileId) {
       editorModel.set(null);
@@ -202,6 +215,8 @@ export function ProxiesPage(p: PageProps) {
 
   cleanup(() => {
     testRunSeq++;
+    if (noticeTimer !== undefined) { clearTimeout(noticeTimer); noticeTimer = undefined; }
+    noticeToken++;
     batch(() => {
       flushPendingDelays();
       if (testing().active) testing.set({ active: false, done: 0, total: 0 });
@@ -248,7 +263,7 @@ export function ProxiesPage(p: PageProps) {
     for (const g of groups()) {
       for (const m of g.members ?? []) {
         if (gSet.has(m.name) || isBuiltinNode(m.name)) continue;
-        if (!byName.has(m.name)) byName.set(m.name, { ...m });
+        if (!byName.has(m.name)) byName.set(m.name, m);
       }
     }
     for (const n of editorModel()?.nodes ?? []) {
@@ -434,11 +449,17 @@ export function ProxiesPage(p: PageProps) {
       const res = await p.call<Record<string, { delay?: number }>>("desktop.node.delay", { name });
       if (String(p.snapshot().activeProfile ?? "") !== profileAtStart) return;
       const d = delayResultDelay(res, name);
-      liveDelays.set({ ...liveDelays(), [name]: { delay: d, delayKnown: true } });
+      const cur = liveDelays()[name];
+      if (!cur || !cur.delayKnown || cur.delay !== d) {
+        liveDelays.set({ ...liveDelays(), [name]: { delay: d, delayKnown: true } });
+      }
       void p.refresh();
     } catch {
       if (String(p.snapshot().activeProfile ?? "") !== profileAtStart) return;
-      liveDelays.set({ ...liveDelays(), [name]: { delay: 0, delayKnown: true } });
+      const cur = liveDelays()[name];
+      if (!cur || !cur.delayKnown || cur.delay !== 0) {
+        liveDelays.set({ ...liveDelays(), [name]: { delay: 0, delayKnown: true } });
+      }
     }
   };
 
@@ -496,17 +517,17 @@ export function ProxiesPage(p: PageProps) {
       const gs = new Set(defGroup);
       inspectorTarget.set({ kind: "node", row: { source: "", localId: "", name: clonedForm.name, type: clonedForm.type, server: clonedForm.server, port: Number(clonedForm.port) || 443, options: row.options }, isNew: true });
       nodeForm.set(clonedForm);
-      nodeBase.set(""); // immediately dirty so user can save copy directly
+      nodeBase.set(null); // immediately dirty so user can save copy directly
       nodeGroups.set(gs);
-      nodeGroupsBase.set(JSON.stringify([...gs].sort()));
+      nodeGroupsBase.set(new Set(gs));
     } else {
       const form = extractNodeForm(row);
       const gs = new Set(groupsContainingNode(m, row.name));
       inspectorTarget.set({ kind: "node", row });
       nodeForm.set(form);
-      nodeBase.set(JSON.stringify(form));
+      nodeBase.set({ ...form });
       nodeGroups.set(gs);
-      nodeGroupsBase.set(JSON.stringify([...gs].sort()));
+      nodeGroupsBase.set(new Set(gs));
     }
     inspectorError.set("");
   };
@@ -520,7 +541,7 @@ export function ProxiesPage(p: PageProps) {
       const form = extractGroupForm(row);
       inspectorTarget.set({ kind: "group", row, isNew: true });
       groupForm.set(form);
-      groupBase.set("");
+      groupBase.set(null);
       inspectorError.set("");
       return;
     }
@@ -529,7 +550,7 @@ export function ProxiesPage(p: PageProps) {
     const form = extractGroupForm(row);
     inspectorTarget.set({ kind: "group", row });
     groupForm.set(form);
-    groupBase.set(JSON.stringify(form));
+    groupBase.set({ ...form, inheritedMembers: [...form.inheritedMembers], appendMembers: [...form.appendMembers], members: [...form.members] });
     inspectorError.set("");
   };
 
@@ -565,8 +586,7 @@ export function ProxiesPage(p: PageProps) {
       await p.call("desktop.proxies.save", { id: m.id, edits: nextEdits });
       await p.refresh();
       await loadEditorModel(m.id, true);
-      notice.set(tr("已保存并应用更改", "Changes saved and applied"));
-      setTimeout(() => { if (notice() === tr("已保存并应用更改", "Changes saved and applied")) notice.set(""); }, 4000);
+      showNotice(tr("已保存并应用更改", "Changes saved and applied"));
       await closeInspector(true);
     } catch (e) {
       inspectorError.set(e instanceof Error ? e.message : String(e));
@@ -586,13 +606,13 @@ export function ProxiesPage(p: PageProps) {
       const form = extractNodeForm(t.row);
       const gs = new Set(groupsContainingNode(editorModel(), t.row.name));
       nodeForm.set(form);
-      nodeBase.set(JSON.stringify(form));
+      nodeBase.set({ ...form });
       nodeGroups.set(gs);
-      nodeGroupsBase.set(JSON.stringify([...gs].sort()));
+      nodeGroupsBase.set(new Set(gs));
     } else {
       const form = extractGroupForm(t.row);
       groupForm.set(form);
-      groupBase.set(JSON.stringify(form));
+      groupBase.set({ ...form, inheritedMembers: [...form.inheritedMembers], appendMembers: [...form.appendMembers], members: [...form.members] });
     }
     inspectorError.set("");
   };
@@ -633,8 +653,7 @@ export function ProxiesPage(p: PageProps) {
       if (inspectorTarget()?.kind === "node" && inspectorTarget()?.row?.name === row.name) {
         await closeInspector(true);
       }
-      notice.set(isDelete ? tr("已删除节点", "Proxy deleted") : tr("已恢复订阅原值", "Restored to subscription"));
-      setTimeout(() => notice.set(""), 4000);
+      showNotice(isDelete ? tr("已删除节点", "Proxy deleted") : tr("已恢复订阅原值", "Restored to subscription"));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (inspectorOpen()) inspectorError.set(msg);
@@ -803,7 +822,7 @@ export function ProxiesPage(p: PageProps) {
       return parts.join(" · ");
     };
 
-    const rowMenuItems = (): MenuPopoverItem[] => {
+    const rowMenuItems = computed<MenuPopoverItem[]>(() => {
       const items: MenuPopoverItem[] = [];
       if (canEdit()) {
         items.push({ id: "edit", label: tr("编辑节点", "Edit proxy"), icon: "pencil", onPress: () => void openNodeInspector(name()) });
@@ -822,7 +841,7 @@ export function ProxiesPage(p: PageProps) {
         items.push({ id: "delete", label: tr("删除节点", "Delete proxy"), icon: "trash", danger: true, dividerBefore: true, onPress: () => void deleteOrRestoreNode(meta()) });
       }
       return items;
-    };
+    });
 
     return <View style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: colors().grid, backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().surface, ...MOTION }} hoverStyle={{ backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().hover }}>
       <View style={{ position: "absolute", left: 4, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : isEditingThis() ? colors().warn : "transparent" }} />
@@ -1207,8 +1226,7 @@ export function ProxiesPage(p: PageProps) {
       defaultGroupName={selectedGroup()?.name}
       groups={visibleGroups()}
       onSaved={(msg) => {
-        notice.set(msg);
-        setTimeout(() => notice.set(""), 4000);
+        showNotice(msg);
         void loadEditorModel(String(p.snapshot().activeProfile ?? ""), true);
       }}
     />

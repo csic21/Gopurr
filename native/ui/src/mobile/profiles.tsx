@@ -1,5 +1,5 @@
 import { PressableRow } from "./ui";
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 
 import { call } from "../client";
 import type { ParseResult, Profile, ProfileEditor, ProfileExport, ProfileMutation } from "../client";
@@ -11,6 +11,7 @@ import {
   openProxiesFilteredLocal, profiles, proxyEditorData, refresh, refreshLists,
   saveProxyEdits, selectedGroup, showToast, status, switchProfile, tasks, vpnActive,
 } from "./store";
+import { detectInputKind } from "../shared/proxy-common";
 import { buildBatchAddNodesEdits, findDefaultTargetGroups } from "./proxy-helpers";
 import { openGroupsManager } from "./group-editor";
 import {
@@ -62,26 +63,17 @@ const aggregateDetail = signal<Profile | null>(null);
 
 let detectTimer: ReturnType<typeof setTimeout> | undefined;
 let detectSeq = 0;
+let editLoadSeq = 0;
+
+function cancelSmartDetect(): void {
+  clearTimeout(detectTimer);
+  detectTimer = undefined;
+  detectSeq++;
+}
 
 export function openAddProfileSheet(): void {
   importError.set("");
   adding.set(true);
-}
-
-function quickHeuristicKind(raw: string): "empty" | "url" | "nodes" | "clash_yaml" {
-  const s = raw.trim();
-  if (!s) return "empty";
-  if (/^https?:\/\/\S+$/i.test(s) && !s.includes("\n")) {
-    if (/^https?:\/\/[^/\s@]+@[^/\s]+/i.test(s)) return "nodes";
-    return "url";
-  }
-  if (/^(vless|vmess|trojan|ss|ssr|hysteria|hysteria2|hy2|tuic|wireguard|wg|socks|socks5|socks5h):\/\//i.test(s)) {
-    return "nodes";
-  }
-  if (/^\s*(proxies|proxy-groups|rules)\s*:/m.test(s)) {
-    return "clash_yaml";
-  }
-  return "clash_yaml";
 }
 
 function scheduleSmartDetect(text: string, mode: "auto" | "url" | "nodes") {
@@ -93,6 +85,7 @@ function scheduleSmartDetect(text: string, mode: "auto" | "url" | "nodes") {
   }
   const seq = ++detectSeq;
   detectTimer = setTimeout(() => {
+    detectTimer = undefined;
     void call<ParseResult>("proxies.parse", { text: trimmed, mode })
       .then(res => {
         if (seq === detectSeq) detectedParse.set(res);
@@ -125,7 +118,7 @@ function effectiveDetectedKind(): "empty" | "url" | "nodes" | "clash_yaml" | "un
   if (importModeOverride() === "nodes") return "nodes";
   const parsed = detectedParse();
   if (parsed && parsed.kind !== "empty") return parsed.kind;
-  return quickHeuristicKind(raw);
+  return detectInputKind(raw);
 }
 
 function isAmbiguousHttpInput(): boolean {
@@ -194,83 +187,91 @@ async function importProfile() {
   if (!raw) return;
   importError.set("");
   const mode = importModeOverride();
+  let caughtImportErr = "";
   const ok = await action("import", async () => {
-    let parsed: ParseResult | null = null;
     try {
-      parsed = await call<ParseResult>("proxies.parse", { text: raw, mode });
-    } catch {
-      parsed = null;
-    }
+      let parsed: ParseResult | null = null;
+      try {
+        parsed = await call<ParseResult>("proxies.parse", { text: raw, mode });
+      } catch {
+        parsed = null;
+      }
 
-    const kind = mode !== "auto" ? mode : (parsed?.kind ?? quickHeuristicKind(raw));
-    const trimmedName = name().trim();
+      const kind = mode !== "auto" ? mode : (parsed?.kind ?? detectInputKind(raw));
+      const trimmedName = name().trim();
 
-    if (kind === "nodes" && parsed?.nodes && parsed.nodes.length > 0) {
-      const hasActive = !!status()?.activeProfile && profiles().length > 0;
-      if (hasActive && nodeDestination() === "append") {
-        let ed = proxyEditorData();
-        const activeId = status()!.activeProfile;
-        if (!ed || (ed.profileId || ed.id) !== activeId) {
-          ed = await loadProxyEditor(activeId);
+      if (kind === "nodes" && parsed?.nodes && parsed.nodes.length > 0) {
+        const hasActive = !!status()?.activeProfile && profiles().length > 0;
+        if (hasActive && nodeDestination() === "append") {
+          let ed = proxyEditorData();
+          const activeId = status()!.activeProfile;
+          if (!ed || (ed.profileId || ed.id) !== activeId) {
+            ed = await loadProxyEditor(activeId);
+          }
+          if (!ed) throw new Error(tr("无法加载当前订阅", "Could not load active profile"));
+          const targetGroups = findDefaultTargetGroups(ed, selectedGroup()?.name);
+          const edits = buildBatchAddNodesEdits(ed, parsed.nodes, targetGroups);
+          const res = await saveProxyEdits(ed.profileId || ed.id, edits);
+          cancelSmartDetect(); smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
+          haptic("confirm");
+          showToast(res.reconnectRequired
+            ? tr(`已追加 ${parsed.nodes.length} 个自建节点，重连后生效`, `Appended ${parsed.nodes.length} local nodes. Reconnect to apply.`)
+            : tr(`已追加 ${parsed.nodes.length} 个自建节点到当前订阅`, `Appended ${parsed.nodes.length} local nodes`));
+          return;
         }
-        if (!ed) throw new Error(tr("无法加载当前订阅", "Could not load active profile"));
-        const targetGroups = findDefaultTargetGroups(ed, selectedGroup()?.name);
-        const edits = buildBatchAddNodesEdits(ed, parsed.nodes, targetGroups);
-        const res = await saveProxyEdits(ed.profileId || ed.id, edits);
-        smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
+        const res = await call<ProfileMutation>("profiles.createLocal", {
+          name: trimmedName || tr("本地节点", "Local Nodes"),
+          nodes: parsed.nodes,
+          activate: profiles().length === 0,
+        });
+        if (res.status) acceptStatus(res.status);
+        await refreshLists();
+        cancelSmartDetect(); smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
         haptic("confirm");
-        showToast(res.reconnectRequired
-          ? tr(`已追加 ${parsed.nodes.length} 个自建节点，重连后生效`, `Appended ${parsed.nodes.length} local nodes. Reconnect to apply.`)
-          : tr(`已追加 ${parsed.nodes.length} 个自建节点到当前订阅`, `Appended ${parsed.nodes.length} local nodes`));
+        showToast(tr(`已创建本地档案（${parsed.nodes.length} 个节点）`, `Created local profile (${parsed.nodes.length} nodes)`));
         return;
       }
-      const res = await call<ProfileMutation>("profiles.createLocal", {
-        name: trimmedName || tr("本地节点", "Local Nodes"),
-        nodes: parsed.nodes,
-        activate: profiles().length === 0,
-      });
-      if (res.status) acceptStatus(res.status);
-      await refreshLists();
-      smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
-      haptic("confirm");
-      showToast(tr(`已创建本地档案（${parsed.nodes.length} 个节点）`, `Created local profile (${parsed.nodes.length} nodes)`));
-      return;
-    }
 
-    if (kind === "url") {
-      const payload: Record<string, unknown> = {
-        url: parsed?.url || raw,
-      };
+      if (kind === "url") {
+        const payload: Record<string, unknown> = {
+          url: parsed?.url || raw,
+        };
+        if (trimmedName) payload.name = trimmedName;
+        if (importUserAgent().trim()) payload.userAgent = importUserAgent().trim();
+        if (importUseProxy()) payload.useProxy = true;
+        // DESIGN.md:90: Do NOT auto-activate when an active profile already exists.
+        if (profiles().length === 0) payload.activate = false;
+        await call("profiles.import", payload);
+        cancelSmartDetect(); smartInput.set(""); name.set(""); importUserAgent.set(""); importUseProxy.set(false); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
+        return;
+      }
+
+      // Clash YAML (or Base64 decoded YAML)
+      const yamlContent = parsed?.yaml || raw;
+      const payload: Record<string, unknown> = { yaml: yamlContent };
       if (trimmedName) payload.name = trimmedName;
-      if (importUserAgent().trim()) payload.userAgent = importUserAgent().trim();
-      if (importUseProxy()) payload.useProxy = true;
-      // DESIGN.md:90: Do NOT auto-activate when an active profile already exists.
-      if (profiles().length === 0) payload.activate = false;
       await call("profiles.import", payload);
-      smartInput.set(""); name.set(""); importUserAgent.set(""); importUseProxy.set(false); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
-      return;
+      cancelSmartDetect(); smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
+    } catch (e) {
+      caughtImportErr = e instanceof Error ? e.message : String(e);
+      throw e;
     }
-
-    // Clash YAML (or Base64 decoded YAML)
-    const yamlContent = parsed?.yaml || raw;
-    const payload: Record<string, unknown> = { yaml: yamlContent };
-    if (trimmedName) payload.name = trimmedName;
-    await call("profiles.import", payload);
-    smartInput.set(""); name.set(""); detectedParse.set(null); importModeOverride.set("auto"); adding.set(false);
   });
 
   if (ok) {
     haptic("confirm");
     showToast(tr("配置已导入", "Profile imported"));
-  } else {
-    importError.set(error());
+  } else if (caughtImportErr) {
+    importError.set(caughtImportErr);
   }
 }
 
 async function beginEdit(id: string) {
+  const seq = ++editLoadSeq;
   editError.set("");
   await action("editor", async () => {
     const p = await call<ProfileEditor>("profiles.editor", { id });
+    if (seq !== editLoadSeq) return;
     editDetail.set(p);
     editing.set(p.id);
     editName.set(p.name);
@@ -278,6 +279,7 @@ async function beginEdit(id: string) {
     editKind.set(p.kind);
     editUserAgent.set(p.userAgent ?? "");
     editUseProxy.set(!!p.useProxy);
+    editCustomHours.set("24");
     if (p.updateHours === null || p.updateHours === undefined) {
       editUpdatePreset.set("global");
     } else if ([0, 6, 12, 24].includes(p.updateHours)) {
@@ -310,22 +312,28 @@ async function saveEdit() {
     }
   }
 
+  let caughtEditErr = "";
   const ok = await action("edit", async () => {
-    await call("profiles.update", {
-      id: editing(),
-      name: editName().trim(),
-      ...(isUrl ? {
-        url: editURL().trim(),
-        userAgent: editUserAgent().trim(),
-        useProxy: editUseProxy(),
-        ...updatePayload,
-      } : {}),
-    });
-    editing.set("");
-    editDetail.set(null);
+    try {
+      await call("profiles.update", {
+        id: editing(),
+        name: editName().trim(),
+        ...(isUrl ? {
+          url: editURL().trim(),
+          userAgent: editUserAgent().trim(),
+          useProxy: editUseProxy(),
+          ...updatePayload,
+        } : {}),
+      });
+      editing.set("");
+      editDetail.set(null);
+    } catch (e) {
+      caughtEditErr = e instanceof Error ? e.message : String(e);
+      throw e;
+    }
   });
   if (ok) { haptic("confirm"); showToast(tr("订阅设置已保存", "Profile settings saved")); }
-  else editError.set(error());
+  else if (caughtEditErr) editError.set(caughtEditErr);
 }
 
 async function exportProfileFile(target: Profile) {
@@ -529,6 +537,7 @@ function ImportFormFields() {
 }
 
 export function Profiles() {
+  cleanup(() => { cancelSmartDetect(); editLoadSeq++; });
   const active = () => profiles().find(p => p.active);
   const others = () => profiles().filter(p => !p.active);
   const canImport = () => !mutationBusy() && !!smartInput().trim();
@@ -690,12 +699,12 @@ export function Profiles() {
     <BottomSheet
       testID="import-profile-sheet"
       open={adding() && profiles().length > 0}
-      onClose={() => adding.set(false)}
+      onClose={() => { cancelSmartDetect(); adding.set(false); }}
       title={tr("添加订阅或节点", "Add profile or nodes")}
       scrollable
       error={importError()}
       footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={mutationBusy()} onPress={() => adding.set(false)} /></View>
+        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={mutationBusy()} onPress={() => { cancelSmartDetect(); adding.set(false); }} /></View>
         <View style={{ flex: 1 }}><Action testID="import-profile" primary full label={tasks().import ? tr("正在导入…", "Importing…") : tr("导入", "Import")} onPress={() => void importProfile()} disabled={!canImport()} /></View>
       </View>}>
       <ImportFormFields />

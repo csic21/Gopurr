@@ -30,10 +30,24 @@ export function desktopUpdater(publish: (state: any) => void) {
   async function install() {
     const current = ++generation;
     transfer = new AbortController();
+    let lastEmit = 0;
+    let lastPct = -1;
     set({phase:"downloading", downloaded:0, total:0});
     try {
       await downloadUpdate(progress => {
-        if (current === generation) set({downloaded:progress.received,total:progress.total});
+        if (current !== generation) return;
+        const total = progress.total ?? 0;
+        const pct = total > 0 ? Math.floor((progress.received / total) * 100) : -1;
+        const now = Date.now();
+        const isTerminal = total > 0 && progress.received >= total;
+        const shouldEmit = lastEmit === 0 || isTerminal || (now - lastEmit >= 100) || (pct >= 0 && pct - lastPct >= 1);
+        if (shouldEmit) {
+          lastEmit = now;
+          lastPct = pct;
+          set({downloaded:progress.received,total});
+        } else {
+          status = {...status, downloaded:progress.received, total};
+        }
       }, {signal:transfer.signal});
       if (current !== generation) return;
       transfer = undefined;

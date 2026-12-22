@@ -1,4 +1,4 @@
-import { cleanup, List, signal, View } from "nsh";
+import { cleanup, computed, List, signal, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { colors } from "../theme";
 import { tr } from "../i18n";
@@ -38,23 +38,27 @@ export function AppsPage() {
   const serialize = (s: AppScope) => `${s.mode}:${[...s.packages].sort().join(",")}`;
   const isDirty = () => ready() && serialize(scope()) !== initialScope();
 
+  let disposed = false;
+  cleanup(() => { disposed = true; });
   void Promise.all([androidCall<{ apps: InstalledApp[] }>("android.apps"), androidCall<AppScope>("android.scope.get")])
     .then(([list, value]) => {
+      if (disposed) return;
       apps.set(list.apps);
       scope.set(value);
       appScopeSummary.set(value);
       initialScope.set(serialize(value));
       ready.set(true);
     })
-    .catch(e => scopeError.set(message(e)));
+    .catch(e => { if (!disposed) scopeError.set(message(e)); });
 
-  const filtered = () => {
+  const selectedSet = computed(() => new Set(scope().packages));
+  const filtered = computed(() => {
     const q = search().trim().toLowerCase();
-    const selected = new Set(scope().packages);
+    const selected = selectedSet();
     return apps()
       .filter(a => !q || `${a.name} ${a.packageName}`.toLowerCase().includes(q))
       .sort((a, b) => Number(selected.has(b.packageName)) - Number(selected.has(a.packageName)) || a.name.localeCompare(b.name));
-  };
+  });
 
   const toggle = (pkg: string) => {
     haptic("selection");
@@ -128,7 +132,7 @@ export function AppsPage() {
           style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
           empty={<Empty icon="search" title={tr("没有匹配的应用", "No matching apps")} description={tr("可选择系统可见且已安装的应用。", "Choose from installed apps visible to Gopurr.")} />}>
           {a => {
-            const checked = () => scope().packages.includes(a().packageName);
+            const checked = () => selectedSet().has(a().packageName);
             return <PressableRow
               testID={`scope-app-${a().packageName}`}
               selected={checked()}
