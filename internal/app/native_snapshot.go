@@ -13,12 +13,16 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unsafe"
 
 	"gopurr/internal/buildinfo"
 	"gopurr/internal/core"
+	"gopurr/internal/diagnostic"
 	"gopurr/internal/kernel"
+	"gopurr/internal/mesh"
 	"gopurr/internal/patch"
 	"gopurr/internal/profile"
 	"gopurr/internal/remote"
@@ -55,6 +59,39 @@ func nativeMain(ctx context.Context, fn func() (any, error)) (any, error) {
 	}
 }
 
+type nativeStructField struct {
+	index int
+	key   string
+}
+
+var nativeStructMetaCache sync.Map // map[reflect.Type][]nativeStructField
+
+func nativeStructFields(t reflect.Type) []nativeStructField {
+	if cached, ok := nativeStructMetaCache.Load(t); ok {
+		return cached.([]nativeStructField)
+	}
+	fields := make([]nativeStructField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if comma := strings.IndexByte(tag, ','); comma >= 0 {
+			tag = tag[:comma]
+		}
+		if tag == "-" {
+			continue
+		}
+		if tag == "" {
+			tag = nativeKey(f.Name)
+		}
+		fields = append(fields, nativeStructField{index: i, key: tag})
+	}
+	actual, _ := nativeStructMetaCache.LoadOrStore(t, fields)
+	return actual.([]nativeStructField)
+}
+
 // nativeJSON normalizes structs lacking JSON tags (mesh, update, diagnostic,
 // core), while preserving already tagged keys and arbitrary map keys.
 func nativeJSON(v any) any { return nativeValue(reflect.ValueOf(v)) }
@@ -80,28 +117,17 @@ func nativeValue(v reflect.Value) any {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		out := map[string]any{}
-		t := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			f := t.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			tag := strings.Split(f.Tag.Get("json"), ",")[0]
-			if tag == "-" {
-				continue
-			}
-			if tag == "" {
-				tag = nativeKey(f.Name)
-			}
-			out[tag] = nativeValue(v.Field(i))
+		fields := nativeStructFields(v.Type())
+		out := make(map[string]any, len(fields))
+		for _, f := range fields {
+			out[f.key] = nativeValue(v.Field(f.index))
 		}
 		return out
 	case reflect.Map:
 		if v.IsNil() {
 			return nil
 		}
-		out := map[string]any{}
+		out := make(map[string]any, v.Len())
 		it := v.MapRange()
 		for it.Next() {
 			if it.Key().Kind() == reflect.String {
@@ -127,14 +153,41 @@ func nativeValue(v reflect.Value) any {
 		return nil
 	}
 }
+
+var nativeKeyPrefixes = [...]string{"DNS", "URL", "SSH", "RDP", "VNC", "TCP", "UDP", "IPv6", "IPs", "IP", "OS", "ID"}
+
 func nativeKey(s string) string {
-	if s == "" || !unicode.IsUpper(rune(s[0])) {
+	if s == "" {
 		return s
 	}
-	for _, a := range []string{"DNS", "URL", "SSH", "RDP", "VNC", "TCP", "UDP", "IPv6", "IPs", "IP", "OS", "ID"} {
+	if s[0] < 128 {
+		if s[0] < 'A' || s[0] > 'Z' {
+			return s
+		}
+	} else if !unicode.IsUpper(rune(s[0])) {
+		return s
+	}
+	for _, a := range nativeKeyPrefixes {
 		if strings.HasPrefix(s, a) {
 			return strings.ToLower(a) + s[len(a):]
 		}
+	}
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 128 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		n := 1
+		for n < len(s) && s[n] >= 'A' && s[n] <= 'Z' {
+			if n+1 < len(s) && s[n+1] >= 'a' && s[n+1] <= 'z' {
+				break
+			}
+			n++
+		}
+		return strings.ToLower(s[:n]) + s[n:]
 	}
 	rs := []rune(s)
 	n := 1
@@ -145,6 +198,47 @@ func nativeKey(s string) string {
 		n++
 	}
 	return strings.ToLower(string(rs[:n])) + string(rs[n:])
+}
+
+type nativeTrafficPoint struct {
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
+}
+
+type nativeMeshShortcut struct {
+	Kind     string    `json:"kind"`
+	Port     uint16    `json:"port"`
+	User     string    `json:"user"`
+	LastUsed time.Time `json:"lastUsed"`
+}
+
+type nativeDiagnosticStep struct {
+	Name     string           `json:"name"`
+	State    diagnostic.State `json:"state"`
+	Detail   string           `json:"detail"`
+	Duration time.Duration    `json:"duration"`
+}
+
+func nativeShortcuts(in map[string]mesh.Shortcut) map[string]nativeMeshShortcut {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]nativeMeshShortcut, len(in))
+	for id, s := range in {
+		out[id] = nativeMeshShortcut{Kind: s.Kind, Port: s.Port, User: s.User, LastUsed: s.LastUsed}
+	}
+	return out
+}
+
+func nativeDiagnosticSteps(in []diagnostic.Step) []nativeDiagnosticStep {
+	if in == nil {
+		return nil
+	}
+	out := make([]nativeDiagnosticStep, len(in))
+	for i, s := range in {
+		out[i] = nativeDiagnosticStep{Name: s.Name, State: s.State, Detail: s.Detail, Duration: s.Duration}
+	}
+	return out
 }
 func nativeError(err error) string {
 	if err != nil {
@@ -160,15 +254,17 @@ type nativeRule struct {
 }
 
 type rulesRevisionCache struct {
-	k   *kernel.Kernel
-	ptr *core.Rule
-	len int
-	cap int
-	rev string
+	k     *kernel.Kernel
+	slice []core.Rule // retained so GC cannot reuse the backing array address while cached
+	ptr   *core.Rule
+	len   int
+	cap   int
+	rev   string
 }
 
 type groupsRevisionCache struct {
 	k       *kernel.Kernel
+	slice   []core.Group // retained so GC cannot reuse the backing array address while cached
 	ptr     *core.Group
 	len     int
 	cap     int
@@ -293,7 +389,7 @@ func (a *App) coreGroupsRevisions(kGroups []core.Group) (string, string) {
 
 	fullRev, slimRev := hashCoreGroups(kGroups)
 	a.snapshotRevMu.Lock()
-	a.groupsRevCache = groupsRevisionCache{k: a.k, ptr: ptr, len: n, cap: c, fullRev: fullRev, slimRev: slimRev}
+	a.groupsRevCache = groupsRevisionCache{k: a.k, slice: kGroups, ptr: ptr, len: n, cap: c, fullRev: fullRev, slimRev: slimRev}
 	a.snapshotRevMu.Unlock()
 	return fullRev, slimRev
 }
@@ -326,7 +422,7 @@ func (a *App) effectiveRulesRevision(kRules []core.Rule) string {
 	rev := fmt.Sprintf("rules:%d:%016x%016x", n, sum[0], sum[1])
 
 	a.snapshotRevMu.Lock()
-	a.rulesRevCache = rulesRevisionCache{k: a.k, ptr: ptr, len: n, cap: c, rev: rev}
+	a.rulesRevCache = rulesRevisionCache{k: a.k, slice: kRules, ptr: ptr, len: n, cap: c, rev: rev}
 	a.snapshotRevMu.Unlock()
 	return rev
 }
@@ -489,7 +585,7 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 				return nil, e
 			}
 			if scopeProf.Overrides != nil {
-				scopeLocal = *scopeProf.Overrides
+				scopeLocal = cloneProfileOverrides(*scopeProf.Overrides)
 			}
 			hasScopeLocal = true
 		}
@@ -538,12 +634,12 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 		}
 		out["features"] = map[string]any{"dns": cloneDNSSettings(dns), "sniffer": cloneSnifferSettings(sniff), "dnsPolicy": dnsPolicy, "snifferPolicy": ov.SnifferEnable, "error": nativeError(featureErr)}
 		_, hist := a.snapshot()
-		history := make([]any, 0, len(hist))
-		for _, s := range hist {
-			history = append(history, map[string]any{"up": s.up, "down": s.down})
+		history := make([]nativeTrafficPoint, len(hist))
+		for i, s := range hist {
+			history[i] = nativeTrafficPoint{Up: s.up, Down: s.down}
 		}
 		out["history"] = history
-		out["health"] = map[string]any{"runtime": nativeJSON(a.networkRuntime), "checked": a.networkChecked, "error": a.networkErr, "proxyError": a.proxyReadErr, "proxyChanged": a.proxyChanged}
+		out["health"] = map[string]any{"runtime": a.networkRuntime, "checked": a.networkChecked, "error": a.networkErr, "proxyError": a.proxyReadErr, "proxyChanged": a.proxyChanged}
 		if page == "rules" || page == "settings" || page == "proxies" || page == "" {
 			scope := map[string]any{"id": scopeID, "extraRules": ov.ExtraRules, "mergeYaml": ov.MergeYAML, "dns": ov.DNS, "dnsEnable": ov.DNSEnable, "templateIds": ov.TemplateIDs, "proxyEdits": nil}
 			if scopeID != "" {
@@ -559,7 +655,7 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 				out["mesh"] = nativeJSON(s)
 			}
 			a.loadMeshShortcuts()
-			out["meshShortcuts"] = nativeJSON(a.meshShortcuts)
+			out["meshShortcuts"] = nativeShortcuts(a.meshShortcuts)
 			out["meshAccess"] = map[string]any{"ready": a.meshAccessReady(), "error": a.meshRouteError, "preparing": a.meshPreparePending, "prepareError": a.meshPrepareError}
 			if a.clipboard != nil {
 				out["clipboard"] = a.clipboard.Status()
@@ -568,7 +664,7 @@ func (a *App) NativeSnapshotIncremental(ctx context.Context, page, scopeID strin
 		out["autoFallback"] = a.fbSnapshot()
 		if page == "settings" || page == "" {
 			steps, sites, running := a.diagnosticSnapshot()
-			out["diagnostics"] = map[string]any{"steps": nativeJSON(localizedDiagnosticSteps(steps)), "sites": nativeJSON(localizedDiagnosticSteps(sites)), "running": running, "url": a.diagURL, "error": a.diagError}
+			out["diagnostics"] = map[string]any{"steps": nativeDiagnosticSteps(localizedDiagnosticSteps(steps)), "sites": nativeDiagnosticSteps(localizedDiagnosticSteps(sites)), "running": running, "url": a.diagURL, "error": a.diagError}
 			out["mcp"] = map[string]any{"enabled": a.Prefs().MCPEnabled, "error": a.mcpBridgeError()}
 			cfg := a.remoteConfigSnapshot()
 			hasToken := cfg.Token != ""

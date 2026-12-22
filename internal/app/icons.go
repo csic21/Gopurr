@@ -2,6 +2,7 @@ package app
 
 import (
 	"embed"
+	"sync"
 
 	ui "gopurr/internal/appui"
 )
@@ -13,27 +14,62 @@ import (
 var iconFiles embed.FS
 
 var (
-	iconOverview = mustIcon("layout-dashboard")
-	iconSubs     = mustIcon("layers-2")
-	iconProxies  = mustIcon("globe")
-	iconConns    = mustIcon("cable")
-	iconRules    = mustIcon("list-filter")
-	iconLogs     = mustIcon("square-terminal")
-	iconSettings = mustIcon("settings-2")
-	iconSearch   = mustIcon("search")
-	iconDown     = mustIcon("arrow-down-left")
-	iconUp       = mustIcon("arrow-up-right")
-	iconActivity = mustIcon("activity")
-	iconShield   = mustIcon("shield-check")
-	iconNetwork  = mustIcon("network")
-	iconCheck    = mustIcon("circle-check")
-	iconCircle   = mustIcon("circle")
-	iconClose    = mustIcon("x")
-	iconRefresh  = mustIcon("refresh-cw")
-	iconFile     = mustIcon("file-text")
-	iconSidebar  = mustIcon("panel-left")
-	iconChevron  = mustIcon("chevron-right")
+	iconsOnce    sync.Once
+	iconOverview *ui.SVG
+	iconSubs     *ui.SVG
+	iconProxies  *ui.SVG
+	iconConns    *ui.SVG
+	iconRules    *ui.SVG
+	iconLogs     *ui.SVG
+	iconSettings *ui.SVG
+	iconSearch   *ui.SVG
+	iconDown     *ui.SVG
+	iconUp       *ui.SVG
+	iconActivity *ui.SVG
+	iconShield   *ui.SVG
+	iconNetwork  *ui.SVG
+	iconCheck    *ui.SVG
+	iconCircle   *ui.SVG
+	iconClose    *ui.SVG
+	iconRefresh  *ui.SVG
+	iconFile     *ui.SVG
+	iconSidebar  *ui.SVG
+	iconChevron  *ui.SVG
 )
+
+// ensureUIIcons parses embedded Lucide SVGs lazily so headless modes
+// (--core, --mcp, --native-backend) pay zero startup CPU or memory.
+func ensureUIIcons() {
+	iconsOnce.Do(func() {
+		iconOverview = mustIcon("layout-dashboard")
+		iconSubs = mustIcon("layers-2")
+		iconProxies = mustIcon("globe")
+		iconConns = mustIcon("cable")
+		iconRules = mustIcon("list-filter")
+		iconLogs = mustIcon("square-terminal")
+		iconSettings = mustIcon("settings-2")
+		iconSearch = mustIcon("search")
+		iconDown = mustIcon("arrow-down-left")
+		iconUp = mustIcon("arrow-up-right")
+		iconActivity = mustIcon("activity")
+		iconShield = mustIcon("shield-check")
+		iconNetwork = mustIcon("network")
+		iconCheck = mustIcon("circle-check")
+		iconCircle = mustIcon("circle")
+		iconClose = mustIcon("x")
+		iconRefresh = mustIcon("refresh-cw")
+		iconFile = mustIcon("file-text")
+		iconSidebar = mustIcon("panel-left")
+		iconChevron = mustIcon("chevron-right")
+	})
+}
+
+func lazyIcon(slot **ui.SVG) func() *ui.SVG {
+	return func() *ui.SVG {
+		ensureUIIcons()
+		return *slot
+	}
+}
 
 func mustIcon(name string) *ui.SVG {
 	data, err := iconFiles.ReadFile("icons/" + name + ".svg")

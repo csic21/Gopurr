@@ -62,7 +62,7 @@ func (a *App) navigationTitleBar(c *ui.Context, collapsed bool, progress float32
 		}
 		brand.Children(func() {
 			if collapsed {
-				ui.Image(c, brandLogo).Size(24, 24).Shrink(0).Label(tr("Gopurr 蜷睡猫标记"))
+				ui.Image(c, loadBrandLogo()).Size(24, 24).Shrink(0).Label(tr("Gopurr 蜷睡猫标记"))
 				ui.Text(c, "Gopurr").FontSize(13).FontWeight(600).SingleLine().TextColor(pal.Text)
 			}
 		})
@@ -211,7 +211,7 @@ func (a *App) navigationFlight(c *ui.Context, progress float32) {
 		}
 		row.Children(func() {
 			ui.Box(c).Width(16 * (1 - progress)).Height(16).Shrink(0).Children(func() {
-				ui.Icon(c, it.icon).Size(16, 16).TextColor(icon).Opacity(max(0, 1-3*progress)).Role(ui.RoleNone)
+				ui.Icon(c, it.icon()).Size(16, 16).TextColor(icon).Opacity(max(0, 1-3*progress)).Role(ui.RoleNone)
 			})
 			ui.Text(c, tr(it.label)).FontSize(lerp(13, controlFontSize)).FontWeight(weight).
 				TextColor(fg).SingleLine().Role(ui.RoleNone)
@@ -221,7 +221,7 @@ func (a *App) navigationFlight(c *ui.Context, progress float32) {
 	}
 	ui.Row(c.Key("brand")).Absolute().Left(lerp(20, bar.Left+8)).Top(lerp(height+16, (height-24)/2)).
 		Height(lerp(32, 24)).AlignItems(ui.Center).Gap(lerp(8, 6)).Role(ui.RoleNone).Children(func() {
-		ui.Image(c, brandLogo).Size(lerp(32, 24), lerp(32, 24)).Role(ui.RoleNone)
+		ui.Image(c, loadBrandLogo()).Size(lerp(32, 24), lerp(32, 24)).Role(ui.RoleNone)
 		ui.Text(c, "Gopurr").FontSize(lerp(16, 13)).FontWeight(600).TextColor(pal.Text).Role(ui.RoleNone)
 	})
 }

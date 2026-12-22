@@ -24,7 +24,9 @@ func (a *App) requestTun(on bool, after ...func()) {
 	a.bmu.Lock()
 	a.tunChanging = true
 	a.bmu.Unlock()
+	a.tunInFlight.Add(1)
 	complete := func(ready bool) {
+		defer a.tunInFlight.Add(-1)
 		a.bmu.Lock()
 		a.tunChanging = false
 		a.bmu.Unlock()

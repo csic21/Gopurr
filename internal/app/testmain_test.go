@@ -12,7 +12,6 @@ import (
 func TestMain(m *testing.M) {
 	localize.SetLanguageSource(currentLocale)
 	SetLocaleFunc(func() string { return LanguageChinese })
-	// No native event loop runs under go test; async completions run inline.
-	runOnMain = func(fn func()) { fn() }
+	// Keep mainGate serialization under go test so async completions never race each other.
 	os.Exit(m.Run())
 }

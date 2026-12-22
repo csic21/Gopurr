@@ -256,6 +256,15 @@ func cloneOverrides(ov patch.Overrides) patch.Overrides {
 	return ov
 }
 
+func cloneProfileOverrides(local patch.ProfileOverrides) patch.ProfileOverrides {
+	local.ExtraRules = slices.Clone(local.ExtraRules)
+	local.DNSEnable = cloneBoolPtr(local.DNSEnable)
+	local.DNS = cloneDNSSettingsPtr(local.DNS)
+	local.TemplateIDs = slices.Clone(local.TemplateIDs)
+	local.ProxyEdits = patch.CloneProxyEdits(local.ProxyEdits)
+	return local
+}
+
 func (a *App) featureSignature() featureSignature {
 	sig := featureSignature{overrides: hashFeatureOverrides(a.ov), config: a.cfgText, store: a.store}
 	if a.store != nil {

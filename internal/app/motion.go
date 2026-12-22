@@ -209,7 +209,7 @@ func softSidebar(c *ui.Context, selected *string) ui.Element {
 				itemTheme.Accent, itemTheme.AccentText = pal.Accent, pal.Accent
 			}
 			c.SetTheme(&itemTheme)
-			item := ui.SidebarItem(c, it.id, it.icon, tr(it.label)).
+			item := ui.SidebarItem(c, it.id, it.icon(), tr(it.label)).
 				Height(navigationRowHeight).Padding(8, 12).Gap(10).FontSize(13).
 				Background(ui.Transparent).TextColor(pal.Muted).Label(tr(it.label))
 			if !c.Preferences().ReduceMotion {

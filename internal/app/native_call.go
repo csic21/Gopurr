@@ -1,11 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"gopurr/internal/applications"
 	"gopurr/internal/backup"
 	"gopurr/internal/patch"
+	"gopurr/internal/preview"
 	"gopurr/internal/profile"
 	"gopurr/internal/securefs"
 	"gopurr/internal/workflow"
@@ -45,29 +48,58 @@ func nativeBool(p map[string]json.RawMessage, key string) bool {
 	_ = json.Unmarshal(p[key], &b)
 	return b
 }
-func nativeMerge(p map[string]json.RawMessage, v any, keys ...string) error {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return err
+func nativePatchBytes(p map[string]json.RawMessage, keys ...string) ([]byte, error) {
+	if len(p) == 0 {
+		return nil, nil
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(body, &fields)
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	written := 0
+	writeField := func(k string, raw json.RawMessage) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		if written > 0 {
+			buf.WriteByte(',')
+		}
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(raw)
+		written++
+		return nil
+	}
 	if len(keys) == 0 {
-		for k, v := range p {
-			fields[k] = v
+		for k, raw := range p {
+			if err := writeField(k, raw); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		for _, k := range keys {
 			if raw, ok := p[k]; ok {
-				fields[k] = raw
+				if err := writeField(k, raw); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
-	body, err = json.Marshal(fields)
-	if err != nil {
+	if written == 0 {
+		return nil, nil
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func nativeMerge(p map[string]json.RawMessage, v any, keys ...string) error {
+	patchBytes, err := nativePatchBytes(p, keys...)
+	if err != nil || len(patchBytes) == 0 {
 		return err
 	}
-	return json.Unmarshal(body, v)
+	return json.Unmarshal(patchBytes, v)
 }
 
 // NativeCall is the authenticated, local desktop RPC entry point. It never
@@ -143,11 +175,10 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 			if e != nil {
 				return nil, e
 			}
-			b, _ := json.Marshal(item)
-			var out map[string]any
-			_ = json.Unmarshal(b, &out)
-			out["content"] = string(body)
-			return out, nil
+			return struct {
+				profile.Profile
+				Content string `json:"content"`
+			}{Profile: item, Content: string(body)}, nil
 		})
 	case "desktop.profiles.export":
 		return nativeMain(ctx, func() (any, error) {
@@ -233,13 +264,21 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 					return nil, err
 				}
 			}
-			next := a.Prefs()
-			if err := nativeMerge(p, &next); err != nil {
+			patchBytes, err := nativePatchBytes(p)
+			if err != nil {
 				return nil, err
+			}
+			next := a.Prefs()
+			if len(patchBytes) > 0 {
+				if err := json.Unmarshal(patchBytes, &next); err != nil {
+					return nil, err
+				}
 			}
 			if err := a.changePrefs(func(cur *Prefs) {
 				previousHours := cur.AutoUpdateHours
-				_ = nativeMerge(p, cur)
+				if len(patchBytes) > 0 {
+					_ = json.Unmarshal(patchBytes, cur)
+				}
 				if previousHours == 0 && cur.AutoUpdateHours > 0 {
 					cur.LastAutoUpdate = time.Now()
 				}
@@ -600,10 +639,6 @@ func (a *App) nativeSaveProxies(ctx context.Context, p map[string]json.RawMessag
 		}
 		local.ProxyEdits = pruned
 		if len(deletedLocal) > 0 {
-			raw, err := a.store.Content(id)
-			if err != nil {
-				return nil, err
-			}
 			global := a.runtimeOverrides()
 			if id != a.store.ActiveID() {
 				global.ExtraRules, global.AppRules, global.TunEnable = nil, nil, false
@@ -775,7 +810,6 @@ func (a *App) nativeProfileCall(ctx context.Context, method string, p map[string
 				"duplicates": stats.Duplicates,
 			}
 			if includeYaml {
-				statsOut["names"] = stats.Names
 				return map[string]any{"yaml": string(raw), "stats": statsOut, "names": names, "truncated": truncated}, nil
 			}
 			return map[string]any{"stats": statsOut, "names": names, "truncated": truncated}, nil
@@ -952,41 +986,167 @@ func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
 	if err != nil {
 		return nil, errors.New("cannot load proxy editor: " + err.Error())
 	}
-	baseNodes, baseGroups, err := patch.ReadProxyEditor(baseRaw)
-	if err != nil {
+	var baseDoc struct {
+		Proxies   []map[string]any            `yaml:"proxies"`
+		Groups    []preview.Group             `yaml:"proxy-groups"`
+		Providers map[string]preview.Provider `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(baseRaw, &baseDoc); err != nil {
 		return nil, errors.New("cannot load proxy editor: " + err.Error())
 	}
 	edits := snap.local.ProxyEdits
-	w := &App{store: snap.store}
-	w.populateProxyEditorState(snap.id, snap.prof.Name, "", baseNodes, baseGroups, edits, true)
+	type editorNode struct {
+		source  string
+		localID string
+		name    string
+		typ     string
+		server  string
+		port    int
+		options map[string]any
+		missing bool
+		hasBase bool
+		base    patch.ProxyNode
+	}
+	type editorGroup struct {
+		source         string
+		name           string
+		typ            string
+		members        []string
+		membersTouched bool
+		deleted        bool
+		missing        bool
+		hasBase        bool
+		base           patch.ProxyGroup
+	}
+	baseNodes := make(map[string]patch.ProxyNode, len(baseDoc.Proxies))
+	nodeEntries := make([]*editorNode, 0, len(baseDoc.Proxies))
+	nodeByKey := make(map[string]*editorNode, len(baseDoc.Proxies))
+	for _, m := range baseDoc.Proxies {
+		name, _ := m["name"].(string)
+		typ, _ := m["type"].(string)
+		server, _ := m["server"].(string)
+		port, _ := strconv.Atoi(fmt.Sprint(m["port"]))
+		delete(m, "name")
+		delete(m, "server")
+		delete(m, "port")
+		for _, k := range []string{"type", "username", "password", "uuid", "cipher"} {
+			if v, ok := m[k]; ok && v == nil {
+				delete(m, k)
+			}
+		}
+		bn := patch.ProxyNode{Name: name, Type: typ, Server: server, Port: port, Options: m}
+		baseNodes[name] = bn
+		en := &editorNode{
+			source:  name,
+			name:    name,
+			typ:     typ,
+			server:  server,
+			port:    port,
+			options: m,
+			hasBase: true,
+			base:    bn,
+		}
+		nodeEntries = append(nodeEntries, en)
+		nodeByKey[name] = en
+	}
+	baseGroups := make(map[string]patch.ProxyGroup, len(baseDoc.Groups))
+	baseGroupMeta := make(map[string]preview.Group, len(baseDoc.Groups))
+	groupEntries := make([]*editorGroup, 0, len(baseDoc.Groups))
+	groupByKey := make(map[string]*editorGroup, len(baseDoc.Groups))
+	for _, g := range baseDoc.Groups {
+		baseGroupMeta[g.Name] = g
+		bg := patch.ProxyGroup{Name: g.Name, Type: g.Type, Members: g.Proxies}
+		baseGroups[g.Name] = bg
+		eg := &editorGroup{
+			source:  g.Name,
+			name:    g.Name,
+			typ:     g.Type,
+			members: g.Proxies,
+			hasBase: true,
+			base:    bg,
+		}
+		groupEntries = append(groupEntries, eg)
+		groupByKey[g.Name] = eg
+	}
 
 	editedNodes := map[string]bool{}
 	groupEditsBySource := map[string]patch.GroupEdit{}
+	editsIdx := edits.TargetIndex()
 	if edits != nil {
 		for _, ne := range edits.Nodes {
-			if ne.Source == "" {
-				editedNodes["local:"+ne.LocalID] = true
-			} else {
-				editedNodes[ne.Source] = true
+			key := ne.Source
+			if key == "" {
+				key = "local:" + ne.LocalID
+			}
+			editedNodes[key] = true
+			en := nodeByKey[key]
+			if en == nil {
+				en = &editorNode{source: ne.Source, localID: ne.LocalID, name: ne.Source, missing: ne.Source != ""}
+				nodeByKey[key] = en
+				nodeEntries = append(nodeEntries, en)
+			}
+			merged := patch.MergeProxyOptions(baseNodes[ne.Source].Options, ne.Options)
+			for _, k := range []string{"type", "username", "password", "uuid", "cipher"} {
+				if v, ok := merged[k]; ok && v == nil {
+					delete(merged, k)
+				}
+			}
+			en.options = merged
+			en.typ = ""
+			if v := merged["type"]; v != nil {
+				en.typ = fmt.Sprint(v)
+			}
+			if ne.Name != nil {
+				en.name = *ne.Name
+			}
+			if ne.Server != nil {
+				en.server = *ne.Server
+			}
+			if ne.Port != nil {
+				en.port = *ne.Port
 			}
 		}
+		nextNewGroup := 0
 		for _, ge := range edits.Groups {
 			if ge.Source != "" {
 				groupEditsBySource[ge.Source] = ge
 			}
+			key := ge.Source
+			if key == "" {
+				nextNewGroup++
+				key = fmt.Sprintf("new:%d", nextNewGroup)
+			}
+			eg := groupByKey[key]
+			if eg == nil {
+				eg = &editorGroup{source: ge.Source, name: ge.Source, typ: "select", missing: ge.Source != ""}
+				groupByKey[key] = eg
+				groupEntries = append(groupEntries, eg)
+			}
+			if ge.Name != nil {
+				eg.name = *ge.Name
+			}
+			if ge.Type != nil {
+				eg.typ = *ge.Type
+			}
+			if ge.Members != nil {
+				eg.members = slices.Clone(*ge.Members)
+				eg.membersTouched = true
+			}
+			if len(ge.AppendMembers) > 0 {
+				if !eg.membersTouched {
+					rewritten := make([]string, len(eg.members), len(eg.members)+len(ge.AppendMembers))
+					for i, name := range eg.members {
+						rewritten[i] = editsIdx.Target(name)
+					}
+					eg.members = rewritten
+				}
+				eg.members = append(eg.members, ge.AppendMembers...)
+				eg.membersTouched = true
+			}
+			eg.deleted = ge.Delete
 		}
 	}
-	editsIdx := edits.TargetIndex()
 
-	var baseDoc struct {
-		Groups    []desktopPreviewGroup             `yaml:"proxy-groups"`
-		Providers map[string]desktopPreviewProvider `yaml:"proxy-providers"`
-	}
-	_ = yaml.Unmarshal(baseRaw, &baseDoc)
-	baseGroupMeta := make(map[string]desktopPreviewGroup, len(baseDoc.Groups))
-	for _, g := range baseDoc.Groups {
-		baseGroupMeta[g.Name] = g
-	}
 	providerNodes := []map[string]any{}
 	providerNames := make([]string, 0, len(baseDoc.Providers))
 	for name := range baseDoc.Providers {
@@ -1001,7 +1161,7 @@ func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
 			if path == "" && prov.Type == "http" {
 				path = C.Path.GetPathByHash("proxies", prov.URL)
 			}
-			if cached, ok := readDesktopPreviewProvider(snap.kernelHome, path); ok {
+			if cached, _, ok := preview.ReadProvider(snap.kernelHome, path, profile.MaxDocumentBytes); ok {
 				pNodes = cached
 			}
 		}
@@ -1014,64 +1174,78 @@ func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
 		}
 	}
 
-	nodes := make([]any, 0, len(w.proxyEditorNodeOrder))
-	groups := make([]any, 0, len(w.proxyEditorGroupOrder))
-	options := make([]string, 2, 2+len(w.proxyEditorNodeOrder)+len(w.proxyEditorGroupOrder))
+	nodes := make([]any, 0, len(nodeEntries))
+	groups := make([]any, 0, len(groupEntries))
+	options := make([]string, 2, 2+len(nodeEntries)+len(groupEntries))
 	options[0], options[1] = "DIRECT", "REJECT"
-	for _, key := range w.proxyEditorNodeOrder {
-		f := w.proxyEditorNodes[key]
-		opts, err := f.options()
-		if err != nil {
-			return nil, err
+	for _, en := range nodeEntries {
+		if !en.missing {
+			var password, uuid, cipher string
+			if v := en.options["password"]; v != nil {
+				password = fmt.Sprint(v)
+			}
+			if v := en.options["uuid"]; v != nil {
+				uuid = fmt.Sprint(v)
+			}
+			if v := en.options["cipher"]; v != nil {
+				cipher = fmt.Sprint(v)
+			}
+			if (en.typ == "ss" || en.typ == "trojan" || en.typ == "hysteria2") && password == "" {
+				return nil, fmt.Errorf("%s", tr("请填写节点密码"))
+			}
+			if (en.typ == "vmess" || en.typ == "vless") && strings.TrimSpace(uuid) == "" {
+				return nil, fmt.Errorf("%s", tr("请填写节点 UUID"))
+			}
+			if en.typ == "ss" && strings.TrimSpace(cipher) == "" {
+				return nil, fmt.Errorf("%s", tr("请填写加密方式"))
+			}
 		}
-		port, _ := strconv.Atoi(f.Port)
+		key := en.source
+		if key == "" {
+			key = "local:" + en.localID
+		}
 		var baseVal any
-		if f.Source != "" {
-			if base, ok := w.proxyEditorBaseNodes[f.Source]; ok {
-				baseVal = map[string]any{
-					"name":    base.Name,
-					"type":    base.Type,
-					"server":  base.Server,
-					"port":    base.Port,
-					"options": base.Options,
-				}
+		if en.source != "" && en.hasBase {
+			baseVal = map[string]any{
+				"name":    en.base.Name,
+				"type":    en.base.Type,
+				"server":  en.base.Server,
+				"port":    en.base.Port,
+				"options": en.base.Options,
 			}
 		}
 		nodes = append(nodes, map[string]any{
-			"source":  f.Source,
-			"localId": f.LocalID,
-			"name":    f.Name,
-			"type":    f.Type,
-			"server":  f.Server,
-			"port":    port,
-			"options": opts,
+			"source":  en.source,
+			"localId": en.localID,
+			"name":    en.name,
+			"type":    en.typ,
+			"server":  en.server,
+			"port":    en.port,
+			"options": en.options,
 			"edited":  editedNodes[key],
-			"missing": f.Missing,
+			"missing": en.missing,
 			"base":    baseVal,
 		})
-		options = append(options, f.Name)
+		options = append(options, en.name)
 	}
-	for _, key := range w.proxyEditorGroupOrder {
-		f := w.proxyEditorGroups[key]
+	for _, eg := range groupEntries {
 		var baseVal any
 		inheritedMembers := []string{}
-		if f.Source != "" {
-			if base, ok := w.proxyEditorBaseGroups[f.Source]; ok {
-				baseVal = map[string]any{
-					"name":    base.Name,
-					"type":    base.Type,
-					"members": base.Members,
-				}
-				inheritedMembers = make([]string, len(base.Members))
-				for i, m := range base.Members {
-					inheritedMembers[i] = editsIdx.Target(m)
-				}
+		if eg.source != "" && eg.hasBase {
+			baseVal = map[string]any{
+				"name":    eg.base.Name,
+				"type":    eg.base.Type,
+				"members": eg.base.Members,
+			}
+			inheritedMembers = make([]string, len(eg.base.Members))
+			for i, m := range eg.base.Members {
+				inheritedMembers[i] = editsIdx.Target(m)
 			}
 		}
 		appendMembers := []string{}
-		explicit := f.Source == ""
-		edited := f.Source == ""
-		if ge, ok := groupEditsBySource[f.Source]; ok && f.Source != "" {
+		explicit := eg.source == ""
+		edited := eg.source == ""
+		if ge, ok := groupEditsBySource[eg.source]; ok && eg.source != "" {
 			edited = true
 			if ge.Members != nil {
 				explicit = true
@@ -1080,33 +1254,33 @@ func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
 				appendMembers = append(appendMembers, ge.AppendMembers...)
 			}
 		}
-		members := f.Members
+		members := eg.members
 		if members == nil {
 			members = []string{}
 		}
-		meta := baseGroupMeta[f.Source]
+		meta := baseGroupMeta[eg.source]
 		use := meta.Use
 		if use == nil {
 			use = []string{}
 		}
 		groups = append(groups, map[string]any{
-			"source":           f.Source,
-			"name":             f.Name,
-			"type":             f.Type,
+			"source":           eg.source,
+			"name":             eg.name,
+			"type":             eg.typ,
 			"members":          members,
 			"inheritedMembers": inheritedMembers,
 			"appendMembers":    appendMembers,
 			"explicit":         explicit,
 			"explicitMembers":  explicit,
 			"edited":           edited,
-			"missing":          f.Missing,
-			"deleted":          f.Deleted,
+			"missing":          eg.missing,
+			"deleted":          eg.deleted,
 			"use":              use,
 			"includeAll":       meta.IncludeAll || meta.IncludeAllProxies || meta.IncludeAllProviders,
 			"base":             baseVal,
 		})
-		if !f.Deleted {
-			options = append(options, f.Name)
+		if !eg.deleted {
+			options = append(options, eg.name)
 		}
 	}
 	return map[string]any{

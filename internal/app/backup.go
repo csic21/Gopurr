@@ -236,7 +236,9 @@ func (a *App) restoreBackup(s *backup.Snapshot) error {
 	a.extensionDrafts = nil
 	a.showEditSub, a.showRaw, a.showDeleteSub = false, false, false
 	a.aggregationState, a.proxyEditorState, a.overrideLibraryState = aggregationState{}, proxyEditorState{}, overrideLibraryState{}
+	a.bmu.Lock()
 	a.subAttempts = map[string]time.Time{}
+	a.bmu.Unlock()
 	a.proxyGroup = ""
 	a.connFetched = time.Time{}
 	a.modeToken = ov.Mode

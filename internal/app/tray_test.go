@@ -118,7 +118,7 @@ func TestTrayFailuresRestoreChecksAndShowErrors(t *testing.T) {
 func waitNetworkIdle(t *testing.T, a *App) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
-	for a.kernelHealthBusy() {
+	for a.kernelHealthBusy() || a.tunInFlight.Load() != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("network operation timed out")
 		}

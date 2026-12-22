@@ -18,7 +18,7 @@ func waitProxyChange(t *testing.T, a *App) {
 		a.bmu.Lock()
 		busy := a.sysBusy
 		a.bmu.Unlock()
-		if !busy {
+		if !busy && a.overrideInFlight.Load() == 0 {
 			return
 		}
 		time.Sleep(time.Millisecond)
@@ -33,7 +33,7 @@ func waitOverrideChange(t *testing.T, a *App) {
 		a.bmu.Lock()
 		busy := a.subBusy
 		a.bmu.Unlock()
-		if !busy {
+		if !busy && a.overrideInFlight.Load() == 0 {
 			return
 		}
 		time.Sleep(time.Millisecond)

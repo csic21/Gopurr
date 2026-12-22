@@ -827,7 +827,9 @@ func TestWebSelectCloseGroupAndFallback(t *testing.T) {
 		}
 
 		// 3. CloseOnSwitch=false must not close connections.
+		a.pmu.Lock()
 		a.prefs.CloseOnSwitch = false
+		a.pmu.Unlock()
 		if err := a.webSelect("Group-00", "Node-001"); err != nil {
 			t.Fatalf("webSelect with CloseOnSwitch=false failed: %v", err)
 		}
@@ -836,7 +838,9 @@ func TestWebSelectCloseGroupAndFallback(t *testing.T) {
 		}
 
 		// 4. Failed Select must not call close-group or legacy /connections cleanup.
+		a.pmu.Lock()
 		a.prefs.CloseOnSwitch = true
+		a.pmu.Unlock()
 		rejectSelect.Store(true)
 		if err := a.webSelect("Group-00", "Node-001"); err == nil {
 			t.Fatal("expected error when Select fails")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 
@@ -11,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"gopurr/internal/patch"
+	"gopurr/internal/preview"
 	"gopurr/internal/profile"
 )
 
@@ -69,11 +71,11 @@ func (e *Engine) proxyEditorCallLocked(params json.RawMessage) (any, error) {
 	}
 
 	var baseDoc struct {
-		Groups    []previewGroup             `yaml:"proxy-groups"`
-		Providers map[string]previewProvider `yaml:"proxy-providers"`
+		Groups    []preview.Group             `yaml:"proxy-groups"`
+		Providers map[string]preview.Provider `yaml:"proxy-providers"`
 	}
 	_ = yaml.Unmarshal(baseRaw, &baseDoc)
-	baseGroupMeta := map[string]previewGroup{}
+	baseGroupMeta := map[string]preview.Group{}
 	for _, g := range baseDoc.Groups {
 		baseGroupMeta[g.Name] = g
 	}
@@ -91,7 +93,7 @@ func (e *Engine) proxyEditorCallLocked(params json.RawMessage) (any, error) {
 			if path == "" && prov.Type == "http" {
 				path = C.Path.GetPathByHash("proxies", prov.URL)
 			}
-			if cached, ok := e.readPreviewProvider(path); ok {
+			if cached, _, ok := preview.ReadProvider(filepath.Join(e.home, "mihomo"), path, MaxDocumentBytes); ok {
 				pNodes = cached
 			}
 		}

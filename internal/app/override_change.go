@@ -153,10 +153,12 @@ func (a *App) requestOverrideChange(id string, next patch.Overrides, local patch
 		return
 	}
 	a.networkGeneration.Add(1)
+	a.overrideInFlight.Add(1)
 	a.invalidate()
 	go func() {
 		applied, err := w.run()
 		runOnMain(func() {
+			defer a.overrideInFlight.Add(-1)
 			if err == nil {
 				a.finishOverrideChange(id, next, applied)
 			}

@@ -43,18 +43,18 @@ type sample struct {
 type navItem struct {
 	id    string
 	label string
-	icon  *ui.SVG
+	icon  func() *ui.SVG
 }
 
 var navItems = []navItem{
-	{"overview", "概览", iconOverview},
-	{"subs", "订阅", iconSubs},
-	{"proxies", "代理", iconProxies},
-	{"conns", "连接", iconConns},
-	{"mesh", "组网", iconNetwork},
-	{"rules", "规则", iconRules},
-	{"logs", "日志", iconLogs},
-	{"settings", "设置", iconSettings},
+	{"overview", "概览", lazyIcon(&iconOverview)},
+	{"subs", "订阅", lazyIcon(&iconSubs)},
+	{"proxies", "代理", lazyIcon(&iconProxies)},
+	{"conns", "连接", lazyIcon(&iconConns)},
+	{"mesh", "组网", lazyIcon(&iconNetwork)},
+	{"rules", "规则", lazyIcon(&iconRules)},
+	{"logs", "日志", lazyIcon(&iconLogs)},
+	{"settings", "设置", lazyIcon(&iconSettings)},
 }
 
 // App is the whole UI state. Every field is read on the UI goroutine and
@@ -114,7 +114,9 @@ type App struct {
 	kernelBusy   bool
 	// tunWanted remembers that TUN was on before its service turned out to be
 	// unusable, so a repaired service can pick the preference up again.
-	tunWanted bool
+	tunWanted        bool
+	overrideInFlight atomic.Int32
+	tunInFlight      atomic.Int32
 
 	confirmInstall   bool
 	confirmUninstall bool
@@ -426,6 +428,7 @@ func (a *App) configBytesFor(overrides patch.Overrides) ([]byte, error) {
 
 // View is the window's root.
 func (a *App) View(c *ui.Context) {
+	ensureUIIcons()
 	if a.page == "settings" {
 		a.reconcileSettings()
 	}
@@ -483,7 +486,9 @@ func (a *App) stopBackgroundLoops() {
 		stop()
 	}
 	a.stopMCPBridge()
+	a.bmu.Lock()
 	a.ticking = false
+	a.bmu.Unlock()
 }
 
 // StartBackground starts the proxy and maintenance loops without creating a window.
@@ -492,8 +497,13 @@ func (a *App) StartBackground() {
 		return
 	}
 	bgCtx := a.backgroundContext()
-	if !a.ticking {
+	a.bmu.Lock()
+	startLoops := !a.ticking
+	if startLoops {
 		a.ticking = true
+	}
+	a.bmu.Unlock()
+	if startLoops {
 		go a.sampleLoop(bgCtx)
 		go a.kernelHealthLoop(bgCtx)
 		go a.autoFallbackLoop(bgCtx)
@@ -658,7 +668,7 @@ func (a *App) sidebar(c *ui.Context, progress float32, moving bool) {
 			brand.Opacity(0)
 		}
 		brand.Children(func() {
-			ui.Image(c, brandLogo).Size(32, 32).Label(tr("Gopurr 蜷睡猫标记"))
+			ui.Image(c, loadBrandLogo()).Size(32, 32).Label(tr("Gopurr 蜷睡猫标记"))
 			ui.Text(c, "Gopurr").FontSize(16).FontWeight(600).TextColor(pal.Text)
 		})
 
@@ -1304,7 +1314,7 @@ func (a *App) ensureMixedPortAvailable() bool {
 	}
 	if a.mgr != nil {
 		a.mgr.ReclaimStale()
-		if a.k.Running() {
+		if a.k != nil && a.k.Running() {
 			return true
 		}
 	}
@@ -1860,10 +1870,14 @@ func (a *App) maybeAutoUpdate() {
 		if hours <= 0 || time.Since(since) < time.Duration(hours)*time.Hour {
 			continue
 		}
-		if attempted := a.subAttempts[item.ID]; !attempted.IsZero() && time.Since(attempted) < time.Duration(hours)*time.Hour {
+		a.bmu.Lock()
+		attempted := a.subAttempts[item.ID]
+		if !attempted.IsZero() && time.Since(attempted) < time.Duration(hours)*time.Hour {
+			a.bmu.Unlock()
 			continue
 		}
 		a.subAttempts[item.ID] = time.Now()
+		a.bmu.Unlock()
 		if item.UpdateHours == nil {
 			inheritedAttempt = true
 		}
