@@ -641,8 +641,9 @@ final class ClipboardBridge {
                     new Intent(appCtx, ClipboardActionReceiver.class).setAction(ClipboardActionReceiver.ACTION_CANCEL_FILE),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+            final Notification.Builder progressBuilder;
             if (nm != null) {
-                Notification.Builder progressBuilder = new Notification.Builder(appCtx, CHANNEL_SILENT)
+                progressBuilder = new Notification.Builder(appCtx, CHANNEL_SILENT)
                         .setSmallIcon(R.drawable.notification_icon)
                         .setContentTitle(chinese ? ("正在接收 " + displayName) : ("Receiving " + displayName))
                         .setContentText(TrafficText.bytes(Math.max(0L, expectedSize)))
@@ -652,29 +653,28 @@ final class ClipboardBridge {
                         .addAction(new Notification.Action.Builder((Icon) null,
                                 chinese ? "取消" : "Cancel", cancelPi).build());
                 nm.notify(FILE_NOTIFICATION_ID, progressBuilder.build());
+            } else {
+                progressBuilder = null;
             }
 
             Thread progressThread = new Thread(() -> {
+                int lastPct = -1;
                 while (downloading.get()) {
                     try {
                         Thread.sleep(500);
                         if (!downloading.get()) break;
                         String pRaw = NativeEngine.get(appCtx).dispatch("{\"method\":\"clipboard.fileProgress\"}");
                         JSONObject pObj = new JSONObject(pRaw).optJSONObject("result");
-                        if (pObj != null && pObj.optBoolean("active", false) && nm != null) {
+                        if (pObj != null && pObj.optBoolean("active", false) && nm != null && progressBuilder != null) {
                             long rec = pObj.optLong("received", 0L);
                             long tot = pObj.optLong("total", expectedSize);
-                            int pct = tot > 0 ? (int) Math.min(100L, (rec * 100L) / tot) : 0;
-                            Notification.Builder b = new Notification.Builder(appCtx, CHANNEL_SILENT)
-                                    .setSmallIcon(R.drawable.notification_icon)
-                                    .setContentTitle(chinese ? ("正在接收 " + displayName) : ("Receiving " + displayName))
+                            int pct = tot > 0 ? (int) Math.min(100L, (rec * 100L) / tot) : -1;
+                            if (pct == lastPct && (tot > 0 || lastPct != -1)) continue;
+                            lastPct = pct;
+                            progressBuilder
                                     .setContentText(TrafficText.bytes(rec) + " / " + TrafficText.bytes(Math.max(tot, rec)))
-                                    .setProgress(100, pct, tot <= 0)
-                                    .setOngoing(true)
-                                    .setOnlyAlertOnce(true)
-                                    .addAction(new Notification.Action.Builder((Icon) null,
-                                            chinese ? "取消" : "Cancel", cancelPi).build());
-                            nm.notify(FILE_NOTIFICATION_ID, b.build());
+                                    .setProgress(100, Math.max(0, pct), tot <= 0);
+                            nm.notify(FILE_NOTIFICATION_ID, progressBuilder.build());
                         }
                     } catch (InterruptedException ie) {
                         break;
@@ -952,15 +952,19 @@ final class ClipboardBridge {
             imageBytes = null;
             CountDownLatch latch = new CountDownLatch(1);
             AtomicBoolean applied = new AtomicBoolean(false);
+            AtomicBoolean cancelled = new AtomicBoolean(false);
             MAIN.post(() -> {
                 try {
-                    applied.set(applyToSystemClipboard(appCtx, kind, text, finalImg));
+                    if (!cancelled.get()) {
+                        applied.set(applyToSystemClipboard(appCtx, kind, text, finalImg));
+                    }
                 } finally {
                     if (finalImg != null) Arrays.fill(finalImg, (byte) 0);
                     latch.countDown();
                 }
             });
             if (!latch.await(1500, TimeUnit.MILLISECONDS)) {
+                cancelled.set(true);
                 return false;
             }
             return applied.get();
@@ -1231,7 +1235,12 @@ final class ClipboardBridge {
     }
 
     private static byte[] readUriBytes(ContentResolver cr, Uri uri, int maxBytes) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        long declared = queryUriSize(cr, uri);
+        if (declared > maxBytes) {
+            throw new IllegalArgumentException("内容超过大小限制");
+        }
+        int initialCap = declared > 0 ? (int) declared : 16 * 1024;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(initialCap);
         try (InputStream in = cr.openInputStream(uri)) {
             if (in == null) throw new IllegalArgumentException("无法读取所选内容");
             byte[] buf = new byte[16 * 1024];

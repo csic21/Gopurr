@@ -35,9 +35,10 @@ type Controller struct {
 	path    string
 	wake    func()
 	s       Snapshot
-	closed  bool
-	stop    chan struct{}
-	cancel  context.CancelFunc
+	closed   bool
+	stop     chan struct{}
+	uiWake   chan struct{}
+	cancel   context.CancelFunc
 	serial  uint64
 	// The saved choice is separate from the live gate, which stays closed
 	// until a new connection is running and the backend confirms the grant.
@@ -65,7 +66,7 @@ type networkChangeHandler interface {
 }
 
 func New(backend Backend, path string, wake func()) *Controller {
-	c := &Controller{backend: backend, path: path, wake: wake, stop: make(chan struct{})}
+	c := &Controller{backend: backend, path: path, wake: wake, stop: make(chan struct{}), uiWake: make(chan struct{}, 1)}
 	var loaded bool
 	if path != "" {
 		if err := securefs.PrivateFile(path); err == nil {
@@ -151,19 +152,35 @@ func (c *Controller) Start() {
 		// Sleep to each tickEvery wall-clock boundary instead of a ticker
 		// started at Start time, so this loop wakes together with the
 		// app's other per-second maintenance instead of on its own phase.
+		// When the UI is inactive and not waiting for login, park cleanly
+		// on uiWake instead of waking every second.
 		for {
+			c.mu.Lock()
+			waitingForLogin := c.s.Status.State == "Starting" || c.s.Status.State == "NeedsLogin"
+			c.mu.Unlock()
+			if c.inactive.Load() && !waitingForLogin {
+				select {
+				case <-c.stop:
+					return
+				case <-c.uiWake:
+					continue
+				}
+			}
 			timer := time.NewTimer(clock.Delay(tickEvery))
 			select {
 			case <-c.stop:
 				timer.Stop()
 				return
+			case <-c.uiWake:
+				timer.Stop()
+				continue
 			case <-timer.C:
 			}
 			c.mu.Lock()
 			s := c.s.Status
 			sinceRefresh := time.Since(c.lastRefresh)
 			c.mu.Unlock()
-			waitingForLogin := s.State == "Starting" || s.State == "NeedsLogin"
+			waitingForLogin = s.State == "Starting" || s.State == "NeedsLogin"
 			if waitingForLogin || (!c.inactive.Load() && sinceRefresh >= refreshEvery) {
 				c.Refresh()
 				c.mu.Lock()
@@ -174,6 +191,13 @@ func (c *Controller) Start() {
 	}()
 }
 
+func (c *Controller) wakePoll() {
+	select {
+	case c.uiWake <- struct{}{}:
+	default:
+	}
+}
+
 // SetUIActive pauses periodic status polling when the UI is hidden or in the
 // background, except while waiting for initial node login, and triggers an
 // immediate refresh when returning to the foreground.
@@ -182,6 +206,7 @@ func (c *Controller) SetUIActive(active bool) {
 	if !active {
 		return
 	}
+	c.wakePoll()
 	c.mu.Lock()
 	refresh := c.s.Started && !c.closed
 	if refresh {
@@ -620,7 +645,11 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 		}
 		c.s.Status.Installed = s.Installed
 		c.s.Status.ShieldsKnown = false
+		wake := c.s.Status.State == "Starting" || c.s.Status.State == "NeedsLogin"
 		c.mu.Unlock()
+		if wake {
+			c.wakePoll()
+		}
 		return errors.Join(actionErr, err)
 	}
 	if auth != "" && ValidAuthURL(auth) && !s.Running {
@@ -628,7 +657,11 @@ func (c *Controller) perform(ctx context.Context, action string) error {
 	}
 	c.s.Status, c.s.Updated = s, time.Now()
 	c.s.Error = ""
+	wake := s.State == "Starting" || s.State == "NeedsLogin"
 	c.mu.Unlock()
+	if wake {
+		c.wakePoll()
+	}
 	var observation Observation
 	if s.Running {
 		observation, err = c.backend.Accesses(ctx)

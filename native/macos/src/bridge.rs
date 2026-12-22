@@ -305,7 +305,7 @@ impl NativeBridge {
         F: Fn(Value) + Send + 'static,
     {
         let bridge = Arc::clone(self);
-        thread::Builder::new()
+        if let Err(err) = thread::Builder::new()
             .name("gopurr-events".into())
             .spawn(move || {
                 let mut after: u64 = 0;
@@ -353,7 +353,14 @@ impl NativeBridge {
                     }
                 }
             })
-            .expect("spawn event loop thread");
+        {
+            if let Ok(mut log_file) = open_stderr_log(&self.config.home_dir) {
+                let _ = writeln!(
+                    log_file,
+                    "[gopurr-macos] cannot spawn event loop thread: {err}"
+                );
+            }
+        }
     }
 
     fn is_shutting_down(&self) -> bool {
@@ -489,13 +496,19 @@ impl NativeBridge {
         let child_pid = child.id() as libc::pid_t;
         let exited = Arc::new(AtomicBool::new(false));
         let exit_code = Arc::new(Mutex::new(None));
-        spawn_child_waiter(
+        if let Err(err) = spawn_child_waiter(
             child,
             self.config.home_dir.clone(),
             dir.clone(),
             Arc::clone(&exited),
             Arc::clone(&exit_code),
-        );
+        ) {
+            unsafe {
+                libc::kill(child_pid, libc::SIGTERM);
+            }
+            let _ = fs::remove_dir_all(&dir);
+            return Err(SpawnError::Failed(err));
+        }
 
         let conn = Connection {
             socket: socket_path,
@@ -581,7 +594,7 @@ fn spawn_child_waiter(
     rpc_dir: PathBuf,
     exited: Arc<AtomicBool>,
     exit_code: Arc<Mutex<Option<i32>>>,
-) {
+) -> Result<(), String> {
     thread::Builder::new()
         .name("gopurr-backend-wait".into())
         .spawn(move || {
@@ -599,7 +612,8 @@ fn spawn_child_waiter(
                 }
             }
         })
-        .expect("spawn backend waiter");
+        .map(|_| ())
+        .map_err(|err| format!("Cannot spawn backend waiter thread: {err}"))
 }
 
 pub fn rpc_timeout(method: &str, params: &Value) -> Duration {

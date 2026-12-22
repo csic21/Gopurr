@@ -79,7 +79,6 @@ type nodeSession struct {
 	sockets  map[*trackedConn]bool
 	packet   net.PacketConn
 	cipher   core.Cipher
-	udpFlows map[string]*bridgeUDPFlow
 	dial     func(context.Context, string, string) (net.Conn, error)
 }
 
@@ -106,10 +105,12 @@ func NewEmbedded(dir string, reserved func(uint16) bool) *Embedded {
 		raw, err := os.ReadFile(path)
 		if err != nil || json.Unmarshal(raw, &b.policy) != nil {
 			b.initErr = errors.New(localize.Text("组网访问设置损坏，访问保持关闭"))
+			return b
 		}
 		validated, err := ParseServices(FormatServices(b.policy.Services))
 		if err != nil || len(b.policy.Blocked) > 1000 {
 			b.initErr = errors.New(localize.Text("组网访问设置无效，访问保持关闭"))
+			return b
 		}
 		b.policy.Services = validated
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -657,13 +658,15 @@ func (b *Embedded) savePolicyLocked(next accessPolicy) error {
 func (b *Embedded) Accesses(context.Context) (Observation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	visits := slices.Clone(b.visits)
+	now := time.Now()
+	visits := make([]Visit, 0, len(b.visits)+len(b.flows))
 	for f := range b.flows {
 		v := f.visit
 		v.Active = true
-		v.LastSeen = time.Now()
-		visits = append([]Visit{v}, visits...)
+		v.LastSeen = now
+		visits = append(visits, v)
 	}
+	visits = append(visits, b.visits...)
 	sort.Slice(visits, func(i, j int) bool {
 		if visits[i].Active != visits[j].Active {
 			return visits[i].Active

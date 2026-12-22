@@ -770,15 +770,11 @@ func (c *windowsClipboard) Write(p Payload) error {
 		if len(p.Data) == 0 {
 			return ErrEmpty
 		}
-		dibV5Raw, err = PNGToDIBV5(p.Data)
+		dibV5Raw, dibRaw, err = encodeDIBPair(p.Data)
 		if err != nil {
 			return err
 		}
 		defer clear(dibV5Raw)
-		dibRaw, err = PNGToDIB(p.Data)
-		if err != nil {
-			return err
-		}
 		defer clear(dibRaw)
 	case KindFile:
 		paths := p.Paths()

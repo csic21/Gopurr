@@ -175,8 +175,9 @@ func (c *AEADConn) ReadPlain() ([]byte, error) {
 	aad[32] = c.recvDir
 	binary.BigEndian.PutUint64(aad[33:], seq)
 
-	plain, err := c.recvKey.Open(nil, nonce[:], frame[8:], aad[:])
+	plain, err := c.recvKey.Open(frame[8:8], nonce[:], frame[8:], aad[:])
 	if err != nil {
+		clear(frame[8:])
 		return nil, err
 	}
 	c.recvSeq = seq

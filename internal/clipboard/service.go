@@ -1498,8 +1498,39 @@ func (s *Service) sendPayload(ctx context.Context, p Payload, target string) err
 	}
 	originSeq := s.nextOriginSeq()
 
+	var (
+		normOnce    sync.Once
+		normPayload Payload
+		normErr     error
+		normBuf     []byte
+	)
+	var normalizeImage func() (Payload, error)
+	if p.Kind == KindImage {
+		normalizeImage = func() (Payload, error) {
+			if p.MIME == MIMEImage {
+				return p, nil
+			}
+			normOnce.Do(func() {
+				norm, err := NormalizeImage(p.Data)
+				if err != nil {
+					normErr = err
+					return
+				}
+				normBuf = norm
+				normPayload = Payload{
+					Kind:   p.Kind,
+					MIME:   MIMEImage,
+					Data:   norm,
+					SHA256: sha256.Sum256(norm),
+				}
+			})
+			return normPayload, normErr
+		}
+		defer func() { clear(normBuf) }()
+	}
+
 	sentCount, firstErr := fanoutPeers(targets, func(targetID string) error {
-		sendErr := s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p)
+		sendErr := s.pushBlobToPeer(ctx, id, selfID, targetID, itemID, originSeq, p, normalizeImage)
 		if sendErr == nil {
 			s.noteDelivered(targetID, p.SHA256)
 		}
@@ -1732,15 +1763,19 @@ func (s *Service) readPending(token string, consume bool) (Payload, bool) {
 	if s.pending == nil || s.pending.meta.Token != token {
 		return Payload{}, false
 	}
+	if consume {
+		out := s.pending.payload
+		s.pending.payload.Data = nil
+		s.pending.payload.HTML = nil
+		s.clearPendingLocked()
+		return out, true
+	}
 	out := Payload{
 		Kind:   s.pending.payload.Kind,
 		MIME:   s.pending.payload.MIME,
 		Data:   append([]byte(nil), s.pending.payload.Data...),
 		HTML:   append([]byte(nil), s.pending.payload.HTML...),
 		SHA256: s.pending.payload.SHA256,
-	}
-	if consume {
-		s.clearPendingLocked()
 	}
 	return out, true
 }

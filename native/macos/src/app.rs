@@ -725,9 +725,10 @@ impl AppController {
                             if method == "desktop.snapshot"
                                 && envelope.get("error").is_none_or(|v| v.is_null())
                             {
-                                if let Some(result) = envelope.get("result").cloned() {
+                                if let Some(result) = envelope.get("result") {
+                                    let summary = snapshot_summary_event(result);
                                     run_on_main(move || {
-                                        with_controller(|c| c.apply_snapshot(&result));
+                                        with_controller(|c| c.apply_snapshot(&summary["value"]));
                                     });
                                 }
                             }
@@ -930,9 +931,14 @@ impl AppController {
     }
 
     fn apply_prefs(&self, new_prefs: &Value) {
-        let prev = self.prefs.borrow().clone();
-        let release_changed = prev["lightMode"] != new_prefs["lightMode"]
-            || prev["lightDelaySeconds"] != new_prefs["lightDelaySeconds"];
+        let release_changed = {
+            let prev = self.prefs.borrow();
+            if *prev == *new_prefs {
+                return;
+            }
+            prev["lightMode"] != new_prefs["lightMode"]
+                || prev["lightDelaySeconds"] != new_prefs["lightDelaySeconds"]
+        };
         *self.prefs.borrow_mut() = new_prefs.clone();
 
         let appearance = parse_appearance(new_prefs["appearance"].as_str());
@@ -1166,6 +1172,20 @@ impl AppController {
             let _ = channel.send("desktop.event", event);
         }
     }
+}
+
+fn snapshot_summary_event(result: &Value) -> Value {
+    let mut value = serde_json::Map::new();
+    if let Some(prefs) = result.get("prefs").filter(|p| p.is_object()) {
+        value.insert("prefs".into(), prefs.clone());
+    }
+    if let Some(page) = result.get("page").filter(|p| p.is_string()) {
+        value.insert("page".into(), page.clone());
+    }
+    json!({
+        "kind": "snapshot",
+        "value": Value::Object(value),
+    })
 }
 
 fn load_ui_bundle(resources_dir: &Path) -> Result<Bundle, String> {

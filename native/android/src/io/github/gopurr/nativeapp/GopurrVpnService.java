@@ -52,7 +52,13 @@ public final class GopurrVpnService extends VpnService {
     private long notificationEpoch;
     private long lastWakeNotifyAtMs;
     private boolean sampling;
+    private boolean receiverRegistered;
     private String lastNotification = "";
+    private NotificationManager notificationManager;
+    private PowerManager powerManager;
+    private PendingIntent openIntent;
+    private PendingIntent disconnectIntent;
+    private PendingIntent sendClipIntent;
     private final Runnable trafficTick = this::sampleTraffic;
     private final BroadcastReceiver notificationChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -80,7 +86,20 @@ public final class GopurrVpnService extends VpnService {
         super.onCreate();
         controller = SessionController.get(this);
         controller.attach(this);
-        getSystemService(NotificationManager.class).createNotificationChannel(
+        notificationManager = getSystemService(NotificationManager.class);
+        powerManager = getSystemService(PowerManager.class);
+        openIntent = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class).putExtra("page", "overview").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        disconnectIntent = PendingIntent.getService(this, 1,
+                new Intent(this, GopurrVpnService.class).setAction(DISCONNECT),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        sendClipIntent = PendingIntent.getActivity(this, 2,
+                new Intent(this, ClipboardBridgeActivity.class)
+                        .setAction(ClipboardBridgeActivity.ACTION_SEND_CLIPBOARD)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        notificationManager.createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Gopurr", NotificationManager.IMPORTANCE_LOW));
         IntentFilter changes = new IntentFilter(NOTIFICATION_CHANGED);
         changes.addAction(Intent.ACTION_SCREEN_ON);
@@ -89,6 +108,7 @@ public final class GopurrVpnService extends VpnService {
         changes.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(notificationChanges, changes, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(notificationChanges, changes);
+        receiverRegistered = true;
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -250,11 +270,21 @@ public final class GopurrVpnService extends VpnService {
         return getSharedPreferences("android-session", MODE_PRIVATE).getBoolean("notificationTraffic", true);
     }
 
+    private NotificationManager notifications() {
+        if (notificationManager == null) notificationManager = getSystemService(NotificationManager.class);
+        return notificationManager;
+    }
+
+    private PowerManager power() {
+        if (powerManager == null) powerManager = getSystemService(PowerManager.class);
+        return powerManager;
+    }
+
     private boolean canSampleTraffic() {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = notifications();
         NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
         return !destroyed && notificationState != null && notificationState.optBoolean("connected")
-                && trafficEnabled() && getSystemService(PowerManager.class).isInteractive()
+                && trafficEnabled() && power().isInteractive()
                 && manager.areNotificationsEnabled() && channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
@@ -282,7 +312,7 @@ public final class GopurrVpnService extends VpnService {
                     showNotification(false);
                 }
                 if (canSampleTraffic()) {
-                    long delay = getSystemService(PowerManager.class).isPowerSaveMode() ? 10_000 : 2_000;
+                    long delay = power().isPowerSaveMode() ? 10_000 : 2_000;
                     main.removeCallbacks(trafficTick);
                     main.postDelayed(trafficTick, delay);
                 }
@@ -307,16 +337,14 @@ public final class GopurrVpnService extends VpnService {
         if (connected && trafficEnabled() && traffic != null) {
             content = TrafficText.rates(chinese, traffic.optLong("down"), traffic.optLong("up"));
             expanded = content + "\n" + TrafficText.totals(chinese, traffic.optLong("downTotal"), traffic.optLong("upTotal"));
-        } else if (connected && trafficEnabled() && !getSystemService(PowerManager.class).isInteractive()) {
+        } else if (connected && trafficEnabled() && !power().isInteractive()) {
             expanded = chinese ? "熄屏时暂停速率更新；亮屏后恢复。" : "Rate updates pause while the screen is off and resume when it wakes.";
         }
         boolean clipActive = ClipboardBridge.isActive();
         String signature = content + "\n" + expanded + "\n" + description + "\n" + meshOnly + "\n" + clipActive;
         if (!foreground && signature.equals(lastNotification)) return;
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).putExtra("page", "overview").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent disconnect = PendingIntent.getService(this, 1,
-                new Intent(this, GopurrVpnService.class).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent open = openIntent;
+        PendingIntent disconnect = disconnectIntent;
         RemoteViews compact = notificationContent(chinese, connected, meshOnly, clipActive, description, open, disconnect);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.notification_icon)
                 .setContentTitle("Gopurr").setContentText(content).setSubText(description).setContentIntent(open)
@@ -326,7 +354,7 @@ public final class GopurrVpnService extends VpnService {
                 .setOngoing(true).setOnlyAlertOnce(true);
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         Notification notice = builder.build();
-        if (!foreground) getSystemService(NotificationManager.class).notify(NOTIFICATION, notice);
+        if (!foreground) notifications().notify(NOTIFICATION, notice);
         else if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
         else startForeground(NOTIFICATION, notice);
         lastNotification = signature;
@@ -390,16 +418,11 @@ public final class GopurrVpnService extends VpnService {
                     TrafficText.totals(chinese, traffic.optLong("downTotal"), traffic.optLong("upTotal")));
         }
         if (clipActive) {
-            PendingIntent sendClip = PendingIntent.getActivity(this, 2,
-                    new Intent(this, ClipboardBridgeActivity.class)
-                            .setAction(ClipboardBridgeActivity.ACTION_SEND_CLIPBOARD)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION),
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             String sendLabel = chinese ? "发剪贴板" : "Send clip";
             view.setViewVisibility(R.id.notification_send_clip, android.view.View.VISIBLE);
             view.setTextViewText(R.id.notification_send_clip, sendLabel);
             view.setContentDescription(R.id.notification_send_clip, sendLabel);
-            view.setOnClickPendingIntent(R.id.notification_send_clip, sendClip);
+            view.setOnClickPendingIntent(R.id.notification_send_clip, sendClipIntent);
         } else {
             view.setViewVisibility(R.id.notification_send_clip, android.view.View.GONE);
         }
@@ -420,7 +443,10 @@ public final class GopurrVpnService extends VpnService {
         destroyed = true;
         notificationEpoch++;
         main.removeCallbacks(trafficTick);
-        unregisterReceiver(notificationChanges);
+        if (receiverRegistered) {
+            receiverRegistered = false;
+            try { unregisterReceiver(notificationChanges); } catch (IllegalArgumentException ignored) { }
+        }
         if (controller != null) controller.serviceDestroyed(this);
         super.onDestroy();
     }

@@ -211,18 +211,25 @@ JNIEXPORT jstring JNICALL Java_io_github_gopurr_nativeapp_NativeEngine_nativeCal
 JNIEXPORT jstring JNICALL Java_io_github_gopurr_nativeapp_NativeEngine_nativeStartVpn(JNIEnv *env, jclass klass, jlong handle, jint fd, jobject service, jstring plan_token) {
     (void)klass;
     clear_protector(env);
+    if (!service) return NULL;
     jclass service_class = (*env)->GetObjectClass(env, service);
+    if ((*env)->ExceptionCheck(env) || !service_class) return NULL;
     jmethodID method = (*env)->GetMethodID(env, service_class, "protect", "(I)Z");
     (*env)->DeleteLocalRef(env, service_class);
-    if (!method) return NULL;
+    if ((*env)->ExceptionCheck(env) || !method) return NULL;
+    jobject global_service = (*env)->NewGlobalRef(env, service);
+    if ((*env)->ExceptionCheck(env) || !global_service) return NULL;
     pthread_mutex_lock(&protector_lock);
-    vpn_service = (*env)->NewGlobalRef(env, service);
+    vpn_service = global_service;
     protect_method = method;
     pthread_mutex_unlock(&protector_lock);
     char *token = request_bytes(env, plan_token);
     if ((*env)->ExceptionCheck(env)) { free(token); clear_protector(env); return NULL; }
     char *response = GopurrStartVPNWithPlan((uint64_t)handle, fd, (void *)protect_socket, token);
     free(token);
+    if (!response || strstr(response, "\"error\"") != NULL) {
+        clear_protector(env);
+    }
     return response_string(env, response);
 }
 

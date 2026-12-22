@@ -38,6 +38,8 @@ const (
 
 	lcsSRGB     = 0x73524742 // 'sRGB'
 	lcsGMImages = 4
+	maxGIFFrames      = 512
+	maxGIFTotalPixels = MaxImagePixels * 2
 )
 
 func checkImageBounds(w, h int) error {
@@ -45,6 +47,102 @@ func checkImageBounds(w, h int) error {
 		return errors.New(localize.Text("剪贴板图片尺寸超出安全限制"))
 	}
 	return nil
+}
+
+// checkGIFBounds scans GIF block headers without decoding pixels, rejecting
+// animated GIFs whose frame count or cumulative decoded pixel area exceeds
+// safe memory bounds.
+func checkGIFBounds(raw []byte) (int, error) {
+	if len(raw) < 13 || (!bytes.HasPrefix(raw, []byte("GIF87a")) && !bytes.HasPrefix(raw, []byte("GIF89a"))) {
+		return 0, errors.New("invalid GIF header")
+	}
+	canvasW := int(binary.LittleEndian.Uint16(raw[6:8]))
+	canvasH := int(binary.LittleEndian.Uint16(raw[8:10]))
+	if err := checkImageBounds(canvasW, canvasH); err != nil {
+		return 0, err
+	}
+	pos := 13
+	if packed := raw[10]; packed&0x80 != 0 {
+		gctSize := 3 * (1 << (uint(packed&0x07) + 1))
+		if pos+gctSize > len(raw) {
+			return 0, errors.New("truncated GIF global color table")
+		}
+		pos += gctSize
+	}
+	skipSubBlocks := func() error {
+		for {
+			if pos >= len(raw) {
+				return errors.New("truncated GIF sub-block")
+			}
+			n := int(raw[pos])
+			pos++
+			if n == 0 {
+				return nil
+			}
+			if pos+n > len(raw) {
+				return errors.New("truncated GIF sub-block data")
+			}
+			pos += n
+		}
+	}
+	frames := 0
+	var totalPixels int64
+	for pos < len(raw) {
+		switch raw[pos] {
+		case 0x3B: // Trailer
+			if frames == 0 {
+				return 0, errors.New("GIF contains no image frames")
+			}
+			return frames, nil
+		case 0x21: // Extension introducer
+			if pos+2 > len(raw) {
+				return 0, errors.New("truncated GIF extension")
+			}
+			pos += 2 // introducer + label
+			if err := skipSubBlocks(); err != nil {
+				return 0, err
+			}
+		case 0x2C: // Image descriptor
+			if pos+10 > len(raw) {
+				return 0, errors.New("truncated GIF image descriptor")
+			}
+			fw := int(binary.LittleEndian.Uint16(raw[pos+5 : pos+7]))
+			fh := int(binary.LittleEndian.Uint16(raw[pos+7 : pos+9]))
+			packed := raw[pos+9]
+			pos += 10
+			if err := checkImageBounds(fw, fh); err != nil {
+				return 0, err
+			}
+			frames++
+			if frames > maxGIFFrames {
+				return 0, errors.New(localize.Text("剪贴板图片帧数超出安全限制"))
+			}
+			totalPixels += int64(fw) * int64(fh)
+			if totalPixels > maxGIFTotalPixels {
+				return 0, errors.New(localize.Text("剪贴板图片尺寸超出安全限制"))
+			}
+			if packed&0x80 != 0 {
+				lctSize := 3 * (1 << (uint(packed&0x07) + 1))
+				if pos+lctSize > len(raw) {
+					return 0, errors.New("truncated GIF local color table")
+				}
+				pos += lctSize
+			}
+			if pos >= len(raw) {
+				return 0, errors.New("truncated GIF LZW minimum code size")
+			}
+			pos++ // LZW minimum code size
+			if err := skipSubBlocks(); err != nil {
+				return 0, err
+			}
+		default:
+			return 0, errors.New("invalid GIF block introducer")
+		}
+	}
+	if frames == 0 {
+		return 0, errors.New("GIF contains no image frames")
+	}
+	return frames, nil
 }
 
 // validatePNGStructure validates the PNG container signature, chunk boundaries,
@@ -138,6 +236,11 @@ func NormalizeImage(raw []byte) ([]byte, error) {
 		}
 		return append([]byte(nil), raw...), nil
 	}
+	if format == "gif" {
+		if _, err := checkGIFBounds(raw); err != nil {
+			return nil, err
+		}
+	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, errors.New(localize.Text("剪贴板图片解码失败"))
@@ -193,6 +296,9 @@ func prepareImageForWire(raw []byte) (string, []byte, error) {
 	case "gif":
 		if len(raw) > MaxImageBytes {
 			return "", nil, errors.New(localize.Text("剪贴板图片超过 25 MiB 上限"))
+		}
+		if _, err := checkGIFBounds(raw); err != nil {
+			return "", nil, err
 		}
 		g, err := gif.DecodeAll(bytes.NewReader(raw))
 		if err != nil || len(g.Image) == 0 {
@@ -255,6 +361,9 @@ func validateReceivedImage(raw []byte, mime string, maxBytes int) error {
 			return errors.New("corrupt JPEG pixel stream")
 		}
 	case "gif":
+		if _, err := checkGIFBounds(raw); err != nil {
+			return errors.New("corrupt or unsafe GIF stream")
+		}
 		g, err := gif.DecodeAll(bytes.NewReader(raw))
 		if err != nil || len(g.Image) == 0 {
 			return errors.New("corrupt GIF stream")
@@ -286,20 +395,11 @@ func encodeBoundedPNG(img image.Image, initial png.CompressionLevel) ([]byte, er
 	return buf.Bytes(), nil
 }
 
-// EncodeTIFF decodes PNG bytes and encodes them as a TIFF representation for
-// macOS pasteboard companion compatibility (public.tiff alongside public.png).
-func EncodeTIFF(pngBytes []byte) ([]byte, error) {
-	if len(pngBytes) == 0 {
-		return nil, ErrEmpty
-	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(pngBytes))
-	if err != nil {
-		return nil, err
-	}
-	if err := checkImageBounds(cfg.Width, cfg.Height); err != nil {
-		return nil, err
-	}
-	img, err := png.Decode(bytes.NewReader(pngBytes))
+// EncodeTIFF decodes a bounded wire image (PNG, JPEG, WebP, or GIF) and
+// encodes it as a TIFF representation for macOS pasteboard companion
+// compatibility (public.tiff alongside public.png).
+func EncodeTIFF(imgBytes []byte) ([]byte, error) {
+	img, err := decodeBoundedPNG(imgBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +417,7 @@ func EncodeTIFF(pngBytes []byte) ([]byte, error) {
 	}
 
 	comp := tiff.Deflate
-	if int64(cfg.Width)*int64(cfg.Height)*4 <= 64<<20 {
+	if int64(b.Dx())*int64(b.Dy())*4 <= 64<<20 {
 		comp = tiff.Uncompressed
 	}
 	var buf bytes.Buffer
@@ -722,6 +822,25 @@ func PNGToDIB(pngBytes []byte) ([]byte, error) {
 	return imageToDIBWhiteOpaque(img)
 }
 
+// encodeDIBPair decodes raw once and produces both CF_DIBV5 (straight-alpha
+// BGRA) and legacy CF_DIB (BGRX composited over opaque white) payloads.
+func encodeDIBPair(raw []byte) (dibV5, dib []byte, err error) {
+	img, err := decodeBoundedPNG(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	dibV5, err = imageToDIBV5(img)
+	if err != nil {
+		return nil, nil, err
+	}
+	dib, err = imageToDIBWhiteOpaque(img)
+	if err != nil {
+		clear(dibV5)
+		return nil, nil, err
+	}
+	return dibV5, dib, nil
+}
+
 // decodeBoundedPNG decodes a bounded image in PNG or any preserved original
 // encoding (JPEG/WebP/GIF). Despite the name it is the shared decoder for
 // TIFF/DIB companion generation from wire images.
@@ -1005,21 +1124,19 @@ func isRasterImageName(name string) bool {
 	}
 }
 
-func isAnimatedGIF(raw []byte) bool {
-	if len(raw) < 6 || !bytes.HasPrefix(raw, []byte("GIF8")) {
-		return false
-	}
-	g, err := gif.DecodeAll(bytes.NewReader(raw))
-	return err == nil && len(g.Image) > 1
-}
-
 // imagePayloadFromBytes turns a single raster file's bytes into the same
 // canonical PNG payload used for screenshots. Animated GIFs return ok=false
 // so the original file (and its animation) is transferred unchanged.
 func imagePayloadFromBytes(raw []byte) (Payload, bool) {
 	defer clear(raw)
-	if len(raw) == 0 || int64(len(raw)) > MaxRawImageBytes || isAnimatedGIF(raw) {
+	if len(raw) == 0 || int64(len(raw)) > MaxRawImageBytes {
 		return Payload{}, false
+	}
+	if len(raw) >= 6 && bytes.HasPrefix(raw, []byte("GIF8")) {
+		frames, err := checkGIFBounds(raw)
+		if err != nil || frames > 1 {
+			return Payload{}, false
+		}
 	}
 	mime, data, err := prepareImageForWire(raw)
 	if err != nil {

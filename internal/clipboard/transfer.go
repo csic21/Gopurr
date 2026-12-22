@@ -21,9 +21,9 @@ import (
 
 var pngMagic = [8]byte{137, 80, 78, 71, 13, 10, 26, 10}
 
-// validateReceivedPNG validates an inbound PNG buffer without re-encoding or
-// duplicating its bytes: magic header + DecodeConfig dimension/pixel bomb guard
-// + full pixel stream decode check.
+// validateReceivedPNG validates an inbound PNG buffer without re-encoding,
+// duplicating its bytes, or allocating a full decoded pixel buffer: magic
+// header + DecodeConfig dimension/pixel bomb guard + full chunk CRC-32 check.
 func validateReceivedPNG(raw []byte, maxBytes int) error {
 	if len(raw) < len(pngMagic) || len(raw) > maxBytes {
 		return errors.New("invalid image payload size")
@@ -39,7 +39,7 @@ func validateReceivedPNG(raw []byte, maxBytes int) error {
 		int64(cfg.Width)*int64(cfg.Height) > MaxImagePixels {
 		return errors.New("image dimensions exceed safe bounds")
 	}
-	if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
+	if err := validatePNGStructure(raw); err != nil {
 		return errors.New("corrupt PNG pixel stream")
 	}
 	return nil
@@ -48,15 +48,10 @@ func validateReceivedPNG(raw []byte, maxBytes int) error {
 // bindConnCancel closes conn immediately whenever ctx is canceled, ensuring
 // blocked socket reads/writes unwind promptly on Close, disable, or superseding.
 func bindConnCancel(ctx context.Context, conn net.Conn) func() {
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
-		}
-	}()
-	return func() { close(done) }
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	return func() { stop() }
 }
 
 func (s *Service) localCaps() PeerCaps {
@@ -160,7 +155,7 @@ func (s *Service) handshakeClient(conn net.Conn, id *identity, selfID, targetID 
 	return ac, nil
 }
 
-func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targetID, itemID string, originSeq uint64, p Payload) error {
+func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targetID, itemID string, originSeq uint64, p Payload, normalizeImage func() (Payload, error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -178,18 +173,25 @@ func (s *Service) pushBlobToPeer(ctx context.Context, id *identity, selfID, targ
 	}
 	// Pick the wire encoding per peer: peers that negotiated original-image
 	// support receive the prepared payload as-is; everyone else receives
-	// canonical PNG transcoded here.
+	// canonical PNG transcoded once per fanout (or locally if no cache given).
 	wire := p
 	if p.Kind == KindImage {
 		if !(ac.PeerCaps().SupportsOriginalImage && isPreservedImageMIME(p.MIME)) {
-			norm, err := NormalizeImage(p.Data)
-			if err != nil {
-				return err
+			if normalizeImage != nil {
+				wire, err = normalizeImage()
+				if err != nil {
+					return err
+				}
+			} else if p.MIME != MIMEImage {
+				norm, err := NormalizeImage(p.Data)
+				if err != nil {
+					return err
+				}
+				defer clear(norm)
+				wire.Data = norm
+				wire.MIME = MIMEImage
+				wire.SHA256 = sha256.Sum256(norm)
 			}
-			defer clear(norm)
-			wire.Data = norm
-			wire.MIME = MIMEImage
-			wire.SHA256 = sha256.Sum256(norm)
 		}
 		if len(wire.Data) > ac.PeerCaps().MaxImageBytes {
 			return errors.New(localize.Text("剪贴板图片超过对端接收上限"))
@@ -495,24 +497,26 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 		_ = writeAck(ac, false, hdr.ItemID, "internal", "")
 		return
 	}
-	copyData := append([]byte(nil), push.Data...)
 	buf := &pendingBuffer{
 		meta: PendingIncoming{
 			Token:        tok,
 			FromDeviceID: peer.ID,
 			FromDevice:   peer.Name,
 			Kind:         push.Kind,
-			Size:         int64(len(copyData)),
+			Size:         int64(len(push.Data)),
 			ExpiresAt:    s.now().Add(PendingTTL),
 		},
 		payload: Payload{
 			Kind:   push.Kind,
 			MIME:   push.MIME,
-			Data:   copyData,
-			HTML:   append([]byte(nil), push.HTML...),
+			Data:   push.Data,
+			HTML:   push.HTML,
 			SHA256: push.SHA256,
 		},
 	}
+	// Ownership of Data/HTML moved into buf.payload; prevent deferred push.Zero() from wiping it.
+	push.Data = nil
+	push.HTML = nil
 
 	s.mu.Lock()
 	if s.closed || !s.enabled {
@@ -531,9 +535,9 @@ func (s *Service) handleInboundItemPush(ctx context.Context, peer mesh.Device, a
 			s.DismissPending(tok)
 		})
 		if push.Kind == KindImage {
-			s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的图片（%s，待复制）"), peer.Name, formatBytes(len(copyData)))
+			s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的图片（%s，待复制）"), peer.Name, formatBytes(len(buf.payload.Data)))
 		} else {
-			s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的文本（%s，待复制）"), peer.Name, formatBytes(len(copyData)))
+			s.lastActivity = fmt.Sprintf(localize.Text("收到来自 %s 的文本（%s，待复制）"), peer.Name, formatBytes(len(buf.payload.Data)))
 		}
 	} else {
 		buf.payload.Zero()

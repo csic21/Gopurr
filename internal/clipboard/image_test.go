@@ -883,3 +883,115 @@ func BenchmarkDIBToPNG(b *testing.B) {
 		}
 	}
 }
+
+func TestEncodeTIFFAcceptsPreservedFormats(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 8, 6))
+	for y := 0; y < 6; y++ {
+		for x := 0; x < 8; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: 220, G: 80, B: 40, A: 255})
+		}
+	}
+
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, src, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	jpgTIFF, err := EncodeTIFF(jpgBuf.Bytes())
+	if err != nil {
+		t.Fatalf("EncodeTIFF(jpeg): %v", err)
+	}
+	decodedJPG, err := tiff.Decode(bytes.NewReader(jpgTIFF))
+	if err != nil {
+		t.Fatalf("tiff.Decode(jpeg tiff): %v", err)
+	}
+	if decodedJPG.Bounds().Dx() != 8 || decodedJPG.Bounds().Dy() != 6 {
+		t.Fatalf("jpeg TIFF bounds = %v, want 8x6", decodedJPG.Bounds())
+	}
+
+	var gifBuf bytes.Buffer
+	if err := gif.Encode(&gifBuf, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	gifTIFF, err := EncodeTIFF(gifBuf.Bytes())
+	if err != nil {
+		t.Fatalf("EncodeTIFF(gif): %v", err)
+	}
+	decodedGIF, err := tiff.Decode(bytes.NewReader(gifTIFF))
+	if err != nil {
+		t.Fatalf("tiff.Decode(gif tiff): %v", err)
+	}
+	if decodedGIF.Bounds().Dx() != 8 || decodedGIF.Bounds().Dy() != 6 {
+		t.Fatalf("gif TIFF bounds = %v, want 8x6", decodedGIF.Bounds())
+	}
+}
+
+func TestEncodeDIBPairMatchesSingleEncoders(t *testing.T) {
+	raw := benchmarkPNGBytes(32, 24)
+	wantV5, err := PNGToDIBV5(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDIB, err := PNGToDIB(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotV5, gotDIB, err := encodeDIBPair(raw)
+	if err != nil {
+		t.Fatalf("encodeDIBPair: %v", err)
+	}
+	if !bytes.Equal(gotV5, wantV5) {
+		t.Fatal("encodeDIBPair V5 mismatch")
+	}
+	if !bytes.Equal(gotDIB, wantDIB) {
+		t.Fatal("encodeDIBPair DIB mismatch")
+	}
+}
+
+func TestCheckGIFBoundsGuardsBombs(t *testing.T) {
+	writeGIFHeader := func(buf *bytes.Buffer, w, h uint16) {
+		buf.WriteString("GIF89a")
+		_ = binary.Write(buf, binary.LittleEndian, w)
+		_ = binary.Write(buf, binary.LittleEndian, h)
+		buf.Write([]byte{0x00, 0x00, 0x00}) // no GCT
+	}
+	writeFrame := func(buf *bytes.Buffer, w, h uint16) {
+		buf.WriteByte(0x2C)
+		_ = binary.Write(buf, binary.LittleEndian, uint16(0))
+		_ = binary.Write(buf, binary.LittleEndian, uint16(0))
+		_ = binary.Write(buf, binary.LittleEndian, w)
+		_ = binary.Write(buf, binary.LittleEndian, h)
+		buf.WriteByte(0x00) // no LCT
+		buf.WriteByte(0x02) // LZW min code size
+		buf.WriteByte(0x00) // empty sub-block terminator
+	}
+
+	var oneFrame bytes.Buffer
+	writeGIFHeader(&oneFrame, 4, 4)
+	writeFrame(&oneFrame, 4, 4)
+	buf := oneFrame
+	buf.WriteByte(0x3B)
+	if n, err := checkGIFBounds(buf.Bytes()); err != nil || n != 1 {
+		t.Fatalf("1-frame GIF: n=%d err=%v", n, err)
+	}
+
+	var frameBomb bytes.Buffer
+	writeGIFHeader(&frameBomb, 1, 1)
+	for i := 0; i <= maxGIFFrames; i++ {
+		writeFrame(&frameBomb, 1, 1)
+	}
+	frameBomb.WriteByte(0x3B)
+	if _, err := checkGIFBounds(frameBomb.Bytes()); err == nil {
+		t.Fatal("expected frame count bomb error")
+	}
+
+	var pixelBomb bytes.Buffer
+	writeGIFHeader(&pixelBomb, 4096, 4096)
+	// 5 * (4096*4096) = 80M pixels > maxGIFTotalPixels (64M)
+	for i := 0; i < 5; i++ {
+		writeFrame(&pixelBomb, 4096, 4096)
+	}
+	pixelBomb.WriteByte(0x3B)
+	if _, err := checkGIFBounds(pixelBomb.Bytes()); err == nil {
+		t.Fatal("expected total pixel bomb error")
+	}
+}

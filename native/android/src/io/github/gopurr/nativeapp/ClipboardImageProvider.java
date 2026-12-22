@@ -5,6 +5,8 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.FileNotFoundException;
@@ -17,12 +19,15 @@ import java.util.Arrays;
 public final class ClipboardImageProvider extends ContentProvider {
     static final String AUTHORITY = "io.github.gopurr.nativeapp.clipboard";
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Handler CLEANUP = new Handler(Looper.getMainLooper());
     private static final Object LOCK = new Object();
 
     private static final class PendingImage {
         final String token;
         final byte[] bytes;
         final long expiresAtMs;
+        int readers;
+        boolean retired;
 
         PendingImage(String token, byte[] bytes, long expiresAtMs) {
             this.token = token;
@@ -32,6 +37,13 @@ public final class ClipboardImageProvider extends ContentProvider {
     }
 
     private static volatile PendingImage current;
+    private static Runnable pendingExpiry;
+
+    private static void retireLocked(PendingImage item) {
+        if (item == null || item.retired) return;
+        item.retired = true;
+        if (item.readers == 0) Arrays.fill(item.bytes, (byte) 0);
+    }
 
     static Uri put(byte[] pngBytes, long ttlMs) {
         byte[] raw = new byte[16];
@@ -40,19 +52,40 @@ public final class ClipboardImageProvider extends ContentProvider {
         for (byte b : raw) sb.append(String.format("%02x", b & 0xff));
         String token = sb.toString();
         byte[] copy = Arrays.copyOf(pngBytes, pngBytes.length);
+        long safeTtl = Math.max(0L, ttlMs);
+        PendingImage item = new PendingImage(token, copy, System.currentTimeMillis() + safeTtl);
         synchronized (LOCK) {
-            if (current != null) Arrays.fill(current.bytes, (byte) 0);
-            current = new PendingImage(token, copy, System.currentTimeMillis() + ttlMs);
+            if (pendingExpiry != null) {
+                CLEANUP.removeCallbacks(pendingExpiry);
+                pendingExpiry = null;
+            }
+            retireLocked(current);
+            current = item;
+            Runnable expiry = () -> {
+                synchronized (LOCK) {
+                    if (current == item) {
+                        retireLocked(item);
+                        current = null;
+                    }
+                    if (pendingExpiry != null && System.currentTimeMillis() >= item.expiresAtMs) {
+                        pendingExpiry = null;
+                    }
+                }
+            };
+            pendingExpiry = expiry;
+            CLEANUP.postDelayed(expiry, safeTtl);
         }
         return Uri.parse("content://" + AUTHORITY + "/image/" + token + ".png");
     }
 
     static void clear() {
         synchronized (LOCK) {
-            if (current != null) {
-                Arrays.fill(current.bytes, (byte) 0);
-                current = null;
+            if (pendingExpiry != null) {
+                CLEANUP.removeCallbacks(pendingExpiry);
+                pendingExpiry = null;
             }
+            retireLocked(current);
+            current = null;
         }
     }
 
@@ -63,9 +96,13 @@ public final class ClipboardImageProvider extends ContentProvider {
         String token = path.substring("/image/".length(), path.length() - ".png".length());
         synchronized (LOCK) {
             PendingImage item = current;
-            if (item == null || !item.token.equals(token) || System.currentTimeMillis() > item.expiresAtMs) {
+            if (item == null || item.retired || !item.token.equals(token) || System.currentTimeMillis() > item.expiresAtMs) {
                 if (item != null && System.currentTimeMillis() > item.expiresAtMs) {
-                    Arrays.fill(item.bytes, (byte) 0);
+                    if (pendingExpiry != null) {
+                        CLEANUP.removeCallbacks(pendingExpiry);
+                        pendingExpiry = null;
+                    }
+                    retireLocked(item);
                     current = null;
                 }
                 return null;
@@ -96,17 +133,31 @@ public final class ClipboardImageProvider extends ContentProvider {
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (mode == null || !mode.startsWith("r")) throw new FileNotFoundException("Read-only provider");
-        PendingImage item = match(uri);
-        if (item == null) throw new FileNotFoundException("Clipboard image expired or missing");
-        final byte[] snapshot = Arrays.copyOf(item.bytes, item.bytes.length);
-        return openPipeHelper(uri, "image/png", null, snapshot, (output, u, mimeType, opts, bytes) -> {
-            try (FileOutputStream out = new FileOutputStream(output.getFileDescriptor())) {
-                out.write(bytes);
-            } catch (IOException ignored) {
-            } finally {
-                Arrays.fill(bytes, (byte) 0);
+        final PendingImage item;
+        synchronized (LOCK) {
+            item = match(uri);
+            if (item == null) throw new FileNotFoundException("Clipboard image expired or missing");
+            item.readers++;
+        }
+        try {
+            return openPipeHelper(uri, "image/png", null, item, (output, u, mimeType, opts, ref) -> {
+                try (FileOutputStream out = new FileOutputStream(output.getFileDescriptor())) {
+                    out.write(ref.bytes);
+                } catch (IOException ignored) {
+                } finally {
+                    synchronized (LOCK) {
+                        ref.readers--;
+                        if (ref.retired && ref.readers == 0) Arrays.fill(ref.bytes, (byte) 0);
+                    }
+                }
+            });
+        } catch (Throwable err) {
+            synchronized (LOCK) {
+                item.readers--;
+                if (item.retired && item.readers == 0) Arrays.fill(item.bytes, (byte) 0);
             }
-        });
+            throw err;
+        }
     }
 
     @Override public Uri insert(Uri uri, ContentValues values) { return null; }

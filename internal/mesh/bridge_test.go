@@ -626,3 +626,29 @@ func BenchmarkUDPBridgeForward(b *testing.B) {
 		}
 	}
 }
+
+func resolveSOCKS5AddrPort(ctx context.Context, pkt []byte, lookup func(context.Context, string) ([]netip.Addr, error), allow func(netip.Addr) bool) (netip.AddrPort, int, bool) {
+	dst, domain, hdrLen, ok := parseSOCKS5Addr(pkt)
+	if !ok {
+		return netip.AddrPort{}, 0, false
+	}
+	if domain == "" {
+		return dst, hdrLen, true
+	}
+	if lookup == nil {
+		return netip.AddrPort{}, 0, false
+	}
+	ips, err := lookup(ctx, domain)
+	if err != nil || len(ips) == 0 {
+		return netip.AddrPort{}, 0, false
+	}
+	for _, ip := range ips {
+		if ip.Is4In6() {
+			ip = ip.Unmap()
+		}
+		if allow == nil || allow(ip) {
+			return netip.AddrPortFrom(ip, dst.Port()), hdrLen, true
+		}
+	}
+	return netip.AddrPort{}, 0, false
+}

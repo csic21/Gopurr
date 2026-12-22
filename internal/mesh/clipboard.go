@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,12 +331,6 @@ func (b *Embedded) ClipboardPeers() (self Device, peers []Device, running bool, 
 	for _, d := range n.devices {
 		peers = append(peers, d)
 	}
-	sort.Slice(peers, func(i, j int) bool {
-		if peers[i].Online != peers[j].Online {
-			return peers[i].Online
-		}
-		return peers[i].Name < peers[j].Name
-	})
 	return self, peers, running, blocked
 }
 

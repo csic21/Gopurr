@@ -260,6 +260,10 @@ func (c *darwinClipboard) SupportsAutoWatch() bool { return true }
 func (c *darwinClipboard) readChangeCountLocked(api *darwinPasteboardAPI) int64 {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	return c.readChangeCountPoolLocked(api)
+}
+
+func (c *darwinClipboard) readChangeCountPoolLocked(api *darwinPasteboardAPI) int64 {
 	pool := api.poolPush()
 	defer api.poolPop(pool)
 	pb := c.pasteboard(api)
@@ -275,8 +279,11 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 		return
 	}
 
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	c.mu.Lock()
-	lastCount := c.readChangeCountLocked(api)
+	lastCount := c.readChangeCountPoolLocked(api)
 	c.mu.Unlock()
 
 	notifyCh := make(chan struct{}, 1)
@@ -308,7 +315,7 @@ func (c *darwinClipboard) Watch(ctx context.Context, onChange func()) {
 		case <-ticker.C:
 		}
 		c.mu.Lock()
-		count := c.readChangeCountLocked(api)
+		count := c.readChangeCountPoolLocked(api)
 		own := c.hasOwnCount && count == c.lastOwnCount
 		c.mu.Unlock()
 
