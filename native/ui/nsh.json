@@ -1,7 +1,7 @@
 {
   "name": "Gopurr",
   "id": "io.github.gopurr.nsh.preview",
-  "version": "0.6.150",
+  "version": "0.6.151",
   "build": 1,
   "updater": {
     "github": "csic21/Gopurr",
