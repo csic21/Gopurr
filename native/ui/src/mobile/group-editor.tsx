@@ -15,19 +15,13 @@ import {
   buildDeleteGroupEdits, buildGroupCycleGraph, buildResetGroupEdits, buildSaveGroupEdits,
   protocolLabel, wouldCreateGroupCycleFromGraph,
 } from "./proxy-helpers";
+import { GROUP_TYPES } from "../shared/node-form";
 import { openNodeEditor } from "./node-editor";
 import {
   Action, BottomSheet, cardBorder, CardFrame, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
   Icon, IconButton, Label, MobileCheckbox, Notice, RADIUS, SearchField, SectionLabel,
   Segmented, SubpageHeader, Tag,
 } from "./ui";
-
-const GROUP_TYPES = [
-  { id: "select", zh: "手动", en: "Manual" },
-  { id: "url-test", zh: "自动选择", en: "Auto" },
-  { id: "fallback", zh: "故障转移", en: "Fallback" },
-  { id: "load-balance", zh: "负载均衡", en: "Balance" },
-];
 
 // Module-level state for GroupsManager & GroupEditor (survives theme switches)
 const managerProfileId = signal("");

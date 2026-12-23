@@ -12,246 +12,32 @@ import {
   proxyEditorData, refreshLists, saveProxyEdits, selectedGroup, showToast, status,
 } from "./store";
 import type { Subpage } from "./store";
-import { applyTransportAndTlsOptions, extractExtraNodeOptions } from "../shared/proxy-common";
+import {
+  buildMobileNodeOptions,
+  createEmptyMobileNodeDraft,
+  extractMobileNodeDraft,
+  type MobileNodeDraft,
+} from "../shared/node-form";
 import {
   buildDeleteNodeEdits, buildResetNodeEdits, buildSaveNodeEdits,
   extractTransportSummary, FINGERPRINTS, findDefaultTargetGroups,
-  NETWORK_TYPES, normalizeProtocolId, parseAdvancedYaml, PROTOCOLS,
-  protocolLabel, serializeSimpleYaml, SS_CIPHERS, uniqueNodeName, VMESS_CIPHERS,
+  NETWORK_TYPES, parseAdvancedYaml, PROTOCOLS,
+  protocolLabel, SS_CIPHERS, uniqueNodeName, VMESS_CIPHERS,
 } from "./proxy-helpers";
 import {
   Action, BottomSheet, cardBorder, confirmDialog, Field, Group, GroupRow, Icon, Label,
   MobileCheckbox, Notice, RADIUS, SectionLabel, SubpageHeader, Tag, ToggleSwitch, YamlEditor,
 } from "./ui";
 
-export interface NodeEditorDraft {
-  protocol: string;
-  name: string;
-  server: string;
-  port: string;
-  // Auth
-  uuid: string;
-  password: string;
-  cipher: string;
-  alterId: string;
-  flow: string;
-  encryption: string;
-  udp: boolean;
-  obfs: string;
-  obfsPassword: string;
-  upMbps: string;
-  downMbps: string;
-  congestionController: string;
-  udpRelayMode: string;
-  privateKey: string;
-  publicKey: string;
-  ip: string;
-  presharedKey: string;
-  mtu: string;
-  username: string;
-  // Transport & Security
-  tls: boolean;
-  sni: string;
-  fingerprint: string;
-  skipCertVerify: boolean;
-  alpn: string;
-  realityPublicKey: string;
-  realityShortId: string;
-  realitySupportX25519Mlkem768: boolean;
-  network: string;
-  wsPath: string;
-  wsHost: string;
-  grpcServiceName: string;
-  // Groups
-  targetGroups: string[];
-  // Advanced YAML Override
-  advancedYaml: string;
-}
+export type NodeEditorDraft = MobileNodeDraft;
 
-const MANAGED_OPTION_KEYS = new Set([
-  "type", "uuid", "password", "cipher", "alterId", "flow", "encryption", "udp",
-  "obfs", "obfs-password", "up", "down", "congestion-controller", "udp-relay-mode",
-  "private-key", "public-key", "ip", "pre-shared-key", "mtu", "username",
-  "tls", "servername", "sni", "client-fingerprint", "skip-cert-verify", "alpn",
-  "reality-opts", "network", "ws-opts", "grpc-opts", "h2-opts",
-]);
-
-function emptyDraft(protocol = "vless", targetGroups: string[] = []): NodeEditorDraft {
-  const meta = PROTOCOLS.find(p => p.id === protocol) ?? PROTOCOLS[0];
-  return {
-    protocol,
-    name: "",
-    server: "",
-    port: String(meta.defaultPort),
-    uuid: "",
-    password: "",
-    cipher: protocol === "ss" ? "aes-128-gcm" : "auto",
-    alterId: "0",
-    flow: "",
-    encryption: "none",
-    udp: true,
-    obfs: "",
-    obfsPassword: "",
-    upMbps: "",
-    downMbps: "",
-    congestionController: "bbr",
-    udpRelayMode: "native",
-    privateKey: "",
-    publicKey: "",
-    ip: "",
-    presharedKey: "",
-    mtu: "",
-    username: "",
-    tls: protocol === "vless" || protocol === "trojan" || protocol === "hysteria2" || protocol === "tuic",
-    sni: "",
-    fingerprint: "chrome",
-    skipCertVerify: false,
-    alpn: "",
-    realityPublicKey: "",
-    realityShortId: "",
-    realitySupportX25519Mlkem768: false,
-    network: "tcp",
-    wsPath: "/",
-    wsHost: "",
-    grpcServiceName: "",
-    targetGroups,
-    advancedYaml: "",
-  };
-}
+const emptyDraft = createEmptyMobileNodeDraft;
 
 export function draftFromNode(node: ProxyEditorNode, editor: ProxyEditorPayload, duplicate = false): NodeEditorDraft {
-  const protocol = normalizeProtocolId(node.type || String(node.options?.type ?? "vless"));
-  const opts = node.options ?? {};
-  const base = emptyDraft(protocol);
-  const wsOpts = (opts["ws-opts"] && typeof opts["ws-opts"] === "object") ? opts["ws-opts"] as Record<string, unknown> : {};
-  const wsHeaders = (wsOpts.headers && typeof wsOpts.headers === "object") ? wsOpts.headers as Record<string, unknown> : {};
-  const grpcOpts = (opts["grpc-opts"] && typeof opts["grpc-opts"] === "object") ? opts["grpc-opts"] as Record<string, unknown> : {};
-  const h2Opts = (opts["h2-opts"] && typeof opts["h2-opts"] === "object") ? opts["h2-opts"] as Record<string, unknown> : {};
-  const realityOpts = (opts["reality-opts"] && typeof opts["reality-opts"] === "object") ? opts["reality-opts"] as Record<string, unknown> : {};
-  const alpnList = Array.isArray(opts.alpn) ? opts.alpn.map(String).join(", ") : typeof opts.alpn === "string" ? opts.alpn : "";
-
-  const extra = extractExtraNodeOptions(opts, MANAGED_OPTION_KEYS);
-
-  const memberGroups = editor.groups
-    .filter(g => !g.deleted && !g.missing && g.members.includes(node.name))
-    .map(g => g.name);
-
-  const existingNames = new Set(editor.nodes.map(n => n.name));
-  const displayName = duplicate ? uniqueNodeName(`${node.name} Copy`, existingNames) : node.name;
-  const network = String(opts.network ?? "tcp");
-  const h2HostStr = Array.isArray(h2Opts.host) ? h2Opts.host.map(String).join(", ") : String(h2Opts.host ?? "");
-
-  return {
-    ...base,
-    protocol,
-    name: displayName,
-    server: node.server ?? "",
-    port: node.port ? String(node.port) : String(base.port),
-    uuid: String(opts.uuid ?? ""),
-    password: String(opts.password ?? ""),
-    cipher: String(opts.cipher ?? (protocol === "ss" ? "aes-128-gcm" : "auto")),
-    alterId: opts.alterId !== undefined ? String(opts.alterId) : "0",
-    flow: String(opts.flow ?? ""),
-    encryption: String(opts.encryption ?? "none"),
-    udp: opts.udp !== false,
-    obfs: String(opts.obfs ?? ""),
-    obfsPassword: String(opts["obfs-password"] ?? ""),
-    upMbps: String(opts.up ?? ""),
-    downMbps: String(opts.down ?? ""),
-    congestionController: String(opts["congestion-controller"] ?? "bbr"),
-    udpRelayMode: String(opts["udp-relay-mode"] ?? "native"),
-    privateKey: String(opts["private-key"] ?? ""),
-    publicKey: String(opts["public-key"] ?? ""),
-    ip: String(opts.ip ?? ""),
-    presharedKey: String(opts["pre-shared-key"] ?? ""),
-    mtu: opts.mtu !== undefined ? String(opts.mtu) : "",
-    username: String(opts.username ?? ""),
-    tls: opts.tls === true || protocol === "trojan" || protocol === "hysteria2" || protocol === "tuic",
-    sni: String(opts.servername ?? opts.sni ?? ""),
-    fingerprint: String(opts["client-fingerprint"] ?? ""),
-    skipCertVerify: opts["skip-cert-verify"] === true,
-    alpn: alpnList,
-    realityPublicKey: String(realityOpts["public-key"] ?? ""),
-    realityShortId: String(realityOpts["short-id"] ?? ""),
-    realitySupportX25519Mlkem768: realityOpts["support-x25519mlkem768"] === true,
-    network,
-    wsPath: String(wsOpts.path ?? (network === "h2" ? h2Opts.path ?? "" : "")),
-    wsHost: String(wsHeaders.Host ?? wsHeaders.host ?? (network === "h2" ? h2HostStr : "")),
-    grpcServiceName: String(grpcOpts["grpc-service-name"] ?? ""),
-    targetGroups: memberGroups.length ? memberGroups : findDefaultTargetGroups(editor, selectedGroup()?.name),
-    advancedYaml: serializeSimpleYaml(extra),
-  };
+  return extractMobileNodeDraft(node, editor, duplicate, selectedGroup()?.name);
 }
 
-export function buildOptionsFromDraft(d: NodeEditorDraft, advanced: Record<string, unknown>): Record<string, unknown> {
-  const opts: Record<string, unknown> = { ...advanced, type: d.protocol };
-  const p = d.protocol;
-
-  if (p === "vless") {
-    if (d.uuid.trim()) opts.uuid = d.uuid.trim();
-    if (d.flow.trim()) opts.flow = d.flow.trim();
-    if (d.encryption.trim() && d.encryption.trim() !== "none") opts.encryption = d.encryption.trim();
-    opts.udp = d.udp;
-  } else if (p === "vmess") {
-    if (d.uuid.trim()) opts.uuid = d.uuid.trim();
-    opts.alterId = Number.isFinite(Number(d.alterId)) ? Math.max(0, Math.floor(Number(d.alterId))) : 0;
-    opts.cipher = d.cipher.trim() || "auto";
-    opts.udp = d.udp;
-  } else if (p === "trojan") {
-    if (d.password) opts.password = d.password;
-    opts.udp = d.udp;
-  } else if (p === "ss") {
-    opts.cipher = d.cipher.trim() || "aes-128-gcm";
-    if (d.password) opts.password = d.password;
-    opts.udp = d.udp;
-  } else if (p === "hysteria2") {
-    if (d.password) opts.password = d.password;
-    if (d.obfs.trim()) opts.obfs = d.obfs.trim();
-    if (d.obfsPassword) opts["obfs-password"] = d.obfsPassword;
-    if (d.upMbps.trim()) opts.up = d.upMbps.trim();
-    if (d.downMbps.trim()) opts.down = d.downMbps.trim();
-  } else if (p === "tuic") {
-    if (d.uuid.trim()) opts.uuid = d.uuid.trim();
-    if (d.password) opts.password = d.password;
-    if (d.congestionController.trim()) opts["congestion-controller"] = d.congestionController.trim();
-    if (d.udpRelayMode.trim()) opts["udp-relay-mode"] = d.udpRelayMode.trim();
-  } else if (p === "wireguard") {
-    if (d.privateKey.trim()) opts["private-key"] = d.privateKey.trim();
-    if (d.publicKey.trim()) opts["public-key"] = d.publicKey.trim();
-    if (d.ip.trim()) opts.ip = d.ip.trim();
-    if (d.presharedKey.trim()) opts["pre-shared-key"] = d.presharedKey.trim();
-    if (d.mtu.trim() && Number.isFinite(Number(d.mtu))) opts.mtu = Math.floor(Number(d.mtu));
-    opts.udp = true;
-  } else if (p === "socks5" || p === "http") {
-    if (d.username.trim()) opts.username = d.username.trim();
-    if (d.password) opts.password = d.password;
-    opts.udp = d.udp;
-  }
-
-  const meta = PROTOCOLS.find(item => item.id === p);
-  applyTransportAndTlsOptions(opts, {
-    type: p,
-    tls: d.tls,
-    sni: d.sni,
-    fingerprint: d.fingerprint,
-    alpn: d.alpn,
-    skipCertVerify: d.skipCertVerify,
-    realityPublicKey: d.realityPublicKey,
-    realityShortId: d.realityShortId,
-    realitySupportX25519Mlkem768: d.realitySupportX25519Mlkem768,
-    network: d.network,
-    wsPath: d.wsPath,
-    wsHost: d.wsHost,
-    grpcServiceName: d.grpcServiceName,
-    h2Path: d.wsPath,
-    h2Host: d.wsHost,
-    allowTls: !!meta?.supportsTls,
-    allowTransport: !!meta?.supportsTransport,
-    deleteDisabledTls: false,
-  });
-
-  return opts;
-}
+export const buildOptionsFromDraft = buildMobileNodeOptions;
 
 // Module-level draft state survives light/dark theme switches cleanly.
 const draft = signal<NodeEditorDraft>(emptyDraft());

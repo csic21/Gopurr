@@ -7,12 +7,21 @@ import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
 import { tr } from '../i18n';
-import { deviceIP, directionFlags, formatClipBytes, peerDirection, serviceProtocol } from "../shared/mesh";
+import {
+  clipboardDirectionItems,
+  deviceIP,
+  directionFlags,
+  filterMeshDevices,
+  formatClipBytes,
+  peerClipStatusLabel,
+  peerDirection,
+  serviceProtocol,
+} from "../shared/mesh";
 import checkMark from '../../assets/icons/check.svg';
 
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-const peerClipStatus=(peer:any)=>peer.pinMismatch?tr('指纹不匹配，已拒绝同步','Fingerprint mismatch · sync refused'):peer.blocked?tr('组网已封禁','Blocked'):`${peer.online?tr('在线','Online'):tr('离线','Offline')}${peer.fingerprint?` · ${tr('指纹','Fingerprint')} ${peer.fingerprint}`:''}`;
-export function filterDevices(devices:any[],query:string){const q=query.trim().toLowerCase();return devices.filter(d=>!q||[d.name,d.dnsName,d.owner,d.login,...(d.ips??[])].join(' ').toLowerCase().includes(q));}
+const peerClipStatus=peerClipStatusLabel;
+export function filterDevices(devices:any[],query:string){return filterMeshDevices(devices,query);}
 export { serviceProtocol };
 
 const tab=signal('devices'),query=signal(''),error=signal(''),notice=signal(''),working=signal(false),guide=signal(false),prepare=signal(false),detail=signal<any>(null),portsOpen=signal(false),portDraft=signal(''),allowAfterSave=signal(false),clear=signal(false),quick=signal<any>(null),quickKind=signal('ssh'),quickPort=signal('22'),quickUser=signal(''),remember=signal(true),probe=signal<any>(null),quickError=signal(''),loginPending=signal(false);
@@ -230,12 +239,7 @@ export function MeshPage(p:PageProps){
                       label={tr('同步方向','Direction')}
                       value={peerDirection(peer())}
                       disabled={busy()}
-                      items={[
-                        {value:'both',title:tr('双向同步','Two-way')},
-                        {value:'send',title:tr('仅发给它','Send only')},
-                        {value:'receive',title:tr('仅接收它','Receive only')},
-                        {value:'paused',title:tr('暂停同步','Paused')},
-                      ]}
+                      items={clipboardDirectionItems()}
                       onChange={dir=>void work(async()=>{await p.call('desktop.clipboard.peer.update',{deviceId:peer().deviceId,...directionFlags(dir)});})}
                     />
                   </Row>

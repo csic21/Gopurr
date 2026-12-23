@@ -1,59 +1,18 @@
-import { colorScheme, computed, host, Image, platform, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
-import type { JSX, ImageAsset } from "nsh";
-import { Button, Checkbox, Collapsible as NativeCollapsible, Dialog, Editor, Input, Menu, MenuItem, MenuSeparator, Progress, Switch, Tabs as NativeTabs, Tab, TextView } from "nsh/base";
+import { colorScheme, computed, host, platform, Scroll, signal, Text, View, windowSize } from "nsh";
+import type { JSX } from "nsh";
+import { Button, Checkbox, Collapsible as NativeCollapsible, Dialog, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
 import type { TrafficRow } from "./traffic";
 import { colors } from "../theme";
 import { tr } from "../i18n";
-import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, switchTrackShadow, tint } from "../ui/foundation";
-import type { ButtonProps, CheckboxProps, ProgressProps } from "nsh/base";
+import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, tint } from "../ui/foundation";
+import { CheckboxControl, MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, switchThumbTransform } from "../ui/primitives";
 
-export { accentFill, groupTypeLabel, material, navEdgeShadow, tint };
+export { accentFill, CheckboxControl, groupTypeLabel, MarkdownText, material, Meter, navEdgeShadow, PressableRow, switchThumbTransform, tint };
 export type { MaterialRole } from "../ui/foundation";
-import { LUCIDE_ICONS } from "../ui/icons";
-const icons: Record<string, ImageAsset> = {
-  overview: LUCIDE_ICONS.layoutDashboard,
-  subs: LUCIDE_ICONS.layers2,
-  profiles: LUCIDE_ICONS.fileText,
-  proxies: LUCIDE_ICONS.globe,
-  conns: LUCIDE_ICONS.cable,
-  mesh: LUCIDE_ICONS.network,
-  rules: LUCIDE_ICONS.listFilter,
-  logs: LUCIDE_ICONS.squareTerminal,
-  panel: LUCIDE_ICONS.panelLeft,
-  down: LUCIDE_ICONS.arrowDownLeft,
-  up: LUCIDE_ICONS.arrowUpRight,
-  settings: LUCIDE_ICONS.settings2,
-  check: LUCIDE_ICONS.circleCheck,
-  checkMark: LUCIDE_ICONS.check,
-  circle: LUCIDE_ICONS.circle,
-  search: LUCIDE_ICONS.search,
-  x: LUCIDE_ICONS.x,
-  chevronDown: LUCIDE_ICONS.chevronDown,
-  chevronRight: LUCIDE_ICONS.chevronRight,
-  refresh: LUCIDE_ICONS.refreshCw,
-  shield: LUCIDE_ICONS.shieldCheck,
-  server: LUCIDE_ICONS.server,
-  radar: LUCIDE_ICONS.radar,
-  route: LUCIDE_ICONS.route,
-  swap: LUCIDE_ICONS.arrowLeftRight,
-  power: LUCIDE_ICONS.power,
-  activity: LUCIDE_ICONS.activity,
-  plus: LUCIDE_ICONS.plus,
-  pencil: LUCIDE_ICONS.pencil,
-  ellipsis: LUCIDE_ICONS.ellipsisVertical,
-  eye: LUCIDE_ICONS.eye,
-  eyeOff: LUCIDE_ICONS.eyeOff,
-  arrowUp: LUCIDE_ICONS.arrowUp,
-  arrowDown: LUCIDE_ICONS.arrowDown,
-  copy: LUCIDE_ICONS.copy,
-  download: LUCIDE_ICONS.download,
-  trash: LUCIDE_ICONS.trash2,
-  rotateCcw: LUCIDE_ICONS.rotateCcw,
-  sliders: LUCIDE_ICONS.slidersHorizontal,
-  stop: LUCIDE_ICONS.squareStop,
-};
-export function Icon(p: { name: string; size?: number; color?: string }) { return <Image src={icons[p.name] ?? LUCIDE_ICONS.circle} style={{ width: p.size ?? 16, height: p.size ?? 16, objectFit: "contain", tintColor: p.color ?? colors().muted }} />; }
+export function Icon(p: { name: string; size?: number; color?: string }) {
+  return <SharedIcon name={p.name} family="desktop" size={p.size ?? 16} color={p.color} />;
+}
 
 /**
  * One scale for the whole app. The system font supplies its own line metrics;
@@ -107,15 +66,12 @@ export function IconButton(p: { icon: string; label: string; onPress: () => void
 }
 
 export function StatusDot(p: { on: boolean; size?: number; color?: string; glow?: boolean }) {
-  const size = p.size ?? 6, color = () => p.color ?? (p.on ? colors().success : colors().faint);
-  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color(), boxShadow: p.glow ? [{ x: 0, y: 0, blur: 0, spread: size > 4 ? 2.5 : 1.5, color: tint(color(), "22") }] : undefined }} />;
+  return <SharedStatusDot on={p.on} size={p.size ?? 6} color={p.color} glow={p.glow} />;
 }
 
 /** A small state label: tinted pill with semantic text, never color alone. */
 export function Tag(p: { text: string; tone?: "accent" | "success" | "danger" | "muted" | "warn"; testID?: string }) {
-  const dark = () => colorScheme() === "dark";
-  const color = () => p.tone === "danger" ? colors().danger : p.tone === "success" ? colors().success : p.tone === "warn" ? colors().warn : p.tone === "muted" ? colors().muted : colors().accent;
-  return <View testID={p.testID} style={{ height: 20, paddingHorizontal: 7, justifyContent: "center", borderRadius: 6, backgroundColor: p.tone === "muted" ? colors().hover : tint(color(), dark() ? "16" : "12"), borderWidth: p.tone === "muted" ? 0 : 1, borderColor: p.tone === "muted" ? "transparent" : tint(color(), dark() ? "24" : "1e") }}><Text style={{ fontSize: TYPE.micro, fontWeight: "500", letterSpacing: 0.1, color: color(), numberOfLines: 1 }}>{p.text}</Text></View>;
+  return <SharedTag text={p.text} tone={p.tone} density="desktop" testID={p.testID} />;
 }
 
 /** A floating surface: content card, dialog body or a page section. */
@@ -174,25 +130,12 @@ export function Field(p: { accessibilityLabel?: string; label?: string; value: s
 }
 
 export function SearchField(p: { value: string; onChange: (value: string) => void; placeholder: string; testID?: string; label?: string; style?: any }) {
-  return <View style={{ height: 32, minHeight: 32, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 10, paddingRight: 4, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, ...MOTION, ...p.style }}
-    focusWithinStyle={{ borderColor: colors().accent, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1c") }] }}>
-    <Icon name="search" size={14} color={colors().faint} />
-    <Input testID={p.testID} accessibilityLabel={p.label ?? p.placeholder} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} autoComplete="off" autoCorrect={false} autoCapitalize="none" style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 12.5 }} />
-    <If when={!!p.value}><Button testID={p.testID ? `${p.testID}-clear` : undefined} accessibilityLabel={tr("清空搜索", "Clear search")} onPress={() => p.onChange("")} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }} hoverStyle={{ backgroundColor: colors().hover }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}><Icon name="x" size={13} /></Button></If>
-  </View>;
-}
-
-export function switchThumbTransform(checked: boolean): string {
-  return checked ? "translateX(16px)" : "none";
+  return <SharedSearchField value={p.value} onChange={p.onChange} placeholder={p.placeholder} testID={p.testID} accessibilityLabel={p.label} density="desktop" style={p.style} />;
 }
 
 export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean; testID?: string; showLabel?: boolean }) {
-  const duration = reduceMotion() ? 0 : 240;
-  const checkedBg = () => accentFill().bg;
   return <Row><If when={!!p.label && p.showLabel !== false}><Label text={p.label ?? ""} /></If>
-    <Switch testID={p.testID} checked={p.checked} disabled={p.disabled} accessibilityLabel={p.label} onChange={({ checked }) => p.onChange(checked)} style={{ width: 36, height: 20, opacity: p.disabled ? 0.38 : 1 }}
-      trackStyle={{ width: 36, height: 20, padding: 2, backgroundColor: p.checked ? checkedBg() : switchOffBg(), borderRadius: 10, borderWidth: 1, borderColor: p.checked ? checkedBg() : switchOffBorder(), boxShadow: switchTrackShadow(p.checked), transitionProperty: "background-color, border-color, box-shadow", transitionDuration: duration, transitionTimingFunction: "ease-out" }}
-      thumbStyle={{ width: 14, height: 14, borderRadius: 7, backgroundColor: switchThumbBg(), boxShadow: [{ x: 0, y: 1, blur: 2.5, color: switchThumbShadow() }], transform: switchThumbTransform(p.checked), transitionProperty: "transform", transitionDuration: duration, transitionTimingFunction: "ease-out" }} /></Row>;
+    <SharedSwitch checked={p.checked} onChange={p.onChange} label={p.label} disabled={p.disabled} testID={p.testID} density="desktop" /></Row>;
 }
 
 /**
@@ -200,38 +143,17 @@ export function Toggle(p: { checked: boolean; onChange: (v: boolean) => void; la
  * indicator moves natively; text and press targets stay fixed.
  */
 export function Tabs(p: { items: { id: string; label: string }[]; value: string; onChange: (v: string) => void; disabled?: boolean; testIDPrefix?: string; fit?: boolean }) {
-  // fit: full-width equal segments (page-level tab bars) so uneven label
-  // widths do not crowd or strand the selected pill. Hugging tabs keep a
-  // minimum width and fixed line box so short labels (rule/global/direct)
-  // stay equal and centered across desktop hosts.
-  const chrome = segmentedChrome();
-  return <NativeTabs style={{ flexDirection: "row", ...(p.fit ? { width: "100%" } : { alignSelf: "flex-start" }), gap: 2, padding: 3, borderRadius: 10, backgroundColor: chrome.track, borderWidth: 1, borderColor: chrome.trackBorder }}
-    indicatorStyle={{ top: 3, bottom: 3, borderRadius: 7, backgroundColor: chrome.indicator, borderWidth: 1, borderColor: chrome.indicatorBorder, boxShadow: chrome.indicatorShadow }}>
-    <Each of={p.items} key={(item) => item.id}>{(item) => <Tab testID={`${p.testIDPrefix ?? "desktop-tab"}-${item().id}`} selected={p.value === item().id} disabled={p.disabled} onPress={() => p.onChange(item().id)}
-      style={{ ...(p.fit ? { flex: 1 } : { minWidth: 56 }), alignItems: "center", justifyContent: "center", paddingHorizontal: 13, paddingVertical: 3, minHeight: 24, borderRadius: 7, backgroundColor: "transparent" }}
-      hoverStyle={{ backgroundColor: p.value === item().id ? "transparent" : colors().hover }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-      <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: p.value === item().id ? "600" : "500", letterSpacing: p.value === item().id ? -0.1 : 0, color: p.value === item().id ? colors().text : colors().muted }}>{item().label}</Text>
-    </Tab>}</Each>
-  </NativeTabs>;
+  return <SharedSegmented items={p.items} value={p.value} onChange={p.onChange} disabled={p.disabled} testIDPrefix={p.testIDPrefix} fit={p.fit} density="desktop" />;
 }
 
 export { Select } from "./select";
 
 export function Feedback(p: { text: string; danger?: boolean }) {
-  const tone = p.danger ? colors().danger : colors().accent;
-  return <View role="alert" style={{ paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9, backgroundColor: tint(tone, "10"), borderWidth: 1, borderColor: tint(tone, "26"), borderLeftWidth: 3, borderLeftColor: tone }}>
-    <Text style={{ fontSize: 12, lineHeight: 17, color: p.danger ? colors().danger : colors().text }}>{p.text}</Text>
-  </View>;
+  return <SharedNotice text={p.text} tone={p.danger ? "danger" : "info"} density="desktop" />;
 }
 
 export function Empty(p: { title: string; description?: string; action?: () => JSX.Element; icon?: string }) {
-  return <View style={{ flex: 1, minHeight: 190, padding: 26, gap: 10, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ width: 46, height: 46, alignItems: "center", justifyContent: "center", borderRadius: 15, backgroundColor: colors().hover, borderWidth: 1, borderColor: colors().border }}><Icon name={p.icon ?? "circle"} size={22} color={colors().faint} /></View>
-    <Text style={{ fontSize: 14, fontWeight: "600", letterSpacing: -0.1, color: colors().text, textAlign: "center" }}>{p.title}</Text>
-    <If when={!!p.description}><Text style={{ fontSize: 12, lineHeight: 18, color: colors().muted, maxWidth: 360, textAlign: "center" }}>{p.description}</Text></If>
-    <If when={!!p.action}><View style={{ paddingTop: 6 }}>{p.action?.()}</View></If>
-  </View>;
+  return <SharedEmpty title={p.title} description={p.description} action={p.action} icon={p.icon} density="desktop" />;
 }
 
 // NSH 0.4.0's Win32 backend stops asking the window for frames once a dialog
@@ -375,11 +297,8 @@ export function CheckRow(p: { checked: boolean; onChange: (checked: boolean) => 
 
 /** Thin 4px determinate progress bar for subscription quota visualization. */
 export function QuotaBar(p: { ratio: number; tone?: "accent" | "warn" | "danger"; label: string; testID?: string }) {
-  const pct = () => Math.max(0, Math.min(100, p.ratio * 100));
   const barColor = () => p.tone === "danger" ? colors().danger : p.tone === "warn" ? colors().warn : colors().accent;
-  return <Progress testID={p.testID} value={pct()} accessibilityLabel={p.label}
-    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: colors().border, overflow: "hidden" }}
-    indicatorStyle={{ height: 4, borderRadius: 2, backgroundColor: barColor() }} />;
+  return <SharedProgress testID={p.testID} value={p.ratio * 100} color={barColor()} trackBg={colors().border} accessibilityLabel={p.label} />;
 }
 
 /** Collapsible disclosure section for progressive forms. */
@@ -412,69 +331,18 @@ export function YamlEditor(p: {
   placeholder?: string;
   language?: string | null;
 }) {
-  const dark = () => colorScheme() === "dark";
-  return <View style={{ height: p.height ?? 180, minHeight: 80, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? colors().bg : colors().surface, overflow: "hidden", opacity: p.readonly ? 0.92 : 1 }}>
-    <Editor
-      testID={p.testID}
-      value={p.value}
-      onChange={({ value }) => p.onChange(value)}
-      language={p.language === undefined ? "yaml" : p.language}
-      placeholder={p.placeholder}
-      readOnly={p.readonly}
-      accessibilityLabel={p.accessibilityLabel}
-      lineNumbers
-      softWrap
-      folding
-      tabSize={2}
-      fontSize={12}
-      lineHeight={18}
-      class="flex-1 min-h-0"
-      styles={{
-        gutter: { paddingLeft: 8, paddingRight: 8, backgroundColor: "transparent" },
-        lineNumber: { color: colors().faint, fontSize: 11 },
-        activeLineNumber: { color: colors().muted },
-        content: { color: colors().text, fontFamily: "monospace", fontSize: 12 },
-        line: { lineHeight: 18 },
-        activeLine: { backgroundColor: tint(colors().text, dark() ? "08" : "06") },
-        selection: { backgroundColor: tint(colors().accent, "33") },
-        caret: { backgroundColor: colors().accent },
-        placeholder: { color: colors().faint },
-        foldMarker: { color: colors().faint },
-        indentGuide: { backgroundColor: tint(colors().border, "99") },
-        foldPlaceholder: { color: colors().faint },
-        matchingBracket: { borderColor: tint(colors().accent, "88") },
-      }}
-    />
-  </View>;
-}
-
-/** Selectable Markdown for release notes and other app-owned rich text. */
-export function MarkdownText(p: { text: string; onLink?: (url: string) => void }) {
-  return <TextView
-    markdown={p.text}
-    selectable
-    links="report"
-    onLinkPress={({ url }) => p.onLink?.(url)}
-    class="text-[12px] leading-[18px] text-muted"
-    classes={{
-      heading1: "text-[13px] font-semibold text-text",
-      heading2: "text-[13px] font-semibold text-text",
-      heading3: "text-[12.5px] font-semibold text-text",
-      strong: "text-text",
-      link: "text-accent",
-      code: "font-mono text-[11.5px]",
-    }}
+  return <SharedYamlEditor
+    value={p.value}
+    onChange={p.onChange}
+    height={p.height}
+    readonly={p.readonly}
+    testID={p.testID}
+    accessibilityLabel={p.accessibilityLabel}
+    placeholder={p.placeholder}
+    language={p.language}
+    density="desktop"
   />;
 }
-
-/** Full-row press target for feature pages; the look stays with the caller. */
-export function PressableRow(p: ButtonProps) { return <Button {...p} />; }
-
-/** Determinate/indeterminate meter for feature pages. */
-export function Meter(p: ProgressProps) { return <Progress {...p} />; }
-
-/** Checkbox with a caller-drawn indicator, for rows CheckRow does not fit. */
-export function CheckboxControl(p: CheckboxProps) { return <Checkbox {...p} />; }
 
 /**
  * Live two-channel traffic surface on the official Plot marks. The caller

@@ -1,5 +1,4 @@
 import type { ParsedProxyNode, ProxyEditorGroup, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
-import { tr } from "../i18n";
 import {
   FINGERPRINTS,
   mergeDiff,
@@ -10,6 +9,14 @@ import {
   SS_CIPHERS,
   VMESS_CIPHERS,
 } from "../shared/proxy-common";
+import {
+  extractTransportSummary,
+  isBuiltinProxy as sharedIsBuiltinProxy,
+  MOBILE_BUILTIN_PROXIES,
+  PROTOCOLS,
+  protocolLabel,
+  type ProtocolMeta,
+} from "../shared/node-form";
 import {
   buildAssignGroupsEdits as sharedBuildAssignGroupsEdits,
   buildBatchAddNodesEdits as sharedBuildBatchAddNodesEdits,
@@ -33,12 +40,15 @@ export {
   buildGroupCycleGraph,
   cloneEdits,
   compactEdits,
+  extractTransportSummary,
   FINGERPRINTS,
   findDefaultTargetGroups,
   generateLocalId,
   mergeDiff,
   NETWORK_TYPES,
   normalizeProtocolId,
+  PROTOCOLS,
+  protocolLabel,
   serializeSimpleYaml,
   SS_CIPHERS,
   uniqueNodeName,
@@ -46,58 +56,12 @@ export {
   wouldCreateGroupCycle,
   wouldCreateGroupCycleFromGraph,
 };
+export type { ProtocolMeta };
 
-export const BUILTIN_PROXIES = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "PASS-RULE", "GLOBAL"]);
+export const BUILTIN_PROXIES = MOBILE_BUILTIN_PROXIES;
 
 export function isBuiltinProxy(name: string): boolean {
-  return BUILTIN_PROXIES.has(name);
-}
-
-export interface ProtocolMeta {
-  id: string;
-  label: string;
-  defaultPort: number;
-  supportsTls: boolean;
-  supportsTransport: boolean;
-}
-
-export const PROTOCOLS: ProtocolMeta[] = [
-  { id: "vless", label: "VLESS", defaultPort: 443, supportsTls: true, supportsTransport: true },
-  { id: "vmess", label: "VMess", defaultPort: 443, supportsTls: true, supportsTransport: true },
-  { id: "trojan", label: "Trojan", defaultPort: 443, supportsTls: true, supportsTransport: true },
-  { id: "ss", label: "Shadowsocks", defaultPort: 8388, supportsTls: false, supportsTransport: false },
-  { id: "hysteria2", label: "Hysteria2", defaultPort: 443, supportsTls: true, supportsTransport: false },
-  { id: "tuic", label: "TUIC", defaultPort: 443, supportsTls: true, supportsTransport: false },
-  { id: "wireguard", label: "WireGuard", defaultPort: 51820, supportsTls: false, supportsTransport: false },
-  { id: "socks5", label: "SOCKS5", defaultPort: 1080, supportsTls: true, supportsTransport: false },
-  { id: "http", label: "HTTP", defaultPort: 8080, supportsTls: true, supportsTransport: false },
-];
-
-export function protocolLabel(type?: string): string {
-  const key = String(type ?? "").toLowerCase();
-  const found = PROTOCOLS.find((p) => p.id === key);
-  if (found) return found.label;
-  if (key === "shadowsocks") return "Shadowsocks";
-  if (key === "hy2") return "Hysteria2";
-  if (key === "wg") return "WireGuard";
-  return type || "Proxy";
-}
-
-export function extractTransportSummary(opts: Record<string, unknown>, protocol: string): string {
-  const p = normalizeProtocolId(protocol);
-  if (p === "wireguard") return tr("UDP 隧道", "UDP tunnel");
-  if (p === "ss") {
-    const udp = opts.udp !== false ? "UDP" : tr("仅 TCP", "TCP only");
-    return opts.plugin ? `${String(opts.plugin)} · ${udp}` : udp;
-  }
-  const parts: string[] = [];
-  const tls = opts.tls === true || p === "trojan" || p === "hysteria2" || p === "tuic";
-  if (tls) parts.push("TLS");
-  if (opts["reality-opts"] && typeof opts["reality-opts"] === "object") parts.push("Reality");
-  const net = String(opts.network ?? "tcp").toUpperCase();
-  if (p !== "hysteria2" && p !== "tuic") parts.push(net);
-  if (opts["skip-cert-verify"] === true) parts.push(tr("跳过校验", "Insecure"));
-  return parts.length ? parts.join(" · ") : tr("默认传输", "Default transport");
+  return sharedIsBuiltinProxy(name, true);
 }
 
 export function parseAdvancedYaml(text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {

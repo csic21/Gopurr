@@ -1,18 +1,18 @@
-import { colorScheme, computed, effect, Image, Overlay, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, effect, Overlay, reduceMotion, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { BoxShadowLayer, ImageAsset, JSX, KeyboardType, StyleProp, ViewStyle } from "nsh";
-import { Button, Checkbox, Dialog, Editor, Input, Progress, Sheet, Switch, Tab, Tabs as NativeTabs, TextView, Toast, ToastStack } from "nsh/base";
-import type { ButtonProps, InputProps, ProgressProps, ToastEntry } from "nsh/base";
-import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, liftedBorder, liftedSurface, liftedSurfaceHover, primaryShadow, progressTrack, scrimColor, segmentedChrome, switchOffBg, switchOffBorder, switchThumbBg, switchThumbShadow, toastChrome, toneColor, type Tone } from "../ui/foundation";
+import { Button, Checkbox, Dialog, Input, Sheet, Toast, ToastStack } from "nsh/base";
+import type { ToastEntry } from "nsh/base";
+import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, liftedBorder, liftedSurface, liftedSurfaceHover, primaryShadow, scrimColor, toastChrome, toneColor, type Tone } from "../ui/foundation";
+import { MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, TextInput } from "../ui/primitives";
+import { delayTone, fmtExpiryCountdown, fmtRelativeTime, hasQuotaInfo, quotaPercent } from "../shared/proxy-common";
 
-export { accentFill, cardBorder, formatRateParts, groupTypeLabel, tint, toneColor } from "../ui/foundation";
+export { accentFill, cardBorder, delayTone, formatRateParts, groupTypeLabel, hasQuotaInfo, MarkdownText, Meter, PressableRow, quotaPercent, TextInput, tint, toneColor };
 export type { Tone };
-import type { ProfileInfo } from "../client";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 import { haptic } from "./platform";
 import { mutationBusy, sheetDismissSeq } from "./store";
 import { dismissToast, setToastExpanded, toastEntries } from "./toast";
-import { LUCIDE_ICONS } from "../ui/icons";
 
 export type MobileIconName =
   | "activity" | "arrowDown" | "arrowMoveDown" | "arrowMoveUp" | "arrowUp" | "cable"
@@ -21,48 +21,6 @@ export type MobileIconName =
   | "network" | "overview" | "pencil" | "plus" | "power" | "profiles" | "proxies"
   | "radar" | "refresh" | "rotateCcw" | "route" | "search" | "server" | "settings"
   | "shield" | "sliders" | "stop" | "swap" | "trash" | "x";
-
-const ICONS: Record<Exclude<MobileIconName, "chevronLeft">, ImageAsset> = {
-  activity: LUCIDE_ICONS.activity,
-  arrowDown: LUCIDE_ICONS.arrowDownLeft,
-  arrowMoveDown: LUCIDE_ICONS.arrowDown,
-  arrowMoveUp: LUCIDE_ICONS.arrowUp,
-  arrowUp: LUCIDE_ICONS.arrowUpRight,
-  cable: LUCIDE_ICONS.cable,
-  check: LUCIDE_ICONS.check,
-  chevronDown: LUCIDE_ICONS.chevronDown,
-  chevronRight: LUCIDE_ICONS.chevronRight,
-  circleCheck: LUCIDE_ICONS.circleCheck,
-  circle: LUCIDE_ICONS.circle,
-  copy: LUCIDE_ICONS.copy,
-  download: LUCIDE_ICONS.download,
-  ellipsisVertical: LUCIDE_ICONS.ellipsisVertical,
-  eye: LUCIDE_ICONS.eye,
-  eyeOff: LUCIDE_ICONS.eyeOff,
-  filter: LUCIDE_ICONS.listFilter,
-  layers: LUCIDE_ICONS.layers2,
-  logs: LUCIDE_ICONS.squareTerminal,
-  network: LUCIDE_ICONS.network,
-  overview: LUCIDE_ICONS.layoutDashboard,
-  pencil: LUCIDE_ICONS.pencil,
-  plus: LUCIDE_ICONS.plus,
-  power: LUCIDE_ICONS.power,
-  profiles: LUCIDE_ICONS.fileText,
-  proxies: LUCIDE_ICONS.globe,
-  radar: LUCIDE_ICONS.radar,
-  refresh: LUCIDE_ICONS.refreshCw,
-  rotateCcw: LUCIDE_ICONS.rotateCcw,
-  route: LUCIDE_ICONS.route,
-  search: LUCIDE_ICONS.search,
-  server: LUCIDE_ICONS.server,
-  settings: LUCIDE_ICONS.settings2,
-  shield: LUCIDE_ICONS.shieldCheck,
-  sliders: LUCIDE_ICONS.slidersHorizontal,
-  stop: LUCIDE_ICONS.squareStop,
-  swap: LUCIDE_ICONS.arrowLeftRight,
-  trash: LUCIDE_ICONS.trash2,
-  x: LUCIDE_ICONS.x,
-};
 
 // 3-tier responsive breakpoints:
 // <680: phone bottom bar + BottomSheet/Subpage (390x844)
@@ -78,21 +36,8 @@ export function elevation(kind: "surface" | "popover" = "surface"): BoxShadowLay
 
 export function bytes(value: number, rate = false): string { return foundationBytes(value, rate); }
 
-import { fmtExpiryCountdown, fmtRelativeTime } from "../shared/proxy-common";
-
 export function formatUpdated(iso?: string): string {
   return fmtRelativeTime(iso, "");
-}
-
-export function hasQuotaInfo(info?: ProfileInfo | null): boolean {
-  if (!info) return false;
-  return info.total > 0 || info.upload > 0 || info.download > 0 || info.expire > 0;
-}
-
-export function quotaPercent(info?: ProfileInfo | null): number {
-  if (!info || info.total <= 0) return 0;
-  const used = Math.max(0, (info.upload || 0) + (info.download || 0));
-  return Math.min(100, Math.max(0, (used / info.total) * 100));
 }
 
 export function formatExpiry(expireUnixSec?: number): { label: string; expired: boolean; soon: boolean } | null {
@@ -101,17 +46,8 @@ export function formatExpiry(expireUnixSec?: number): { label: string; expired: 
   return { label: res.text, expired: res.expired, soon: res.soon };
 }
 
-export function delayTone(delay: number): Tone {
-  if (delay <= 0) return "danger";
-  if (delay < 150) return "success";
-  if (delay < 400) return "warn";
-  return "danger";
-}
-
 export function Icon(props: { source?: ImageAsset; name?: MobileIconName; selected?: boolean; size?: number; color?: string }) {
-  const asset = props.source ?? (props.name === "chevronLeft" ? ICONS.chevronRight : props.name ? ICONS[props.name] : LUCIDE_ICONS.circle);
-  const rotate = props.name === "chevronLeft" ? [{ rotate: "180deg" }] : undefined;
-  return <Image src={asset} style={{ width: props.size ?? 18, height: props.size ?? 18, objectFit: "contain", tintColor: props.color ?? (props.selected ? colors().accent : colors().muted), transform: rotate }} />;
+  return <SharedIcon source={props.source} name={props.name} family="mobile" selected={props.selected} size={props.size ?? 18} color={props.color} />;
 }
 
 export function Label(props: { text: string; muted?: boolean; faint?: boolean; size?: number; bold?: boolean; weight?: number | `${number}`; color?: string; mono?: boolean; lines?: number; tabular?: boolean }) {
@@ -129,9 +65,7 @@ export function Label(props: { text: string; muted?: boolean; faint?: boolean; s
 }
 
 export function StatusDot(props: { on?: boolean; tone?: Tone; size?: number }) {
-  const size = props.size ?? 7;
-  const color = () => props.tone ? toneColor(props.tone) : (props.on ? colors().success : colors().faint);
-  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color(), flexShrink: 0 }} />;
+  return <SharedStatusDot on={props.on} tone={props.tone} size={props.size ?? 7} />;
 }
 
 export function StatusPill(props: { label: string; tone?: Tone; testID?: string }) {
@@ -152,19 +86,7 @@ export function StatusPill(props: { label: string; tone?: Tone; testID?: string 
 }
 
 export function Tag(props: { text: string; tone?: Tone; testID?: string }) {
-  const dark = () => colorScheme() === "dark";
-  const tone = () => props.tone ?? "accent";
-  const fg = () => toneColor(tone());
-  return <View testID={props.testID} style={{
-    height: 22, paddingHorizontal: 8, alignItems: "center", justifyContent: "center",
-    borderRadius: 6,
-    backgroundColor: tone() === "muted" ? colors().hover : tint(fg(), dark() ? "1a" : "12"),
-    borderWidth: tone() === "muted" ? 0 : 1,
-    borderColor: tone() === "muted" ? "transparent" : tint(fg(), dark() ? "2c" : "22"),
-    flexShrink: 0,
-  }}>
-    <Text style={{ fontSize: 11, fontWeight: "600", color: fg(), numberOfLines: 1 }}>{props.text}</Text>
-  </View>;
+  return <SharedTag text={props.text} tone={props.tone} density="mobile" testID={props.testID} />;
 }
 
 export function ProgressBar(props: {
@@ -174,19 +96,18 @@ export function ProgressBar(props: {
   testID?: string;
   accessibilityLabel?: string;
 }) {
-  const clamped = () => Math.min(100, Math.max(0, Number.isFinite(props.percent) ? props.percent : 0));
   const fillColor = () => {
     if (props.tone) return toneColor(props.tone);
-    if (props.expired || clamped() >= 98) return colors().danger;
-    if (clamped() >= 85) return colors().warn;
+    const clamped = Math.min(100, Math.max(0, Number.isFinite(props.percent) ? props.percent : 0));
+    if (props.expired || clamped >= 98) return colors().danger;
+    if (clamped >= 85) return colors().warn;
     return colors().accent;
   };
-  return <Progress
+  return <SharedProgress
     testID={props.testID}
-    value={clamped()}
-    accessibilityLabel={props.accessibilityLabel ?? tr("流量使用进度", "Traffic quota usage")}
-    trackStyle={{ height: 4, borderRadius: 2, backgroundColor: progressTrack(), overflow: "hidden" }}
-    indicatorStyle={{ height: 4, borderRadius: 2, backgroundColor: fillColor() }} />;
+    value={props.percent}
+    color={fillColor()}
+    accessibilityLabel={props.accessibilityLabel ?? tr("流量使用进度", "Traffic quota usage")} />;
 }
 
 export function MobileCheckbox(props: {
@@ -218,25 +139,7 @@ export function MobileCheckbox(props: {
 }
 
 export function Notice(props: { text: string; tone?: "info" | "warn" | "danger" | "success"; action?: () => JSX.Element; testID?: string }) {
-  const dark = () => colorScheme() === "dark";
-  const color = () => {
-    switch (props.tone) {
-      case "danger": return colors().danger;
-      case "warn": return colors().warn;
-      case "success": return colors().success;
-      default: return colors().accent;
-    }
-  };
-  return <View testID={props.testID} role={props.tone === "danger" ? "alert" : undefined} style={{
-    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10,
-    paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10,
-    backgroundColor: tint(color(), dark() ? "18" : "10"),
-    borderWidth: 1, borderColor: tint(color(), dark() ? "30" : "26"),
-  }}>
-    <View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 8, bottom: 8, width: 3, borderRadius: 2, backgroundColor: color() }} />
-    <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: props.tone === "danger" ? colors().danger : colors().text }}>{props.text}</Text>
-    <If when={!!props.action}><View style={{ flexShrink: 0 }}>{props.action?.()}</View></If>
-  </View>;
+  return <SharedNotice text={props.text} tone={props.tone} density="mobile" action={props.action} testID={props.testID} />;
 }
 
 export function Action(props: {
@@ -349,34 +252,14 @@ export function MoreButton(props: { label: string; onPress: () => void; disabled
 }
 
 export function ToggleSwitch(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean; testID?: string }) {
-  const duration = () => reduceMotion() ? 0 : 240;
-  const checkedBg = () => accentFill().bg;
-  return <Switch
-    testID={props.testID}
+  return <SharedSwitch
     checked={props.checked}
+    onChange={props.onChange}
+    label={props.label}
     disabled={props.disabled}
-    accessibilityLabel={props.label}
-    hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
-    onChange={({ checked }) => { haptic(checked ? "toggleOn" : "toggleOff"); props.onChange(checked); }}
-    style={{ width: 44, height: 26, opacity: props.disabled ? 0.4 : 1 }}
-    trackStyle={{
-      width: 44, height: 26, padding: 3, borderRadius: 13,
-      backgroundColor: props.checked ? checkedBg() : switchOffBg(),
-      borderWidth: 1,
-      borderColor: props.checked ? checkedBg() : switchOffBorder(),
-      transitionProperty: "background-color, border-color",
-      transitionDuration: duration(),
-      transitionTimingFunction: "ease-out",
-    }}
-    thumbStyle={{
-      width: 18, height: 18, borderRadius: 9,
-      backgroundColor: switchThumbBg(),
-      boxShadow: [{ x: 0, y: 1, blur: 2, color: switchThumbShadow() }],
-      transform: props.checked ? [{ translateX: 18 }] : [{ translateX: 0 }],
-      transitionProperty: "transform",
-      transitionDuration: duration(),
-      transitionTimingFunction: "ease-out",
-    }} />;
+    testID={props.testID}
+    density="mobile"
+    onToggle={(checked) => haptic(checked ? "toggleOn" : "toggleOff")} />;
 }
 
 export interface SegmentedItem {
@@ -386,30 +269,14 @@ export interface SegmentedItem {
 }
 
 export function Segmented(props: { items: SegmentedItem[]; value: string; onChange: (id: string) => void; disabled?: boolean; testIDPrefix?: string }) {
-  return <NativeTabs
-    style={{
-      flexDirection: "row", width: "100%", gap: 2, padding: 3, borderRadius: 12,
-      backgroundColor: segmentedChrome().track,
-      borderWidth: 1, borderColor: segmentedChrome().trackBorder,
-      opacity: props.disabled ? 0.5 : 1,
-    }}
-    indicatorStyle={{
-      top: 3, bottom: 3, borderRadius: 9,
-      backgroundColor: segmentedChrome().indicator,
-      borderWidth: 1, borderColor: segmentedChrome().indicatorBorder,
-      boxShadow: segmentedChrome().indicatorShadow,
-    }}>
-    <Each of={props.items} key={item => item.id}>{item => <Tab
-      testID={item().testID ?? (props.testIDPrefix ? `${props.testIDPrefix}-${item().id}` : undefined)}
-      selected={props.value === item().id}
-      disabled={props.disabled}
-      onPress={() => { if (props.value !== item().id) haptic("selection"); props.onChange(item().id); }}
-      style={{ flex: 1, minHeight: 42, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
-      hoverStyle={{ backgroundColor: props.value === item().id ? "transparent" : colors().hover }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-      <Text style={{ fontSize: 13, fontWeight: props.value === item().id ? "600" : "500", color: props.value === item().id ? colors().text : colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{item().label}</Text>
-    </Tab>}</Each>
-  </NativeTabs>;
+  return <SharedSegmented
+    items={props.items}
+    value={props.value}
+    onChange={props.onChange}
+    disabled={props.disabled}
+    testIDPrefix={props.testIDPrefix}
+    density="mobile"
+    onSelect={(id) => { if (props.value !== id) haptic("selection"); }} />;
 }
 
 export function Panel(props: { children?: JSX.Element; padding?: number; gap?: number; style?: StyleProp<ViewStyle>; accentLeft?: boolean; accentColor?: string; testID?: string }) {
@@ -560,14 +427,7 @@ export function SubpageHeader(props: { title: string; subtitle?: string; onBack:
 }
 
 export function Empty(props: { title: string; description: string; icon?: MobileIconName; action?: () => JSX.Element }) {
-  return <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 32, paddingHorizontal: 20, gap: 10 }}>
-    <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors().hover, borderWidth: 1, borderColor: colors().border }}>
-      <Icon name={props.icon ?? "circle"} size={22} color={colors().faint} />
-    </View>
-    <Text style={{ fontSize: 15, fontWeight: "600", color: colors().text, textAlign: "center" }}>{props.title}</Text>
-    <Text style={{ fontSize: 12.5, lineHeight: 18, color: colors().muted, textAlign: "center", maxWidth: 340 }}>{props.description}</Text>
-    <If when={!!props.action}><View style={{ paddingTop: 4 }}>{props.action?.()}</View></If>
-  </View>;
+  return <SharedEmpty title={props.title} description={props.description} icon={props.icon} action={props.action} density="mobile" />;
 }
 
 export function Field(props: {
@@ -673,103 +533,27 @@ export function YamlEditor(props: {
   helper?: string;
   disabled?: boolean;
 }) {
-  const dark = () => colorScheme() === "dark";
-  return <View style={{ gap: 6 }}>
-    <View style={{
-      height: props.height ?? 120,
-      borderRadius: RADIUS.control,
-      borderWidth: 1,
-      borderColor: props.error ? colors().danger : cardBorder(),
-      backgroundColor: colors().inputBg,
-      overflow: "hidden",
-      opacity: props.disabled ? 0.5 : 1,
-    }}>
-      <Editor
-        testID={props.testID}
-        value={props.value}
-        onChange={({ value }) => props.onChange(value)}
-        language="yaml"
-        placeholder={props.placeholder}
-        readOnly={props.disabled}
-        accessibilityLabel={props.accessibilityLabel}
-        lineNumbers
-        softWrap
-        folding
-        tabSize={2}
-        fontSize={12}
-        lineHeight={18}
-        class="flex-1 min-h-0"
-        styles={{
-          gutter: { paddingLeft: 8, paddingRight: 8, backgroundColor: "transparent" },
-          lineNumber: { color: colors().faint, fontSize: 11 },
-          activeLineNumber: { color: colors().muted },
-          content: { color: colors().text, fontFamily: "monospace", fontSize: 12 },
-          line: { lineHeight: 18 },
-          activeLine: { backgroundColor: tint(colors().text, dark() ? "08" : "06") },
-          selection: { backgroundColor: tint(colors().accent, "33") },
-          caret: { backgroundColor: colors().accent },
-          placeholder: { color: colors().faint },
-          foldMarker: { color: colors().faint },
-          indentGuide: { backgroundColor: tint(colors().border, "99") },
-          foldPlaceholder: { color: colors().faint },
-          matchingBracket: { borderColor: tint(colors().accent, "88") },
-        }}
-      />
-    </View>
-    <If when={!!props.error}><Label text={props.error ?? ""} color={colors().danger} size={11.5} /></If>
-    <If when={!props.error && !!props.helper}><Label text={props.helper ?? ""} muted size={11.5} /></If>
-  </View>;
-}
-
-/** Selectable Markdown for release notes and other app-owned rich text. */
-export function MarkdownText(props: { text: string; onLink?: (url: string) => void }) {
-  return <TextView
-    markdown={props.text}
-    selectable
-    links="report"
-    onLinkPress={({ url }) => props.onLink?.(url)}
-    class="text-[12px] leading-[18px] text-muted"
-    classes={{
-      heading1: "text-[13px] font-semibold text-text",
-      heading2: "text-[13px] font-semibold text-text",
-      heading3: "text-[12.5px] font-semibold text-text",
-      strong: "text-text",
-      link: "text-accent",
-      code: "font-mono text-[11.5px]",
-    }}
-  />;
+  return <SharedYamlEditor
+    value={props.value}
+    onChange={props.onChange}
+    height={props.height}
+    testID={props.testID}
+    placeholder={props.placeholder}
+    accessibilityLabel={props.accessibilityLabel}
+    error={props.error}
+    helper={props.helper}
+    disabled={props.disabled}
+    density="mobile" />;
 }
 
 export function SearchField(props: { value: string; onChange: (value: string) => void; placeholder: string; testID?: string; accessibilityLabel?: string }) {
-  return <View style={{
-    flexDirection: "row", alignItems: "center", minHeight: 48, gap: 8,
-    paddingLeft: 12, paddingRight: props.value ? 2 : 12,
-    borderRadius: RADIUS.control, borderWidth: 1, borderColor: cardBorder(),
-    backgroundColor: colors().surface,
-  }} focusWithinStyle={{ borderColor: colors().accent }}>
-    <Icon name="search" size={16} color={colors().faint} />
-    <Input
-      testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-      value={props.value}
-      onChange={({ value }) => props.onChange(value)}
-      placeholder={props.placeholder}
-      autoCorrect={false}
-      autoCapitalize="none"
-      autoComplete="off"
-      style={{ flex: 1, minWidth: 0, minHeight: 46, paddingHorizontal: 0, paddingVertical: 8, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: 14 }} />
-    <If when={!!props.value}>
-      <Button
-        testID={props.testID ? `${props.testID}-clear` : undefined}
-        accessibilityLabel={tr("清空搜索", "Clear search")}
-        onPress={() => props.onChange("")}
-        style={{ width: 44, height: 44, borderRadius: 8, alignItems: "center", justifyContent: "center" }}
-        hoverStyle={{ backgroundColor: colors().hover }}
-        activeStyle={{ opacity: 0.7 }}>
-        <Icon name="x" size={15} color={colors().muted} />
-      </Button>
-    </If>
-  </View>;
+  return <SharedSearchField
+    value={props.value}
+    onChange={props.onChange}
+    placeholder={props.placeholder}
+    testID={props.testID}
+    accessibilityLabel={props.accessibilityLabel}
+    density="mobile" />;
 }
 
 export function BottomSheet(props: {
@@ -935,12 +719,3 @@ export function ToastHost() {
     </ToastStack>
   </Overlay>;
 }
-
-/** Full-row press target for feature pages; the look stays with the caller. */
-export function PressableRow(p: ButtonProps) { return <Button {...p} />; }
-
-/** Text input for feature pages that need a custom frame. */
-export function TextInput(p: InputProps) { return <Input {...p} />; }
-
-/** Determinate/indeterminate meter for feature pages. */
-export function Meter(p: ProgressProps) { return <Progress {...p} />; }

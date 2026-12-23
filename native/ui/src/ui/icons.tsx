@@ -89,3 +89,71 @@ export const LUCIDE_ICONS = {
 } satisfies Record<string, ImageAsset>;
 
 export type LucideIconName = keyof typeof LUCIDE_ICONS;
+
+const ICON_ALIASES: Record<string, ImageAsset> = {
+  activity,
+  arrowDown: arrowDownLeft,
+  arrowMoveDown: arrowDown,
+  arrowMoveUp: arrowUp,
+  arrowUp: arrowUpRight,
+  cable,
+  check,
+  checkMark: check,
+  chevronDown,
+  chevronLeft: chevronRight,
+  chevronRight,
+  circle,
+  circleCheck,
+  conns: cable,
+  copy,
+  down: arrowDownLeft,
+  download,
+  ellipsis: ellipsisVertical,
+  ellipsisVertical,
+  eye,
+  eyeOff,
+  filter: listFilter,
+  layers: layers2,
+  logs: squareTerminal,
+  mesh: network,
+  network,
+  overview: layoutDashboard,
+  panel: panelLeft,
+  pencil,
+  plus,
+  power,
+  profiles: fileText,
+  proxies: globe,
+  radar,
+  refresh: refreshCw,
+  rotateCcw,
+  route,
+  rules: listFilter,
+  search,
+  server,
+  settings: settings2,
+  shield: shieldCheck,
+  sliders: slidersHorizontal,
+  stop: squareStop,
+  subs: layers2,
+  swap: arrowLeftRight,
+  trash: trash2,
+  up: arrowUpRight,
+  x,
+};
+
+const DESKTOP_OVERRIDES: Record<string, ImageAsset> = {
+  check: circleCheck,
+  arrowDown,
+  arrowUp,
+};
+
+/**
+ * Resolves a semantic icon alias used by either desktop or mobile UI layers.
+ * Desktop preserves historical overrides for `check`, `arrowDown` and `arrowUp`.
+ */
+export function resolveIcon(name?: string, family: "desktop" | "mobile" = "mobile"): ImageAsset {
+  if (!name) return circle;
+  if (family === "desktop" && name in DESKTOP_OVERRIDES) return DESKTOP_OVERRIDES[name];
+  return ICON_ALIASES[name] ?? circle;
+}

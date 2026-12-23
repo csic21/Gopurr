@@ -32,6 +32,7 @@ HEX_ALLOWED = {
 }
 BASE_ALLOWED = {
     "ui/foundation.ts",
+    "ui/primitives.tsx",
     "desktop/ui.tsx",
     "mobile/ui.tsx",
     "mobile/toast.ts",

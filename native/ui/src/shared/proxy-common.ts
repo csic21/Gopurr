@@ -427,6 +427,27 @@ export function fmtExpiryCountdown(expireSec?: number): { text: string; expired:
   return { text: tr(`剩余 ${diffDays} 天 · ${mm}-${dd} 到期`, `${diffDays}d left · expires ${mm}-${dd}`), expired: false, soon: diffDays <= 7 };
 }
 
+/** Shared quota presence check for subscription userinfo. */
+export function hasQuotaInfo(info?: { upload: number; download: number; total: number; expire: number } | null): boolean {
+  if (!info) return false;
+  return info.total > 0 || info.upload > 0 || info.download > 0 || info.expire > 0;
+}
+
+/** Shared quota percentage clamped to 0..100. */
+export function quotaPercent(info?: { upload: number; download: number; total: number } | null): number {
+  if (!info || info.total <= 0) return 0;
+  const used = Math.max(0, (info.upload || 0) + (info.download || 0));
+  return Math.min(100, Math.max(0, (used / info.total) * 100));
+}
+
+/** Semantic latency tone shared across node views. */
+export function delayTone(delay: number): "success" | "warn" | "danger" {
+  if (delay <= 0) return "danger";
+  if (delay < 150) return "success";
+  if (delay < 400) return "warn";
+  return "danger";
+}
+
 /** Quick synchronous heuristic for input preview before backend parse responds. */
 export function detectInputKind(raw: string): "empty" | "url" | "nodes" | "clash_yaml" | "unknown" {
   const s = raw.trim();
