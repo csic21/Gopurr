@@ -3,9 +3,9 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
-version="0.10.0"
-embed_ios_sha256="c28876a0d99f7387cf5bbe9baaabc5879d39aa6a7f75b6affff727d2e5b04416"
-embed_android_sha256="d9d15c5fa2893718b47f308d44467ffa748c3b20a48a2e730219576ea9372db8"
+version="0.11.0"
+embed_ios_sha256="3f0803d82c8cc8b9d795c52a884b7a3de4a7d8b7dfe9e7292c8c60e2edc9ecf2"
+embed_android_sha256="b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b"
 cache_dir="$project_dir/.cache/nsh"
 cli_path="$cache_dir/nsh/bin/nsh"
 
@@ -14,12 +14,12 @@ host_arch="$(uname -m)"
 if [[ "$host_os" == Darwin && "$host_arch" == arm64 ]]; then
   platform="macos-arm64"
   archive_name="nsh-macos-arm64.tar.gz"
-  expected_sha256="023f7b2d5c6fa2cc8d4bfe7e65810424234bdd0b3eb4f2f7d0f4dfec96026301"
+  expected_sha256="0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c"
   default_embeds="none"
 elif [[ "$host_os" == Linux && ( "$host_arch" == x86_64 || "$host_arch" == amd64 ) ]]; then
   platform="linux-x86_64"
   archive_name="nsh-linux-x86_64.tar.gz"
-  expected_sha256="e3cf02629ba3efc781f76a60a29b7a85d89c5fba700dc868f346136f987e7f01"
+  expected_sha256="518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287"
   default_embeds="android"
 else
   echo "This bootstrap currently supports macOS Apple Silicon and Linux x86_64." >&2
@@ -124,7 +124,7 @@ if [[ "$cli_ready" == 0 ]]; then
   rm -rf "$cache_dir/nsh" "$cache_dir"/verified-"$version"-*
   mkdir -p "$cache_dir/nsh"
   tar -xzf "$archive_path" -C "$cache_dir"
-  if [[ "$("$cli_path" --version)" != "nsh $version (138a434)" ]]; then
+  if [[ "$("$cli_path" --version)" != "nsh $version (02c8f4f)" ]]; then
     echo "Unexpected NSH version in the downloaded SDK." >&2
     exit 1
   fi

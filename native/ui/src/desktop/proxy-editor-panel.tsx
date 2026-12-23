@@ -11,6 +11,7 @@ import {
   buildNodeValue, extractNodeForm, transportSummary,
   type StructuredNodeForm,
 } from "./proxy-helpers";
+import { TooltipBubble } from "./tooltip";
 import {
   buildBatchAddNodesEdits,
   buildDeleteGroupEdits,
@@ -453,7 +454,7 @@ export function GroupEditorFields(p: {
 
   const reorderRow = (member: () => string, idx: () => number, listLen: () => number) => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 4, minHeight: 36, backgroundColor: colors().surface }}>
-      <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={member()}>{member()}</Text>
+      <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={member()} />}>{member()}</Text>
       <IconButton size={26} icon="arrowUp" label={tr("上移", "Move up")} disabled={idx() === 0} onPress={() => setActiveList(move(activeList(), idx(), -1))} />
       <IconButton size={26} icon="arrowDown" label={tr("下移", "Move down")} disabled={idx() >= listLen() - 1} onPress={() => setActiveList(move(activeList(), idx(), 1))} />
       <IconButton size={26} icon="x" label={tr("移除", "Remove")} onPress={() => setActiveList(activeList().filter((_, i) => i !== idx()))} />

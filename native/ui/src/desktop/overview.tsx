@@ -4,6 +4,7 @@ import { TrafficChart, TrafficRate } from "./traffic-chart";
 import { tr } from "../i18n";
 import { Action, elevation, Heading, Icon, Label, Modal, RADIUS, Row, Section, Select, StatusDot, Tabs, Toggle, fmtBytes, fmtRate, groupTypeLabel, tint } from "./ui";
 import { FeatureEditor } from "./settings";
+import { TooltipBubble } from "./tooltip";
 import type { PageProps } from "./types";
 
 export function resolveExit(groups:any[],name:string):string {
@@ -86,10 +87,10 @@ export function OverviewPage(p:PageProps) {
      <StatusDot on={connected()} size={6} color={connected()?colors().success:colors().faint} glow={connected()}/>
      <Text style={{flexShrink:1,minWidth:0,fontSize:11.5,fontWeight:"600",letterSpacing:0.1,color:connected()?colors().success:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{takeoverText()}</Text>
     </View>
-    <If when={o.compact}><Text tooltip={groupCaption()} style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0}}>{groupCaption()}</Text></If>
+    <If when={o.compact}><Text tooltip={<TooltipBubble text={groupCaption()} />} style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0}}>{groupCaption()}</Text></If>
    </Row>
    <ExitName value={exit} size={o.size}/>
-   <If when={!o.compact}><Text tooltip={groupCaption()} style={{fontSize:12,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{groupCaption()}</Text></If>
+   <If when={!o.compact}><Text tooltip={<TooltipBubble text={groupCaption()} />} style={{fontSize:12,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{groupCaption()}</Text></If>
   </View>;
  const Health=(o:{compact:boolean})=><Row gap={6}><Icon name="shield" size={12} color={status().kernel?colors().success:colors().faint}/><Text style={{fontSize:11,color:status().kernel?colors().muted:colors().faint,numberOfLines:1}}>{status().kernel?tr("本地代理就绪","Local proxy ready"):tr("等待启动内核","Waiting for the core")}</Text></Row>;
  const Chart=()=><View style={{flex:1,minHeight:compact()?50:60,paddingTop:2}}><TrafficChart compact={compact()} history={()=>p.snapshot().history??[]}/><If when={!p.snapshot().history?.length}><View style={{position:"absolute",left:0,right:0,top:0,bottom:16,alignItems:"center",justifyContent:"center"}}><Text style={{fontSize:11.5,color:colors().faint}}>{tr("等待真实流量采样","Waiting for traffic samples")}</Text></View></If></View>;

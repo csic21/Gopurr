@@ -6,6 +6,7 @@ import { tr } from "../i18n";
 import { nativeCall } from "./client";
 import { Action, Empty, Heading, Icon, IconButton, Label, Modal, Panel, Row, SearchField, TYPE, fmtBytes, fmtTime } from "./ui";
 import type { PageProps } from "./types";
+import { TooltipBubble } from "./tooltip";
 
 const EMPTY_CONNECTIONS: any[] = [];
 
@@ -42,7 +43,7 @@ function Card(p:{children?:any;style?:any}) {
 function DetailValue(p:{label:string;value?:string;mono?:boolean}) {
   return <View style={{flexDirection:"row",alignItems:"flex-start",gap:10}}>
     <View style={{width:76,paddingTop:1}}><Label text={p.label} faint size={10.5} weight={500} lines={1}/></View>
-    <Text tooltip={p.value||"—"} style={{flex:1,minWidth:0,fontSize:11.5,lineHeight:16,color:colors().text,fontFamily:p.mono?"monospace":"system-ui"}}>{p.value||"—"}</Text>
+    <Text tooltip={<TooltipBubble text={p.value||"—"} />} style={{flex:1,minWidth:0,fontSize:11.5,lineHeight:16,color:colors().text,fontFamily:p.mono?"monospace":"system-ui"}}>{p.value||"—"}</Text>
   </View>;
 }
 
@@ -64,7 +65,7 @@ export function ConnectionsPage(p:PageProps) {
   const detailActions=()=><Row justify="space-between"><Action label={tr("复制详情","Copy details")} onPress={copy}/><Action danger label={tr("断开连接","Disconnect")} disabled={!!p.busy()} onPress={closeConnection}/></Row>;
   const detailBody=()=>{const d=details();return <View style={{gap:14}}>
     <View style={{gap:4}}>
-      <Text tooltip={d?.host||d?.destination||tr("未知连接","Unknown connection")} style={{fontSize:15,fontWeight:"600",letterSpacing:-0.25,color:colors().text,numberOfLines:2,textOverflow:"ellipsis"}}>{d?.host||d?.destination||tr("未知连接","Unknown connection")}</Text>
+      <Text tooltip={<TooltipBubble text={d?.host||d?.destination||tr("未知连接","Unknown connection")} />} style={{fontSize:15,fontWeight:"600",letterSpacing:-0.25,color:colors().text,numberOfLines:2,textOverflow:"ellipsis"}}>{d?.host||d?.destination||tr("未知连接","Unknown connection")}</Text>
       <Text style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{processLine(d)}</Text>
     </View>
     <DetailSection title={tr("连接","Connection")}>
@@ -97,13 +98,13 @@ export function ConnectionsPage(p:PageProps) {
     <View style={{position:"absolute",left:4,top:10,bottom:10,width:2.5,borderRadius:2,backgroundColor:active()?colors().accent:"transparent"}}/>
     <View style={{flexDirection:"row",alignItems:"center",gap:12}}>
       <View style={{flex:1,minWidth:0,gap:2}}>
-        <Text tooltip={item().host||item().destination} style={{fontSize:13,fontWeight:"500",letterSpacing:-0.1,color:active()?colors().accent:colors().text,numberOfLines:1,textOverflow:"ellipsis"}}>{item().host||item().destination}</Text>
-        <Text tooltip={processLine(item())} style={{fontSize:11,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{processLine(item())}</Text>
-        <If when={!showRouteColumn()}><Text tooltip={ruleLine(item())+" → "+chainLine(item())} style={{fontSize:10,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{ruleLine(item())+" → "+chainLine(item())}</Text></If>
+        <Text tooltip={<TooltipBubble text={item().host||item().destination} />} style={{fontSize:13,fontWeight:"500",letterSpacing:-0.1,color:active()?colors().accent:colors().text,numberOfLines:1,textOverflow:"ellipsis"}}>{item().host||item().destination}</Text>
+        <Text tooltip={<TooltipBubble text={processLine(item())} />} style={{fontSize:11,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{processLine(item())}</Text>
+        <If when={!showRouteColumn()}><Text tooltip={<TooltipBubble text={ruleLine(item())+" → "+chainLine(item())} />} style={{fontSize:10,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{ruleLine(item())+" → "+chainLine(item())}</Text></If>
       </View>
       <If when={showRouteColumn()}><View style={{width:ROUTE_WIDTH,gap:2}}>
-        <Text tooltip={ruleLine(item())} style={{fontSize:11.5,fontWeight:"500",color:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{ruleLine(item())}</Text>
-        <Text tooltip={chainLine(item())} style={{fontSize:11,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{chainLine(item())}</Text>
+        <Text tooltip={<TooltipBubble text={ruleLine(item())} />} style={{fontSize:11.5,fontWeight:"500",color:colors().muted,numberOfLines:1,textOverflow:"ellipsis"}}>{ruleLine(item())}</Text>
+        <Text tooltip={<TooltipBubble text={chainLine(item())} />} style={{fontSize:11,color:colors().faint,numberOfLines:1,textOverflow:"ellipsis"}}>{chainLine(item())}</Text>
       </View></If>
       <View style={{width:RATE_WIDTH,alignItems:"flex-end"}}><Row justify="flex-end" gap={4}><Icon name="down" size={11} color={colors().down}/><Text style={{fontSize:12,fontWeight:"500",color:colors().text,fontVariant:"tabular-nums",numberOfLines:1}}>{fmtBytes(item().down)}</Text></Row></View>
       <View style={{width:RATE_WIDTH,alignItems:"flex-end"}}><Row justify="flex-end" gap={4}><Icon name="up" size={11} color={colors().up}/><Text style={{fontSize:12,fontWeight:"500",color:colors().text,fontVariant:"tabular-nums",numberOfLines:1}}>{fmtBytes(item().up)}</Text></Row></View>

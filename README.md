@@ -192,7 +192,7 @@ Android 在「设置 → Gopurr」提供应用内更新。正式签名版本从 
 
 ## 开发与构建
 
-macOS 的 `make bundle` 与正式发布入口使用 NSH 八页桌面，保留原应用身份、数据目录和更新公钥；首次接管旧数据前保存私有快照，旧版与 NSH 更新入口下载同一个完整应用包。Windows 正式构建同样使用 NSH 八页桌面，Android 使用四入口原生客户端。独立预览仍通过 `make native-bundle` 构建。详见 [NSH 客户端说明](native/README.md)、[macOS 迁移验收记录](native/MACOS_MIGRATION.md) 与 [Windows 迁移验收记录](native/WINDOWS_MIGRATION.md)。
+macOS 的 `make bundle` 与正式发布入口使用 NSH 八页桌面，保留原应用身份、数据目录和更新公钥；首次接管旧数据前保存私有快照。NSH 0.11 起的客户端在上一版本文件匹配时只下载差分补丁，校验失败或文件不一致时回退到完整应用包；替换完成后仍需重启生效。Windows 正式构建同样使用 NSH 八页桌面，Android 使用四入口原生客户端。独立预览仍通过 `make native-bundle` 构建。详见 [NSH 客户端说明](native/README.md)、[macOS 迁移验收记录](native/MACOS_MIGRATION.md) 与 [Windows 迁移验收记录](native/WINDOWS_MIGRATION.md)。
 
 使用 Go 1.27.5 与 Rust 1.99.1。macOS 窗口由 NSH / 原生 AppKit（Rust `native/macos`）渲染，Windows 窗口由 NSH / Win32 渲染，后台均沿用独立 Go 桌面服务处理菜单栏状态、快捷键、系统代理、TUN 与整包签名更新。mihomo 内核在独立进程中运行，应用通过本地控制器 socket 与内核通信。远程 Web 前端使用 Node.js 20+、Vite、React 与 TypeScript 构建，运行时不需要 Node。
 

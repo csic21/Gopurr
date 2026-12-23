@@ -85,3 +85,52 @@ test("desktop proxy rows show the item each recycled cell now holds", async () =
   expect(seen.size).toBeGreaterThan(60);
   expect(seen.has("节点 141")).toBe(true);
 }, 60_000);
+
+test("desktop text tooltips follow the current node name", async () => {
+  const fixture = desktopFixtureTransport();
+  const base: any = await fixture("desktop.snapshot");
+  base.groups = [{
+    name: "节点选择",
+    type: "Selector",
+    now: "节点 000",
+    hidden: false,
+    members: [
+      { name: "节点 000", type: "Vless", delay: 100, delayKnown: true },
+      { name: "节点 001", type: "Vless", delay: 120, delayKnown: true },
+    ],
+  }];
+  let revision = 0;
+  const app = await open("../../Desktop.tsx", {
+    width: 1060,
+    height: 720,
+    platform: "macos",
+    locale: "zh-CN",
+    host: {
+      params: { page: "proxies" },
+      handlers: {
+        "desktop.window.dirty": () => {},
+        "desktop.dispatch": async (data: unknown) => {
+          const request = data as { method: string; params: any };
+          if (request.method === "desktop.snapshot") {
+            revision++;
+            const next = JSON.parse(JSON.stringify(base));
+            if (revision >= 2) {
+              next.groups[0].now = "节点 002";
+              next.groups[0].members[0].name = "节点 002";
+            }
+            return { result: next };
+          }
+          return { result: (await fixture(request.method, request.params)) ?? {} };
+        },
+      },
+    },
+  });
+  await app.waitFor("id:proxy-节点 000");
+  await app.waitFor("id:proxy-节点 002");
+  const before = app.texts().filter((text) => text === "节点 002").length;
+  await app.hover("id:proxy-节点 002 >> text:节点 002");
+  await app.wait(900);
+  const after = app.texts().filter((text) => text === "节点 002").length;
+  expect(after).toBe(before + 1);
+  expect(app.texts()).not.toContain("节点 000");
+});

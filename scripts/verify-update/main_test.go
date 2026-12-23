@@ -10,10 +10,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func fixture(t *testing.T, tamper bool) (body, sig []byte, dir, public string) {
+func fixture(t *testing.T, tamper, withDeltas bool) (body, sig []byte, dir, public string) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -35,6 +36,27 @@ func fixture(t *testing.T, tamper bool) (body, sig []byte, dir, public string) {
 			SHA256: hex.EncodeToString(sum[:]),
 			Size:   int64(len(data)),
 		}
+		if withDeltas {
+			patchName := "Gopurr-" + version + "-" + platform + ".from-1.2.2.patch"
+			patch := []byte("patch " + platform)
+			if err := os.WriteFile(filepath.Join(dir, patchName), patch, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			patchSum := sha256.Sum256(patch)
+			platforms[platform] = asset{
+				URL:    platforms[platform].URL,
+				SHA256: platforms[platform].SHA256,
+				Size:   platforms[platform].Size,
+				Deltas: []delta{{
+					From:   "1.2.2",
+					Base:   strings.Repeat("a", sha256.Size*2),
+					URL:    "https://github.com/" + "csic21/Gopurr" + "/releases/download/v" + version + "/" + patchName,
+					SHA256: hex.EncodeToString(patchSum[:]),
+					Size:   int64(len(patch)),
+					Result: strings.Repeat("b", sha256.Size*2),
+				}},
+			}
+		}
 	}
 	m := manifest{ID: "io.github.gopurr.nsh.preview", Version: version, Platforms: platforms}
 	body, err = json.Marshal(m)
@@ -50,21 +72,21 @@ func fixture(t *testing.T, tamper bool) (body, sig []byte, dir, public string) {
 }
 
 func TestVerifyUpdateAcceptsSignedCompleteRelease(t *testing.T) {
-	body, sig, dir, public := fixture(t, false)
+	body, sig, dir, public := fixture(t, false, false)
 	if err := verifySignature(body, sig, public); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", &bytes.Buffer{}); err != nil {
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", false, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestVerifyUpdateRejectsTamperedManifestOrArchive(t *testing.T) {
-	body, sig, dir, public := fixture(t, true)
+	body, sig, dir, public := fixture(t, true, false)
 	if err := verifySignature(body, sig, public); err == nil {
 		t.Fatal("tampered manifest signature accepted")
 	}
-	body, sig, dir, public = fixture(t, false)
+	body, sig, dir, public = fixture(t, false, false)
 	if err := verifySignature(body, sig, public); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +94,59 @@ func TestVerifyUpdateRejectsTamperedManifestOrArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("tampered"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", &bytes.Buffer{}); err == nil {
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", false, &bytes.Buffer{}); err == nil {
 		t.Fatal("tampered archive accepted")
+	}
+}
+
+func TestVerifyUpdateAcceptsSignedDeltaPatches(t *testing.T) {
+	body, sig, dir, public := fixture(t, false, true)
+	if err := verifySignature(body, sig, public); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", true, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyUpdateRequiresDeltasWhenAsked(t *testing.T) {
+	body, sig, dir, public := fixture(t, false, false)
+	if err := verifySignature(body, sig, public); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", true, &bytes.Buffer{}); err == nil {
+		t.Fatal("manifest without patches accepted")
+	}
+}
+
+func TestVerifyUpdateRejectsTamperedPatch(t *testing.T) {
+	body, sig, dir, public := fixture(t, false, true)
+	if err := verifySignature(body, sig, public); err != nil {
+		t.Fatal(err)
+	}
+	name := "Gopurr-1.2.3-linux-x86_64.from-1.2.2.patch"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", true, &bytes.Buffer{}); err == nil {
+		t.Fatal("tampered patch accepted")
+	}
+}
+
+func TestVerifyUpdateRejectsPatchWithWrongURL(t *testing.T) {
+	body, _, dir, _ := fixture(t, false, true)
+	var m manifest
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatal(err)
+	}
+	entry := m.Platforms["macos-aarch64"]
+	entry.Deltas[0].URL = "https://example.com/patch"
+	m.Platforms["macos-aarch64"] = entry
+	body, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyManifest(body, dir, "csic21/Gopurr", "1.2.3", true, &bytes.Buffer{}); err == nil {
+		t.Fatal("patch with wrong URL accepted")
 	}
 }

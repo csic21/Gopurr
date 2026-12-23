@@ -1,6 +1,6 @@
 # macOS NSH 迁移与验收
 
-日期：2026-11-25（基线验收）；当前工作区原生界面运行时已升级到 **NSH 0.10.0（`138a434`）**。以下描述当前工作区及本地隔离验收，不表示已上传或发布新的 GitHub 正式版本。
+日期：2026-11-25（基线验收）；当前工作区原生界面运行时已升级到 **NSH 0.11.0（`02c8f4f`）**。以下描述当前工作区及本地隔离验收，不表示已上传或发布新的 GitHub 正式版本。
 
 ## 正式入口
 
@@ -27,7 +27,7 @@
 
 ## 更新链路
 
-更新信任位于 `native/ui/nsh.json` 的 `updater`，私钥继续使用既有 `MYGO_UPDATER_PRIVATE_KEY`（历史名称因 Secret 不可导出而保留）。正式包输出完整 `.app` 的 NSH 归档 `Gopurr-<version>-macos-aarch64.tar.gz` 和内嵌的 `nsh/assets/nsh-updater.json`；Release 发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`。旧版更新清单和 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装新版本才能接入；macOS 12/13 客户端不能运行要求 macOS 14 的新包，应停留在 0.6.135。
+更新信任位于 `native/ui/nsh.json` 的 `updater`，私钥继续使用既有 `MYGO_UPDATER_PRIVATE_KEY`（历史名称因 Secret 不可导出而保留）。正式包输出完整 `.app` 的 NSH 归档 `Gopurr-<version>-macos-aarch64.tar.gz` 和内嵌的 `nsh/assets/nsh-updater.json`；Release 发布任务用官方 `nsh update-manifest` 生成统一的 `latest.json` / `latest.json.sig`，并基于上一版本归档生成差分补丁。旧版更新清单和 Go 更新器已移除，0.6.140 及更早版本需要一次性手动安装新版本才能接入；macOS 12/13 客户端不能运行要求 macOS 14 的新包，应停留在 0.6.135。
 
 Rust 宿主在正常退出或收到 `desktop.window.restart` 后先通过 `host.shutdown` 让 Go 后台恢复系统代理并释放资源，随后在进程退出前调用 `nsh_core::restart::run_at_exit()`，由 NSH 官方 `nsh-updater` 替换完整应用并通过 `spawn_after_exit()` 经 LaunchServices 启动新宿主；`.relaunch-show` 保证更新重启后窗口可见。后台 socket、认证文件与旧 PID 参数不会传给新宿主。仅显式的数据目录参数保留。暂缓重启时继续运行当前版本，普通退出也允许已准备的更新完成替换。
 
@@ -57,6 +57,6 @@ CARGO_TARGET_DIR="$PWD/.cache/cargo-target-macos" cargo run --locked --release \
   "$work/Gopurr.app" dist/darwin-arm64/Gopurr-<version>-macos-aarch64.tar.gz
 ```
 
-Release 工作流在构建任务运行上述官方 updater 安装检查；发布任务用 NSH CLI 生成并签名 `latest.json` 后，由 `scripts/verify-update` 校验签名、平台条目、URL、大小和 SHA-256；任一检查失败即不发布。新的线上切换必须使用高于既有正式版的新 tag，现有公开版本不会被覆盖。本地测试没有使用生产私钥完成签名或运行远程发布任务。
+Release 工作流在构建任务运行上述官方 updater 安装检查；发布任务用 NSH CLI 生成并签名 `latest.json` 与差分补丁后，由 `scripts/verify-update` 校验签名、平台条目、URL、大小和 SHA-256；任一检查失败即不发布。新的线上切换必须使用高于既有正式版的新 tag，现有公开版本不会被覆盖。本地测试没有使用生产私钥完成签名或运行远程发布任务。
 
 Apple Developer ID / 公证仍沿用项目现状，未由本次迁移新增；Ad hoc 代码签名校验与 Ed25519 更新验签均不能替代 Apple 公证。macOS 14.0 的部署目标已检查；真实管理员授权、外部账号登录仍需按对应平台操作验收。

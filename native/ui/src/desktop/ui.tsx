@@ -7,6 +7,7 @@ import { colors } from "../theme";
 import { tr } from "../i18n";
 import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, tint } from "../ui/foundation";
 import { CheckboxControl, MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, switchThumbTransform } from "../ui/primitives";
+import { TooltipBubble } from "./tooltip";
 
 export { accentFill, CheckboxControl, groupTypeLabel, MarkdownText, material, Meter, navEdgeShadow, PressableRow, switchThumbTransform, tint };
 export type { MaterialRole } from "../ui/foundation";
@@ -31,7 +32,7 @@ export function elevation(kind: "surface" | "popover" | "dialog" = "surface") {
 }
 
 export function Label(p: { text: string; muted?: boolean; faint?: boolean; size?: number; weight?: number; bold?: boolean; color?: string; mono?: boolean; lines?: number; tabular?: boolean; tooltip?: string }) {
-  return <Text tooltip={p.tooltip} style={{ fontSize: p.size ?? TYPE.body, fontWeight: p.weight ?? (p.bold ? 600 : 400), fontFamily: p.mono ? "monospace" : "system-ui", color: p.color ?? (p.faint ? colors().faint : p.muted ? colors().muted : colors().text), numberOfLines: p.lines, textOverflow: p.lines === 1 ? "ellipsis" : undefined, fontVariant: p.tabular ? "tabular-nums" : undefined }}>{p.text}</Text>;
+  return <Text tooltip={p.tooltip ? <TooltipBubble text={p.tooltip} /> : undefined} style={{ fontSize: p.size ?? TYPE.body, fontWeight: p.weight ?? (p.bold ? 600 : 400), fontFamily: p.mono ? "monospace" : "system-ui", color: p.color ?? (p.faint ? colors().faint : p.muted ? colors().muted : colors().text), numberOfLines: p.lines, textOverflow: p.lines === 1 ? "ellipsis" : undefined, fontVariant: p.tabular ? "tabular-nums" : undefined }}>{p.text}</Text>;
 }
 
 /**
@@ -288,7 +289,7 @@ export function CheckRow(p: { checked: boolean; onChange: (checked: boolean) => 
     indicatorStyle={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: p.checked ? fill().bg : colors().border, backgroundColor: p.checked ? fill().bg : (colorScheme() === "dark" ? colors().bg : colors().surface), alignItems: "center", justifyContent: "center", flexShrink: 0 }}
     indicator={<If when={p.checked}><Icon name="checkMark" size={11} color={fill().fg} /></If>}>
     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-      <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={p.label}>{p.label}</Text>
+      <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={p.label} />}>{p.label}</Text>
       <If when={!!p.subtitle}><Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.subtitle}</Text></If>
     </View>
     <If when={!!p.trailing}><View style={{ flexShrink: 0 }}>{p.trailing?.()}</View></If>

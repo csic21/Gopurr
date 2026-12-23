@@ -2,8 +2,8 @@ param([string]$Root = (Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$version = '0.10.0'
-$hash = '2afa06c3d2514c062a7b02d7acec1a3ff6bdd8a3187b9dc40cc804e23681c8d2'
+$version = '0.11.0'
+$hash = '3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6'
 $sdk = Join-Path $Root '.cache/nsh-windows'
 $nsh = Join-Path $sdk 'nsh/bin/nsh.exe'
 $stamp = Join-Path $sdk "verified-$version"
@@ -39,7 +39,7 @@ if (-not $verified) {
     Expand-Archive $archive -DestinationPath $sdk -Force
     if (-not (Test-Path $nsh)) { throw 'NSH SDK executable missing' }
     $sdkVersion = & $nsh --version
-    if ($LASTEXITCODE -or $sdkVersion -notmatch '0\.10\.0.*138a434') { throw "Unexpected NSH SDK: $sdkVersion" }
+    if ($LASTEXITCODE -or $sdkVersion -notmatch '0\.11\.0.*02c8f4f') { throw "Unexpected NSH SDK: $sdkVersion" }
     Set-Content $stamp $hash
 }
 

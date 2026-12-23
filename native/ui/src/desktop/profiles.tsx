@@ -10,6 +10,7 @@ import {
   confirmDialog, elevation, fmtBytes, tint, YamlEditor,
 } from "./ui";
 import { watchDesktopDraft } from "./drafts";
+import { TooltipBubble } from "./tooltip";
 import {
   autoUpdateSummary, detectInputKind, fmtExpiryCountdown, fmtRelativeTime,
 } from "./proxy-helpers";
@@ -635,11 +636,11 @@ export function ProfilesPage(p: PageProps) {
         {iconTile(profileIcon(item), 32, true)}
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Row gap={7} style={{ minWidth: 0 }}>
-            <Text style={{ fontSize: 16, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={item.name}>{item.name}</Text>
+            <Text style={{ fontSize: 16, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={item.name} />}>{item.name}</Text>
             <Tag text={tr("使用中", "Active")} tone="accent" />
             {overlayPill(item)}
           </Row>
-          <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={metaLine(item)}>{metaLine(item)}</Text>
+          <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={metaLine(item)} />}>{metaLine(item)}</Text>
         </View>
         {rowActions(item)}
       </Row>
@@ -726,12 +727,12 @@ export function ProfilesPage(p: PageProps) {
                   {iconTile(profileIcon(item()), 30)}
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                     <Row gap={7} style={{ minWidth: 0 }}>
-                      <Text style={{ fontSize: 13.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={item().name}>{item().name}</Text>
+                      <Text style={{ fontSize: 13.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
                       <If when={item().kind === "aggregate"}><Tag text={tr("聚合", "Aggregate")} tone="muted" /></If>
                       <If when={!!item().isPureLocal}><Tag text={tr("纯本地", "Local")} tone="muted" /></If>
                       {overlayPill(item())}
                     </Row>
-                    <Text style={{ fontSize: 11.5, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={metaLine(item())}>{metaLine(item())}</Text>
+                    <Text style={{ fontSize: 11.5, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={metaLine(item())} />}>{metaLine(item())}</Text>
                   </View>
                   {rowActions(item())}
                 </Row>
@@ -997,7 +998,7 @@ export function ProfilesPage(p: PageProps) {
           <Each of={sourceOrder().map((id) => nonAggregateRows().find((r: any) => r.id === id)).filter(Boolean)} key={(item: any) => item.id}>{(item, idx) => <GroupRow gap={8} style={{ paddingHorizontal: 12, paddingVertical: 8, minHeight: 48 }}>
             <Toggle testID={`agg-source-${item().id}`} showLabel={false} label={item().name} checked={!!sources()[item().id]} onChange={(v) => sources.set({ ...sources(), [item().id]: v })} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={item().name}>{item().name}</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
               <If when={item().nodeCount > 0}><Text style={{ fontSize: 10.5, color: colors().faint }}>{tr(`${item().nodeCount} 节点`, `${item().nodeCount} proxies`)}</Text></If>
             </View>
             <View style={{ width: 132, flexShrink: 0 }}>

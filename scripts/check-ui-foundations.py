@@ -7,7 +7,8 @@ Two rules, both from the 2026-12 foundation consolidation:
    (sourced from internal/app/theme.go -> theme.json). Feature code and
    ui/foundation.ts resolve colors through colors()/foundation helpers.
 2. Feature code does not import nsh/base directly. It composes the
-   app-owned ui layers (desktop/ui.tsx, mobile/ui.tsx, ui/foundation.ts).
+   app-owned ui layers (desktop/ui.tsx, desktop/tooltip.tsx,
+   mobile/ui.tsx, ui/foundation.ts).
    Exceptions, each documented where it lives:
    - desktop/select.tsx: the desktop Select wrapper styles NSH's Select
      trigger/popup and forces popover presentation on Catalyst hosts.
@@ -34,6 +35,7 @@ BASE_ALLOWED = {
     "ui/foundation.ts",
     "ui/primitives.tsx",
     "desktop/ui.tsx",
+    "desktop/tooltip.tsx",
     "mobile/ui.tsx",
     "mobile/toast.ts",
     "desktop/select.tsx",

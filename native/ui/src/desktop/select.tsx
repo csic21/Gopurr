@@ -3,6 +3,7 @@ import { Select as NativeSelect } from 'nsh/base';
 import { colors } from '../theme';
 import { tr } from '../i18n';
 import { elevation, material } from './ui';
+import { TooltipBubble } from './tooltip';
 import chevron from '../../assets/icons/chevron-down.svg';
 import check from '../../assets/icons/check.svg';
 
@@ -27,7 +28,7 @@ export function Select(p: {
     accessibilityLabel={p.label}
     presentation="popover"
     placement={p.placement ?? 'bottom'}
-    cover={p.placement === 'top' ? false : null}
+    cover={false}
     align="end"
     offset={4}
     margin={12}
@@ -69,14 +70,14 @@ export function Select(p: {
       hoverStyle={{ backgroundColor: colors().hover, borderColor: open() ? colors().accent : colors().selectedBorder }}
       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
     >
-      <Text tooltip={p.items.find(i => i.value === p.value)?.title ?? p.value} style={{ fontSize: 12.5, color: colors().text, numberOfLines: 1, flexShrink: 1 }}>{p.items.find(i => i.value === p.value)?.title ?? p.value}</Text>
+      <Text tooltip={open() ? undefined : <TooltipBubble text={p.items.find(i => i.value === p.value)?.title ?? p.value} />} style={{ fontSize: 12.5, color: colors().text, numberOfLines: 1, flexShrink: 1 }}>{p.items.find(i => i.value === p.value)?.title ?? p.value}</Text>
       <Image src={chevron} style={{ width: 12, height: 12, tintColor: colors().muted }} />
     </View>}
     renderItem={(item) => <View
       testID={p.testID ? `${p.testID}-option-${item.value}` : undefined}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}
     >
-      <Text tooltip={item.title} class="flex-1 min-w-0 text-text group-selected:text-accent" style={{ fontSize: 12.5, numberOfLines: 1 }}>{item.title}</Text>
+      <Text tooltip={<TooltipBubble text={item.title} />} class="flex-1 min-w-0 text-text group-selected:text-accent" style={{ fontSize: 12.5, numberOfLines: 1 }}>{item.title}</Text>
       <View class="opacity-0 group-selected:opacity-100" style={{ width: 14, height: 14 }}>
         <Image src={check} style={{ width: 14, height: 14, tintColor: colors().accent }} />
       </View>

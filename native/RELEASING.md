@@ -118,6 +118,16 @@ The Release workflow builds three whole-app NSH archives:
 - `Gopurr-<version>-windows-x86_64.tar.gz` with one top-level `Gopurr/`.
 - `Gopurr-<version>-linux-x86_64.tar.gz` with one top-level `linux/`.
 
+Before signing the manifest, the publish job selects the previous published
+release for the same channel, downloads its three platform archives and passes
+them to `nsh update-manifest --previous`. NSH writes
+`Gopurr-<version>-<platform>.from-<previous>.patch` beside the manifest and
+records it under the platform's `deltas`. Apps built with NSH 0.11 download the
+matching patch, rebuild the new app from the installed files and verify it
+against the signed manifest; if the installed files differ or the patch fails,
+`nsh-updater` downloads the whole archive. Both paths still stage the update
+and swap it in on exit.
+
 In the publish job, the official pinned NSH CLI converts the existing 64-byte
 Go Ed25519 secret into a 32-byte NSH signing seed and runs
 `nsh update-manifest` once for all three archives. It writes the unified
@@ -131,7 +141,9 @@ https://github.com/csic21/Gopurr/releases/latest/download/latest.json.sig
 
 `scripts/verify-update` verifies the Ed25519 signature over NSH's
 `nsh-updater-manifest\0` framing, the expected app id/version, absolute
-tagged archive URLs, sizes and SHA-256 digests before publication.
+tagged archive and patch URLs, sizes and SHA-256 digests before publication.
+When all three previous archives were downloaded, the publish job also passes
+`-require-deltas` so a release cannot silently lose patch updates.
 
 On macOS and Windows the Rust NSH host enables the `updater` feature, exposes
 `nshUpdates`/`signedUpdates` to the shared desktop UI, handles
@@ -203,7 +215,8 @@ top-level `Gopurr/` layout. `TestWindowsNativeMigrationRoundtrip` installs the
 proxy traffic, login registration, silent launch and native UI.
 
 The publish job runs `scripts/verify-update` after generating `latest.json`
-and `latest.json.sig` with the official NSH CLI. No build job receives the
+and `latest.json.sig` with the official NSH CLI, including any delta patches.
+No build job receives the
 production private key; only the publish job's
 `GOPURR_UPDATER_PRIVATE_KEY` environment (preferring a secret of that name and
 falling back to the historical, non-exportable `MYGO_UPDATER_PRIVATE_KEY` GitHub secret) is used

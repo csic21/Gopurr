@@ -3,6 +3,7 @@ import { colorScheme, effect, Image, List, Scroll, signal, Text, View, windowSiz
 import type { PageProps } from './types';
 import { Action, Empty, Feedback, Field, Group, GroupRow, Heading, Icon, Label, Modal, Row, SearchField, StatusDot, Tabs, Toggle, elevation, fmtTime, tint, RADIUS } from './ui';
 import { Select } from './select';
+import { TooltipBubble } from './tooltip';
 import { colors } from '../theme';
 import { watchDesktopDraft } from './drafts';
 import { nativeCall } from './client';
@@ -118,8 +119,8 @@ export function MeshPage(p:PageProps){
               <Text style={{flexShrink:1,minWidth:0,fontSize:11.5,fontWeight:"600",letterSpacing:0.1,color:statusColor(),numberOfLines:1,textOverflow:"ellipsis"}}>{statusText()}</Text>
             </View>
             <Row gap={8} style={{minWidth:0,alignItems:"baseline"}}>
-              <If when={!!identity()}><Text tooltip={identity()} style={{fontSize:compact()?14:15,fontWeight:"600",letterSpacing:-0.2,color:colors().text,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0}}>{identity()}</Text></If>
-              <Text tooltip={identityMeta()} style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0,fontVariant:"tabular-nums"}}>{identityMeta()}</Text>
+              <If when={!!identity()}><Text tooltip={<TooltipBubble text={identity()} />} style={{fontSize:compact()?14:15,fontWeight:"600",letterSpacing:-0.2,color:colors().text,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0}}>{identity()}</Text></If>
+              <Text tooltip={<TooltipBubble text={identityMeta()} />} style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0,fontVariant:"tabular-nums"}}>{identityMeta()}</Text>
             </Row>
           </View>
           <Row gap={6} style={{flexShrink:0}}>

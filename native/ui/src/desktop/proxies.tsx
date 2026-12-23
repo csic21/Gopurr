@@ -12,6 +12,7 @@ import {
 import { SaveBar } from "./settings";
 import { watchDesktopDraft } from "./drafts";
 import { createDelayQueue } from "../shared/delay-queue";
+import { TooltipBubble } from "./tooltip";
 import {
   extractNodeForm, isBuiltinNode, mergeDiff, runConcurrentPool,
   type StructuredNodeForm,
@@ -901,13 +902,13 @@ export function ProxiesPage(p: PageProps) {
         <Icon name={isSelected() ? "check" : "circle"} size={16} color={isSelected() ? colors().accent : colors().faint} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Row gap={6} style={{ minWidth: 0 }}>
-            <Text style={{ fontSize: 13, fontWeight: isSelected() ? "600" : "500", color: isSelected() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={name()}>{name()}</Text>
+            <Text style={{ fontSize: 13, fontWeight: isSelected() ? "600" : "500", color: isSelected() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={name()} />}>{name()}</Text>
             <If when={isLocal()}><Tag text={tr("自建", "Local")} tone="accent" /></If>
             <If when={isEdited()}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
             <If when={isMissing()}><Tag text={tr("原节点已下线", "Source missing")} tone="danger" /></If>
             <If when={isProvider()}><Tag text={tr("只读", "Read-only")} tone="muted" /></If>
           </Row>
-          <Text style={{ fontSize: 11, color: isSelected() ? colors().muted : colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={subText()}>{subText()}</Text>
+          <Text style={{ fontSize: 11, color: isSelected() ? colors().muted : colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={subText()} />}>{subText()}</Text>
         </View>
         <View style={{ width: 68, alignItems: "flex-end", flexShrink: 0 }}><DelayTag item={live()} /></View>
       </PressableRow>
@@ -1097,8 +1098,8 @@ export function ProxiesPage(p: PageProps) {
                       style={{ flex: 1, minWidth: 0, paddingLeft: 11, paddingRight: 4, paddingVertical: 7, minHeight: 50, justifyContent: "center", backgroundColor: "transparent" }}
                       focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
                       <View style={{ gap: 2, minWidth: 0 }}>
-                        <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={group().name}>{group().name}</Text>
-                        <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={group().now || groupTypeLabel(group().type ?? "")}>
+                        <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={group().name} />}>{group().name}</Text>
+                        <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={group().now || groupTypeLabel(group().type ?? "")} />}>
                           {group().now ? `${group().now}` : `${groupTypeLabel(group().type ?? "")}`}
                         </Text>
                         <Text style={{ fontSize: 10, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>
@@ -1161,8 +1162,8 @@ export function ProxiesPage(p: PageProps) {
           {/* Standard pane header when rail is visible */}
           <If when={!collapseRailToSelect()}>
             <View style={{ gap: 2, paddingHorizontal: 2, minWidth: 0 }}>
-              <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={paneTitle()}>{paneTitle()}</Text>
-              <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={paneCaption()}>{paneCaption()}</Text>
+              <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={paneTitle()} />}>{paneTitle()}</Text>
+              <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={paneCaption()} />}>{paneCaption()}</Text>
             </View>
           </If>
 
