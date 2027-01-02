@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.159
+
+- **单节点导出（桌面端与移动端）**：Go 核心 `internal/profile/export_node.go` 支持 12 种常见代理协议标准分享链接（VLESS / VMess / Trojan / SS / SSR / Hysteria2 / Hysteria / TUIC / WireGuard / SOCKS5 / HTTP(S) / AnyTLS）与无损 Clash/mihomo YAML（含本地修改、自建节点与带前缀的缓存外部节点集）；新增 `desktop.proxies.exportNode` 与 `proxies.exportNode` RPC；桌面端在代理行 `⋮` 菜单与检查器提供单节点导出弹窗（窄窗不嵌套双层弹窗），移动端在单节点操作表与宽屏详情栏提供导出面板，均支持一键复制与保存 `.yaml` 文件；同时修复移动端 `YamlEditor` `readonly` 透传。
+- **清理退役的旧版 Go 桌面 UI**：移除 `internal/appui` 与 `internal/app` 中退役的旧版 Go 桌面界面视图、旧控件状态及废弃 UI 测试（净减约 15,468 行），保留全部现行后端逻辑、实时测试、图标资源与 `internal/app/theme.go` 单一色板数据源。
+
 ## 0.6.158
 
 - **Windows 极简启动器与分离启动**：新增纯标准库 `cmd/gopurr-launcher` 作为 `Gopurr.exe`（及兼容硬链接 `gopurr-desktop.exe`），交互启动经 `cmd.Start()` 拉起 `GopurrUI.exe` 后立即退出（`standalone_windows.go` 同步改为 `cmd.Start()`），不再常驻额外的完整 Go/mihomo 进程；命令行与 `--native-quit` 转发至唯一的完整后端 `nsh/assets/gopurr-desktop.exe`，更新包体积显著缩小，安装器快捷方式与 `DisplayIcon` 改为指向 `Gopurr.ico`。
