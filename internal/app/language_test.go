@@ -11,11 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	ui "gopurr/internal/appui"
-
-	"gopurr/internal/patch"
-	"gopurr/internal/profile"
 )
 
 func TestLanguagePreferences(t *testing.T) {
@@ -148,86 +143,6 @@ func TestLanguageMatching(t *testing.T) {
 	}
 }
 
-func TestLanguageSwitchesImmediatelyAndPreservesData(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a, _ := newSettingsTestApp(t, nil)
-	a.booted, a.ticking, a.page = true, true, "settings"
-	preferred := []string{"zh-CN"}
-	SetLocaleFunc(func() string {
-		if override := a.Prefs().NativeLanguage(); override != "" {
-			return override
-		}
-		if matched := MatchLanguage(preferred); matched != "" {
-			return matched
-		}
-		return LanguageEnglish
-	})
-	t.Cleanup(func() { SetLocaleFunc(func() string { return LanguageChinese }) })
-	tr := ui.NewTester(a.View, 840, 560)
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 88})
-	tr.Frame()
-	for _, step := range []struct{ label, value, title string }{
-		{"English", LanguageEnglish, "Appearance"},
-		{"简体中文", LanguageChinese, "外观"},
-		{"跟随系统", LanguageSystem, "外观"},
-	} {
-		// The System choice is scoped by the language control; Theme has its own.
-		if step.value == LanguageSystem {
-			r, ok := tr.Find("界面语言")
-			if !ok {
-				t.Fatal("language selector missing")
-			}
-			tr.ClickAt(r.X+15, r.Y+r.H/2)
-		} else if err := tr.Click(step.label); err != nil {
-			t.Fatal(err)
-		}
-		tr.Frame()
-		if a.Prefs().Language != step.value {
-			t.Fatalf("click %q did not save language: %+v", step.label, a.Prefs())
-		}
-		if _, ok := tr.Find(step.title); !ok {
-			t.Fatalf("%q not translated immediately", step.title)
-		}
-	}
-	preferred = []string{"ja-JP"}
-	tr.Frame()
-	if _, ok := tr.Find("Appearance"); !ok {
-		t.Fatal("unsupported system language did not fall back to English")
-	}
-	preferred = []string{"zh-CN"}
-	tr.Frame()
-	if _, ok := tr.Find("外观"); !ok {
-		t.Fatal("did not follow system language change")
-	}
-	// Controller values are canonical, even if identical to translated words.
-	a.proxySort = "名称排序"
-	a.settingsReady = false
-	if err := a.changePrefs(func(p *Prefs) { p.Language = LanguageEnglish }); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if a.proxySort != "名称排序" {
-		t.Fatal("language changed the proxy sort value")
-	}
-	if translate(LanguageEnglish, "用户节点 上海") != "用户节点 上海" {
-		t.Fatal("user data translated")
-	}
-	menu := a.trayItems(false, nil, func() {})
-	if findTrayItem(t, menu, "show-window").Label != "Show Window" {
-		t.Fatal("tray did not follow language")
-	}
-}
-
-func TestLanguageSaveFailureKeepsSelection(t *testing.T) {
-	a := &App{prefs: defaultPrefs(), prefsPath: t.TempDir()}
-	a.initSettings()
-	a.languageIdx = languageIndex(LanguageEnglish)
-	a.reconcileSettings()
-	if a.Prefs().Language != LanguageSystem || a.languageIdx != 0 || a.generalSettingsError == "" {
-		t.Fatal("failed save changed language")
-	}
-}
-
 func TestTranslationCatalogCoverage(t *testing.T) {
 	// Every literal marked for translation must have an English fallback, and
 	// printf arguments must retain their types and order in each translation.
@@ -283,63 +198,3 @@ func TestTranslationCatalogCoverage(t *testing.T) {
 	}
 }
 
-func TestEnglishValidationAndLocalizedSelect(t *testing.T) {
-	SetLocaleFunc(func() string { return LanguageEnglish })
-	t.Cleanup(func() { SetLocaleFunc(func() string { return LanguageChinese }) })
-	if err := (patch.DNSSettings{}).Validate(); err == nil || err.Error() != "DNS mode must be fake-ip or redir-host" {
-		t.Fatalf("DNS validation was not localized: %v", err)
-	}
-	if err := profile.ValidateSettings(profile.Profile{}); err == nil || err.Error() != "Enter a profile name" {
-		t.Fatalf("profile validation was not localized: %v", err)
-	}
-	value := "订阅顺序"
-	values := []string{"订阅顺序", "延迟优先", "名称排序"}
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	return
-	tr := ui.NewTester(func(c *ui.Context) {
-		localizedSelect(c, &value, values, translated(values)).Width(180)
-	}, 400, 300)
-	tr.Frame()
-	if err := tr.Click("Profile Order"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if err := tr.Click("Latency"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if value != "延迟优先" {
-		t.Fatalf("localized selection did not keep canonical value: %q", value)
-	}
-	SetLocaleFunc(func() string { return LanguageChinese })
-	tr.Frame()
-	if _, ok := tr.Find("延迟优先"); !ok {
-		t.Fatal("selected label did not follow language")
-	}
-}
-
-func TestEnglishTopNavigationFitsWindowsTitleBar(t *testing.T) {
-	a, _ := newSettingsTestApp(t, nil)
-	a.booted, a.ticking = true, true
-	p := a.Prefs()
-	p.SidebarCollapsed = true
-	if err := a.UpdatePrefs(p); err != nil {
-		t.Fatal(err)
-	}
-	SetLocaleFunc(func() string { return LanguageEnglish })
-	t.Cleanup(func() { SetLocaleFunc(func() string { return LanguageChinese }) })
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	return
-	tr := ui.NewTester(a.View, 840, 560)
-	tr.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Right: 138})
-	tr.Frame()
-	var end float32
-	for _, item := range navItems {
-		r, ok := tr.Find(translate(LanguageEnglish, item.label))
-		if !ok || r.Y > 38 || r.X < end || r.X+r.W > 840-138 {
-			t.Fatalf("toolbar %s missing, overlapping or clipped: %+v", item.id, r)
-		}
-		end = r.X + r.W
-	}
-}

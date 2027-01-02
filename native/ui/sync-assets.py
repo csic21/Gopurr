@@ -62,7 +62,7 @@ for name in ("light", "dark"):
     match = re.search(rf"var {name}Palette = palette\{{(.*?)\n\}}", SOURCE, re.S)
     if not match:
         raise SystemExit(f"Missing {name}Palette in internal/app/theme.go")
-    values = dict(re.findall(r'(\w+):\s+ui\.Hex\("(#[0-9a-fA-F]{6})"\)', match[1]))
+    values = dict(re.findall(r'(\w+):\s+"(#[0-9a-fA-F]{6})"', match[1]))
     missing = FIELDS.keys() - values.keys()
     if missing:
         raise SystemExit(f"Unrecognized {name} palette fields: {sorted(missing)}")

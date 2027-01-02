@@ -16,6 +16,29 @@ import (
 	"gopurr/internal/profile"
 )
 
+const proxyEditorSource = `proxies:
+  - {name: One, type: ss, server: one.example.com, port: 443, cipher: aes-128-gcm, password: initial-secret}
+  - {name: Two, type: trojan, server: two.example.com, port: 8443, password: token}
+proxy-groups:
+  - {name: Choice, type: select, proxies: [One, Two, DIRECT]}
+rules: ["MATCH,Choice"]
+`
+
+func proxyEditorTestApp(t *testing.T) (*App, string, string) {
+	t.Helper()
+	a := subscriptionTestApp(t)
+	a.booted, a.ticking = true, true
+	path := filepath.Join(a.dir, "source.yaml")
+	if err := os.WriteFile(path, []byte(proxyEditorSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.store.AddFile(path, "Editor source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, p.ID, path
+}
+
 func nativeDispatchFixture(t *testing.T) {
 	t.Helper()
 	previous := runOnMain
@@ -324,8 +347,8 @@ func TestNativeImportLinkStagesOnlyValidatedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payload["name"] != "Example" || a.page != "subs" || a.showAddSub || a.subURL != "" {
-		t.Fatal("legacy dialog or download state was touched")
+	if payload["name"] != "Example" || a.page != "subs" {
+		t.Fatal("unexpected import payload or page")
 	}
 	if _, err := a.NativeImportURL("gopurr://install-config?url=file%3A%2F%2F%2Fetc%2Fpasswd"); err == nil {
 		t.Fatal("invalid source accepted")

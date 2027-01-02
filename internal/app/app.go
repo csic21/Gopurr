@@ -9,7 +9,6 @@ import (
 	"math"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,8 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	ui "gopurr/internal/appui"
-	"gopurr/internal/appui/chart"
 	"gopurr/internal/clipboard"
 	"gopurr/internal/core"
 	"gopurr/internal/kernel"
@@ -27,7 +24,6 @@ import (
 	"gopurr/internal/profile"
 	"gopurr/internal/securefs"
 	"gopurr/internal/service"
-	"gopurr/internal/shell"
 	"gopurr/internal/sysproxy"
 )
 
@@ -41,43 +37,32 @@ type sample struct {
 }
 
 type navItem struct {
-	id    string
-	label string
-	icon  func() *ui.SVG
+	id string
 }
 
 var navItems = []navItem{
-	{"overview", "概览", lazyIcon(&iconOverview)},
-	{"subs", "订阅", lazyIcon(&iconSubs)},
-	{"proxies", "代理", lazyIcon(&iconProxies)},
-	{"conns", "连接", lazyIcon(&iconConns)},
-	{"mesh", "组网", lazyIcon(&iconNetwork)},
-	{"rules", "规则", lazyIcon(&iconRules)},
-	{"logs", "日志", lazyIcon(&iconLogs)},
-	{"settings", "设置", lazyIcon(&iconSettings)},
+	{"overview"},
+	{"subs"},
+	{"proxies"},
+	{"conns"},
+	{"mesh"},
+	{"rules"},
+	{"logs"},
+	{"settings"},
 }
 
-// App is the whole UI state. Every field is read on the UI goroutine and
-// written on it or under mu by the sampler.
+// App is the desktop backend state. Every field is read on the main goroutine
+// and written on it or under mu by the sampler.
 type App struct {
-	windowClose     windowCloseState
 	shutdown        shutdownState
 	shutdownPending atomic.Bool
 	proxyState
-	overviewState
 	settingsState
-	extensionState
-	applicationRulesState
 	featureState
-	subscriptionEditState
-	connectionState
 	backupState
 	meshState
 	diagnosticState
 	shortcutState
-	aggregationState
-	proxyEditorState
-	overrideLibraryState
 
 	mu   sync.Mutex
 	hist []sample
@@ -86,7 +71,6 @@ type App struct {
 	initErr    string
 	page       string
 	nativeShow bool
-	proxyQuery string
 	modeToken  string
 	modePick   string
 	cfgPath    string
@@ -118,9 +102,6 @@ type App struct {
 	overrideInFlight atomic.Int32
 	tunInFlight      atomic.Int32
 
-	confirmInstall   bool
-	confirmUninstall bool
-
 	pmu             sync.Mutex
 	prefs           Prefs
 	prefsPath       string
@@ -128,28 +109,8 @@ type App struct {
 	applyAutoLaunch func(bool) error
 	subAttempts     map[string]time.Time
 
-	lightOn       bool
-	lightDelayIdx int
-	autoIdx       int
-	lanOn         bool
-	ipv6On        bool
-
-	ruleQuery    string
-	ruleAdapter  string
-	ruleList     ui.ListState
-	ruleIdentity string
-
-	logLevelIdx int
-	logPaused   bool
-	logFrozen   []core.LogLine
-	logScroll   ui.ScrollState
-	logQuery    string
-
-	showRaw     bool
-	rawDraft    string
-	rawReadOnly bool
-	rawPreview  bool
-	rawError    string
+	lanOn  bool
+	ipv6On bool
 
 	store    *profile.Store
 	ov       patch.Overrides
@@ -169,23 +130,12 @@ type App struct {
 	sysResumeSwitch bool
 	tunOn           bool
 
-	deleteSubID   string
-	deleteSubName string
-	showDeleteSub bool
-
-	subURL        string
-	subName       string
-	showAddSub    bool
-	subAddPending bool
-
 	dir string
 	k   *kernel.Kernel
 	mgr *kernel.Manager
 
 	tunErr string
 
-	smu          sync.Mutex
-	svc          ui.Services
 	bgCtx        context.Context
 	stopBg       context.CancelFunc
 	ticking      bool
@@ -259,10 +209,6 @@ func New() *App {
 	if dir != "" {
 		a.prefsPath = prefsPathFor(dir)
 		a.loadPrefs()
-		a.lightDelayIdx = delayIndexOf(a.prefs.LightDelay)
-		a.lightOn = a.prefs.LightMode
-		a.autoIdx = autoUpdateIndex(a.prefs.AutoUpdateHours)
-		a.ruleAdapter = allAdapters
 		a.ovPath = filepath.Join(dir, "overrides.json")
 		a.prevPath = filepath.Join(dir, "sysproxy.json")
 		a.remotePath = filepath.Join(dir, "remote.json")
@@ -424,47 +370,6 @@ func (a *App) configBytesFor(overrides patch.Overrides) ([]byte, error) {
 		return nil, errors.New(tr("没有可用的配置"))
 	}
 	return patch.ApplyLayers(raw, overrides, local)
-}
-
-// View is the window's root.
-func (a *App) View(c *ui.Context) {
-	ensureUIIcons()
-	if a.page == "settings" {
-		a.reconcileSettings()
-	}
-	c.SetTheme(theme(appearanceDark(a.Prefs().Appearance, c.Theme().Dark)))
-	if c.Preferences().ReduceMotion {
-		c.DisableAnimations()
-	}
-	// Keep the overlay layer alive for inert dialog exit copies.
-	ui.Overlay(c, func() {})
-	pal := paletteFor(c)
-	if a.initErr != "" {
-		ui.Column(c).Fill().Background(pal.Bg).Padding(32).Justify(ui.Center).Gap(8).
-			Children(func() {
-				ui.Text(c, tr("无法启动内核客户端")).FontSize(16).Bold().TextColor(pal.Text)
-				ui.Text(c, a.initErr).FontSize(11).TextColor(pal.Danger)
-				ui.Text(c, tr("检查数据目录是否可写，或用 GOPURR_HOME 指定一个可写目录。")).
-					FontSize(11.5).TextColor(pal.Muted)
-			})
-		return
-	}
-
-	a.setServices(c.Services())
-	a.StartBackground()
-
-	a.windowChrome(c)
-	a.feedbackDialog(c)
-	if a.shutdownPending.Load() || a.shutdown.err != "" {
-		a.shutdownModal(c)
-	} else {
-		a.restoreDialog(c)
-		a.shortcutDialog(c)
-		a.aggregationDialog(c)
-		a.proxyEditorDialog(c)
-		a.overrideLibraryDialog(c)
-		a.windowCloseDialog(c)
-	}
 }
 
 func (a *App) backgroundContext() context.Context {
@@ -656,243 +561,6 @@ func (a *App) snapshot() (core.Sample, []sample) {
 	return a.last, out
 }
 
-// ---------- chrome ----------
-
-func (a *App) sidebar(c *ui.Context, progress float32, moving bool) {
-	pal := paletteFor(c)
-	ui.Column(c).Width(sidebarWidth).Shrink(0).FillHeight().Background(pal.Side).
-		Translate(-sidebarWidth*progress, 0).
-		BorderWidth(0, 1, 0, 0).BorderColor(pal.Border).Children(func() {
-		brand := ui.Row(c).Padding(16, 20).AlignItems(ui.Center).Gap(8)
-		if moving {
-			brand.Opacity(0)
-		}
-		brand.Children(func() {
-			ui.Image(c, loadBrandLogo()).Size(32, 32).Label(tr("Gopurr 蜷睡猫标记"))
-			ui.Text(c, "Gopurr").FontSize(16).FontWeight(600).TextColor(pal.Text)
-		})
-
-		nav := softSidebar(c, &a.page)
-		if moving {
-			nav.Opacity(0)
-		}
-
-		ui.Spacer(c)
-
-		ui.Column(c).FillWidth().Padding(16).Opacity(1 - progress).Children(func() {
-			ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Gap(6).Children(func() {
-				running := a.k.RunningCached()
-				busy := a.kernelBusyState()
-				ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-					dot := pal.Faint
-					if running {
-						dot = pal.Success
-					}
-					ui.Box(c).Size(6, 6).Radius(3).Background(dot)
-					label := tr("内核已停止")
-					switch {
-					case busy:
-						label = tr("正在启动…")
-					case running:
-						label = tr("内核运行中")
-					}
-					ui.Text(c, label).FontSize(11.5).TextColor(pal.Muted)
-				})
-				proxies, rules, _ := a.k.Counts()
-				ui.Text(c, fmt.Sprintf(tr("%d 代理 · %d 规则"), proxies, rules)).
-					FontSize(11).TextColor(pal.Faint)
-			})
-		})
-	})
-}
-
-func (a *App) main(c *ui.Context) {
-	a.updateFeedback(c)
-	paddingY := float32(20)
-	if _, height := c.Size(); height < 660 {
-		paddingY = 16
-	}
-	ui.Column(c).Grow(1).FillHeight().MinWidth(0).
-		PaddingX(20).PaddingY(paddingY).
-		Children(func() {
-			// Only the arriving page moves; the previous page's controls and
-			// polling leave immediately, so rapid navigation stays responsive.
-			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(12).Key(a.page).
-				Transition(pageMotion()).
-				Children(func() {
-
-					a.pageBody(c)
-				})
-		})
-}
-
-func (a *App) pageBody(c *ui.Context) {
-	switch a.page {
-	case "proxies":
-		a.proxiesPage(c)
-	case "conns":
-		a.connsPage(c)
-	case "mesh":
-		a.meshPage(c)
-	case "subs":
-		a.subsPage(c)
-	case "rules":
-		a.rulesPage(c)
-	case "logs":
-		a.logsPage(c)
-	case "settings":
-		a.settingsPage(c)
-	default:
-		a.overviewPage(c)
-	}
-	if a.showDeleteSub {
-		idx := softAlertDialog(c, &a.showDeleteSub, tr("删除订阅？"),
-			tr("将从本机移除「")+a.deleteSubName+tr("」。如果正在使用此订阅，请先启用其他配置。"), tr("取消"), tr("删除"))
-		if idx == 1 {
-			a.removeSubscription(a.deleteSubID)
-		}
-	}
-}
-
-func (a *App) pageHeader(c *ui.Context, title, subtitle string, trailing func()) {
-	a.updateFeedback(c)
-	pal := paletteFor(c)
-	color := pal.Faint
-	if a.notice != "" {
-		subtitle = a.notice
-		color = pal.Muted
-		if a.feedback.kind == noticeSuccess {
-			color = pal.Success
-		}
-		if a.feedback.kind == noticeError {
-			color = pal.Danger
-		}
-	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, title).FontSize(22).FontWeight(650).TextColor(pal.Text)
-				if a.notice != "" {
-					ui.Spacer(c)
-					if a.feedback.kind == noticeSuccess {
-						softButton(c, tr("关闭提示")).OnClick(func() { a.notice = "" })
-					} else {
-						softButton(c, tr("提示详情")).OnClick(func() { a.feedback.showDetails = true })
-					}
-				}
-			})
-			if subtitle != "" {
-				line := ui.Text(c, subtitle).FillWidth().SingleLine().Ellipsis("…").Tooltip(subtitle).FontSize(12).TextColor(color)
-				if a.notice != "" {
-					line.Role(ui.RoleStatus)
-				}
-			}
-		})
-		if trailing != nil {
-			trailing()
-		}
-	})
-}
-
-func (a *App) kernelButton(c *ui.Context, running bool) {
-	pal := paletteFor(c)
-	if a.kernelBusyState() {
-		softPrimaryButton(c, tr("正在启动…")).Disabled(true)
-		return
-	}
-	if running {
-		pill(c, tr("运行中"), pal.Success, pal.Success.Alpha(0.10))
-		return
-	}
-	softPrimaryButton(c, tr("启动内核")).OnClick(a.toggle)
-}
-
-// ---------- overview ----------
-
-func trafficPeak(hist []sample) int64 {
-	var peak int64
-	for _, s := range hist {
-		if v := s.down + s.up; v > peak {
-			peak = v
-		}
-	}
-	return peak
-}
-
-func (a *App) chart(c *ui.Context, hist []sample) {
-	pal := paletteFor(c)
-	// All four network controls fit above the fold, including the minimum size.
-	height := float32(76)
-	if _, windowHeight := c.Size(); windowHeight < 660 {
-		height = 48
-	}
-
-	if len(hist) < 2 {
-		ui.Column(c).FillWidth().Height(height).AlignItems(ui.Center).Justify(ui.Center).
-			Children(func() {
-				ui.Text(c, tr("等待流量采样…")).FontSize(12).TextColor(pal.Faint)
-			})
-		return
-	}
-
-	scale := max(trafficPeak(hist), 48*1024)
-
-	n := len(hist)
-	xs := make([]float32, n)
-	down := make([]float32, n)
-	up := make([]float32, n)
-	zero := make([]float32, n)
-	graph := ui.Column(c).FillWidth().Height(height).Key("traffic-history").Label(tr("上下行流量趋势"))
-	for i, s := range hist {
-		xs[i] = float32(i) / float32(n-1)
-		down[i] = graph.AnimateTo(2*i, float32(s.down)/float32(scale), gentleData)
-		up[i] = graph.AnimateTo(2*i+1, float32(s.up)/float32(scale), gentleData)
-	}
-
-	graph.Draw(func(p *ui.Painter, r ui.Rect) {
-		// Leave room for the latest sample's halo at every edge. All effects
-		// stay inside the chart and use the same interpolated, real samples.
-		plot := ui.Rect{X: r.X + 10, Y: r.Y + 8, W: r.W - 20, H: r.H - 16}
-		p.Clip(r, 0, func() {
-			for i := 0; i <= 2; i++ {
-				y := plot.Y + plot.H*float32(i)/2
-				p.Line(plot.X, y, plot.X+plot.W, y, 1, pal.Grid.Alpha(0.6))
-			}
-			for _, series := range []struct {
-				values []float32
-				color  ui.Color
-			}{{down, pal.Down}, {up, pal.Up}} {
-				values, color := series.values, series.color
-				active := false
-				for _, value := range values {
-					if value > 0 {
-						active = true
-						break
-					}
-				}
-				if !active {
-					continue
-				}
-				area := chart.Area(plot, xs, zero, values, chart.CurveMonotone)
-				p.FillPathGradient(area, ui.LinearGradient{From: color.Alpha(0.24), To: color.Alpha(0.01), Angle: 180})
-				line := chart.Line(plot, xs, values, chart.CurveMonotone)
-				p.StrokePath(line, 8, color.Alpha(0.04))
-				p.StrokePath(line, 4, color.Alpha(0.10))
-				p.StrokePathGradient(line, 1.8, ui.LinearGradient{From: color.Alpha(0.45), To: color, Angle: 90})
-				if value := values[n-1]; value > 0 {
-					dot := ui.Rect{X: plot.X + plot.W - 2.5, Y: chart.Y(plot, value) - 2.5, W: 5, H: 5}
-					p.Shadow(dot, 2.5, 0, 0, 8, 2, color.Alpha(0.28))
-					p.Fill(dot, color, 2.5)
-					p.Fill(ui.Rect{X: dot.X + 1.5, Y: dot.Y + 1.5, W: 2, H: 2}, pal.Surface, 1)
-				}
-			}
-		})
-	})
-
-}
-
-// ---------- connections ----------
-
 // ---------- settings ----------
 
 func (a *App) configSource() string {
@@ -900,95 +568,6 @@ func (a *App) configSource() string {
 		return tr("当前由订阅生成")
 	}
 	return tr("当前使用本地配置")
-}
-
-func (a *App) revealDataDir() {
-	command := "open"
-	if runtime.GOOS == "windows" {
-		command = "explorer.exe"
-	}
-	if runtime.GOOS == "linux" {
-		command = "xdg-open"
-	}
-	if err := exec.Command(command, a.dir).Start(); err != nil {
-		a.errorNotice(tr("打开文件夹失败: ") + err.Error())
-	}
-}
-
-func (a *App) openRawConfig() {
-	a.rawPreview = false
-	a.showRaw = true
-	a.rawError = ""
-	a.rawReadOnly = a.store != nil && a.store.ActiveID() != ""
-	if a.rawReadOnly {
-		if b, err := os.ReadFile(a.mgr.ConfigPath()); err == nil {
-			a.rawDraft = string(b)
-		} else {
-			b, err := a.configBytes()
-			a.rawDraft = string(b)
-			if err != nil {
-				a.rawError = err.Error()
-			}
-		}
-		return
-	}
-	a.rawDraft = a.cfgText
-}
-
-func (a *App) rawConfigModal(c *ui.Context) {
-	pal := paletteFor(c)
-	if !a.showRaw {
-		return
-	}
-	width, height := c.Size()
-	editorHeight := min(float32(360), height-240)
-
-	softModal(c, "raw-config", &a.showRaw, func() {
-		ui.Column(c).Width(min(float32(760), width-80)).Padding(20).Gap(12).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				title := tr("运行配置")
-				if a.rawPreview {
-					title = tr("最终配置预览")
-				}
-				ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(pal.Text)
-				ui.Spacer(c)
-				if a.rawReadOnly {
-					label := tr("只读 · 由订阅生成")
-					if a.rawPreview {
-						label = tr("只读 · 包含草稿")
-					}
-					pill(c, label, pal.Muted, pal.Muted.Alpha(0.10))
-				}
-			})
-
-			hint := tr("本地配置可直接编辑；保存到本机并热重载内核。")
-			if a.rawReadOnly {
-				hint = tr("由订阅与覆写生成；需要修改时，前往「规则」添加额外规则或 YAML 覆写。")
-			}
-			if a.rawPreview {
-				hint = tr("按所选范围合并当前草稿；预览不会保存或应用配置。")
-			}
-			ui.Text(c, hint).FontSize(11).TextColor(pal.Faint)
-
-			ui.TextArea(c, &a.rawDraft).FillWidth().Height(editorHeight).Font("monospace").FontSize(12).
-				ReadOnly(a.rawReadOnly).Label(tr("运行配置内容"))
-			if a.rawError != "" {
-				ui.Text(c, a.rawError).FillWidth().FontSize(11).TextColor(pal.Danger)
-			}
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				softButton(c, tr("复制")).OnClick(func() {
-					a.services().WriteClipboard(a.rawDraft)
-					a.successNotice(tr("配置已复制"))
-				})
-				ui.Spacer(c)
-				softButton(c, tr("关闭")).OnClick(func() { a.showRaw = false })
-				if !a.rawReadOnly {
-					softPrimaryButton(c, tr("保存并应用")).OnClick(a.saveLocalConfig)
-				}
-			})
-		})
-	})
 }
 
 // Toggle starts or stops the kernel; the tray calls it too.
@@ -1560,8 +1139,8 @@ func (a *App) subState() (busy bool, errText string) {
 	return a.subBusy, a.subErr
 }
 
-func (a *App) addSubscription() {
-	url := strings.TrimSpace(a.subURL)
+func (a *App) addSubscription(rawURL, rawName string) {
+	url := strings.TrimSpace(rawURL)
 	if url == "" {
 		a.setSubErr(tr("先填订阅链接"))
 		return
@@ -1580,7 +1159,7 @@ func (a *App) addSubscription() {
 	a.bmu.Unlock()
 	a.setSubErr("")
 
-	name := strings.TrimSpace(a.subName)
+	name := strings.TrimSpace(rawName)
 	go func() {
 		_, err := a.importManagedProfile(func(accept func(profile.Profile, []byte) error) (profile.Profile, error) {
 			return a.store.AddChecked(url, name, accept)
@@ -1592,9 +1171,6 @@ func (a *App) addSubscription() {
 				a.subErr = err.Error()
 			}
 			a.bmu.Unlock()
-			if err == nil {
-				a.subURL, a.subName = "", ""
-			}
 			a.invalidate()
 		})
 	}()
@@ -1698,20 +1274,6 @@ func delayLabel(d uint16) string {
 		return tr("超时")
 	}
 	return fmt.Sprintf("%dms", d)
-}
-
-func delayColor(c *ui.Context, d uint16) ui.Color {
-	pal := paletteFor(c)
-	switch {
-	case d == 0:
-		return pal.Danger
-	case d < 200:
-		return pal.Down
-	case d < 500:
-		return pal.Warn
-	default:
-		return pal.Danger
-	}
 }
 
 func (a *App) statusLine() string {
@@ -1910,52 +1472,7 @@ func (a *App) autoUpdateDesc() string {
 	return fmt.Sprintf(tr("每 %d 小时刷新一次，更新后自动重载内核 · %s"), p.AutoUpdateHours, last)
 }
 
-// importLocalFile asks for a file and adds it as a profile.
-func (a *App) importLocalFile() {
-	go func() {
-		path, err := shell.ChooseFile(false, "", []string{"yaml", "yml"})
-		if err != nil || path == "" {
-			return
-		}
-		paths := []string{path}
-		if a.store == nil {
-			a.setSubErr(tr("订阅目录不可用"))
-			return
-		}
-		if !a.beginProfileWork() {
-			a.setSubErr(tr("订阅正在更新，请稍后重试"))
-			a.invalidate()
-			return
-		}
-		defer func() { a.endProfileWork(); a.invalidate() }()
-		var lastErr string
-		for _, path := range paths {
-			if _, err := a.importManagedProfile(func(accept func(profile.Profile, []byte) error) (profile.Profile, error) {
-				return a.store.AddFileChecked(path, "", accept)
-			}); err != nil {
-				lastErr = err.Error()
-			}
-		}
-		a.setSubErr(lastErr)
-		a.invalidate()
-	}()
-}
-
-// services and invalidate give goroutines a race-free handle on the frame's
-// window services, which View replaces on every build.
-func (a *App) setServices(s ui.Services) {
-	a.smu.Lock()
-	a.svc = s
-	a.smu.Unlock()
-}
-
-func (a *App) services() ui.Services {
-	a.smu.Lock()
-	defer a.smu.Unlock()
-	return a.svc
-}
-
-func (a *App) invalidate() { a.services().Invalidate() }
+func (a *App) invalidate() {}
 
 func (a *App) runtimeOverrides() patch.Overrides {
 	ov := a.ov

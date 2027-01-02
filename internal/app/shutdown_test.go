@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	ui "gopurr/internal/appui"
 	"gopurr/internal/sysproxy"
 )
 
@@ -63,21 +61,6 @@ func TestShutdownCloseFailureCommitsSuccessfulRestore(t *testing.T) {
 	fail = false
 	if err := a.Shutdown(); err != nil || restores != 1 || !a.ShutdownReady() || a.shutdown.err != "" {
 		t.Fatal("close retry repeated a completed restore or retained its error")
-	}
-}
-
-func TestDismissRestartFailureClearsRelaunchIntent(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a, _ := newSettingsTestApp(t, nil)
-	a.booted, a.ticking = true, true
-	a.shutdown.relaunch, a.shutdown.err = true, "恢复失败"
-	tr := ui.NewTester(a.View, 840, 560)
-	tr.Frame()
-	if err := tr.Click("返回应用"); err != nil {
-		t.Fatal(err)
-	}
-	if a.RelaunchRequested() || a.shutdown.err != "" {
-		t.Fatal("returning to the app retained a stale restart request or modal")
 	}
 }
 

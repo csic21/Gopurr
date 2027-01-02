@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	ui "gopurr/internal/appui"
-
 	"gopurr/internal/patch"
 	"gopurr/internal/sysproxy"
 )
@@ -53,9 +51,6 @@ func TestPrefsRoundTrip(t *testing.T) {
 	again := New()
 	if !again.Prefs().LightMode || again.Prefs().LightDelay != 30 {
 		t.Fatalf("reload = %+v", again.Prefs())
-	}
-	if again.lightDelayIdx != 0 {
-		t.Fatalf("delay index = %d", again.lightDelayIdx)
 	}
 	if got := again.Prefs(); got != p {
 		t.Fatalf("round trip = %+v, want %+v", got, p)
@@ -242,88 +237,6 @@ func TestPrefsSaveFailureDoesNotPublish(t *testing.T) {
 	}
 }
 
-func TestPrefsReconcileCombinesChanges(t *testing.T) {
-	a := &App{prefs: defaultPrefs(), prefsPath: prefsPathFor(t.TempDir()), ov: patch.Default()}
-	a.initSettings()
-	called := 0
-	a.SetPrefsHook(func(Prefs) { called++ })
-	called = 0
-	a.lightOn, a.lightDelayIdx, a.autoIdx, a.proxyStartupIdx = true, 2, 1, 1
-	before := time.Now()
-	a.reconcileSettings()
-	p := a.Prefs()
-	if !p.LightMode || p.LightDelay != 300 || p.AutoUpdateHours != 6 || p.SystemProxyStartup != proxyStartupOn || p.RestoreSystemProxy || p.LastAutoUpdate.Before(before) {
-		t.Fatalf("simultaneous edits lost: %+v", p)
-	}
-	if called != 1 {
-		t.Fatalf("one frame saved %d times", called)
-	}
-	a.reconcileSettings()
-	if called != 1 {
-		t.Fatalf("unchanged settings saved again: %d", called)
-	}
-	reloaded := &App{prefsPath: a.prefsPath}
-	reloaded.loadPrefs()
-	if got := reloaded.Prefs(); !got.LastAutoUpdate.Equal(p.LastAutoUpdate) || got.LightMode != p.LightMode || got.LightDelay != p.LightDelay || got.AutoUpdateHours != p.AutoUpdateHours || got.RestoreSystemProxy != p.RestoreSystemProxy {
-		t.Fatalf("saved edits lost on reload: %+v", got)
-	}
-}
-
-func TestPrefsReconcilePreservesBackgroundUpdates(t *testing.T) {
-	p := defaultPrefs()
-	p.AutoUpdateHours, p.LightDelay = 1, 120 // valid custom values not in UI choices
-	a := &App{prefs: p, ov: patch.Default()}
-	a.initSettings()
-	updated := time.Now().Add(-time.Hour).Round(time.Second)
-	if err := a.changePrefs(func(p *Prefs) {
-		p.LastAutoUpdate = updated
-		p.TestURL = "https://example.com/check"
-		p.TestConcurrency = 3
-	}); err != nil {
-		t.Fatal(err)
-	}
-	a.lightOn, a.proxyStartupIdx = true, 1
-	a.reconcileSettings()
-	got := a.Prefs()
-	if !got.LastAutoUpdate.Equal(updated) || got.TestURL != "https://example.com/check" || got.TestConcurrency != 3 || got.AutoUpdateHours != 1 || got.LightDelay != 120 || !got.LightMode || got.SystemProxyStartup != proxyStartupOn || got.RestoreSystemProxy {
-		t.Fatalf("UI overwrote background/custom values: %+v", got)
-	}
-}
-
-func TestPrefsReconcileShowsSaveError(t *testing.T) {
-	a := &App{prefs: defaultPrefs(), prefsPath: t.TempDir(), ov: patch.Default()}
-	a.initSettings()
-	a.lightOn, a.proxyStartupIdx = true, 1
-	a.reconcileSettings()
-	if a.generalSettingsError == "" || a.notice == "" || a.lightOn || a.proxyStartupIdx != 0 || a.Prefs() != defaultPrefs() {
-		t.Fatalf("failed save not reflected: error=%q prefs=%+v", a.generalSettingsError, a.Prefs())
-	}
-}
-
-func TestPrefsMeasurementFormValidatesAndPreservesPreferences(t *testing.T) {
-	p := defaultPrefs()
-	p.LightMode, p.AutoUpdateHours, p.RestoreSystemProxy = true, 12, true
-	a := &App{prefs: p, prefsPath: prefsPathFor(t.TempDir()), ov: patch.Default()}
-	a.initSettings()
-	a.testURLDraft = ""
-	a.saveTestSettings()
-	if a.testSettingsError == "" || a.Prefs() != p {
-		t.Fatal("empty form URL was silently replaced with default")
-	}
-	a.testURLDraft, a.testTimeoutPick, a.testConcurrencyPick = " https://example.com/204 ", "15000", "4"
-	a.saveTestSettings()
-	got := a.Prefs()
-	if a.testSettingsError != "" || got.TestURL != "https://example.com/204" || got.TestTimeoutMS != 15000 || got.TestConcurrency != 4 || !got.LightMode || got.AutoUpdateHours != 12 || !got.RestoreSystemProxy {
-		t.Fatalf("measurement save lost settings: prefs=%+v error=%q", got, a.testSettingsError)
-	}
-	a.prefsPath = t.TempDir()
-	a.testConcurrencyPick = "16"
-	a.saveTestSettings()
-	if a.testSettingsError == "" || a.Prefs() != got || !a.testSettingsDirty() {
-		t.Fatal("measurement write failure did not preserve preferences and draft")
-	}
-}
-
 func TestPrefsNetworkPortValidation(t *testing.T) {
 	for _, raw := range []string{"", "0", "65536", "-1", "+7890", "78.90", "abc", "７８９０"} {
 		if _, err := parseSettingsPort(raw); err == nil {
@@ -339,7 +252,7 @@ func TestPrefsNetworkPortValidation(t *testing.T) {
 
 func TestPrefsNetworkSaveValidatesAndPreservesOverrides(t *testing.T) {
 	a := &App{prefs: defaultPrefs(), cfgText: demoConfig, ov: patch.Default(), ovPath: filepath.Join(t.TempDir(), "overrides.json")}
-	a.initSettings()
+	a.resetNetworkDraft()
 	a.mixedPortDraft = "invalid"
 	if a.saveNetworkSettings() || a.networkError == "" || !reflect.DeepEqual(a.ov, patch.Default()) {
 		t.Fatal("invalid port changed overrides")
@@ -377,7 +290,7 @@ func TestPrefsNetworkRejectsOccupiedPort(t *testing.T) {
 	}
 	defer ln.Close()
 	a := &App{prefs: defaultPrefs(), ov: patch.Default()}
-	a.initSettings()
+	a.resetNetworkDraft()
 	a.mixedPortDraft = strings.TrimPrefix(ln.Addr().String(), "127.0.0.1:")
 	if a.saveNetworkSettings() || !strings.Contains(a.networkError, "已被占用") || !reflect.DeepEqual(a.ov, patch.Default()) {
 		t.Fatalf("occupied port accepted: %q", a.networkError)
@@ -393,7 +306,7 @@ func TestPrefsNetworkRejectsInvalidConfigBeforeSaving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.initSettings()
+	a.resetNetworkDraft()
 	a.lanOn = true
 	if a.saveNetworkSettings() || !strings.Contains(a.networkError, "校验失败") || !reflect.DeepEqual(a.ov, patch.Default()) || !a.networkSettingsDirty() {
 		t.Fatalf("invalid candidate not rolled back: error=%q overrides=%+v", a.networkError, a.ov)
@@ -640,80 +553,10 @@ func newSettingsTestAppWithVersionDelay(t *testing.T, reject func(string) bool, 
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	a.initSettings()
+	a.resetNetworkDraft()
 	return a, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
 		return append([]string(nil), payloads...)
-	}
-}
-
-func TestPrefsSettingsTabsPreserveDraftsAt840Width(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a := &App{prefs: defaultPrefs(), cfgText: demoConfig, ov: patch.Default(), page: "settings", dir: "/tmp/Gopurr"}
-	tr := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(theme(c.Theme().Dark))
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(226).FillHeight() // reserve the real sidebar's width
-			ui.Column(c).FillWidth().FillHeight().Padding(22, 24).Gap(16).Children(func() {
-				a.settingsPage(c)
-			})
-		})
-	}, 840, 720)
-	tabs := []struct {
-		label string
-		shown string
-	}{
-		{"常规", "系统代理启动策略"},
-		{"网络", "保存网络设置"},
-		{"延迟测试", "保存测试设置"},
-		{"维护", "查看运行配置…"},
-	}
-	for index, tab := range tabs {
-		if err := tr.Click(tab.label); err != nil {
-			t.Fatal(err)
-		}
-		tr.Frame()
-		if a.settingsTab != index {
-			t.Fatalf("tab %q selected %d", tab.label, a.settingsTab)
-		}
-		box, ok := tr.Find(tab.shown)
-		if !ok || box.X < 250 || box.X+box.W > 816 || box.Y < 0 || box.Y+box.H > 720 {
-			t.Fatalf("%q is not usable at 840px: %+v, found=%v", tab.shown, box, ok)
-		}
-		for other, hidden := range tabs {
-			if other != index && tr.HasText(hidden.shown) {
-				t.Fatalf("%q leaked into %q tab", hidden.shown, tab.label)
-			}
-		}
-		if index == 1 {
-			a.mixedPortDraft, a.lanOn = "9000", true
-		}
-		if index == 2 {
-			a.testURLDraft, a.testTimeoutPick, a.testConcurrencyPick = "https://example.com/204", "15000", "4"
-		}
-	}
-	if err := tr.Click("网络"); err != nil {
-		t.Fatal(err)
-	}
-	if a.mixedPortDraft != "9000" || !a.lanOn {
-		t.Fatal("network draft lost across tabs")
-	}
-	if err := tr.Click("延迟测试"); err != nil {
-		t.Fatal(err)
-	}
-	if a.testURLDraft != "https://example.com/204" || a.testTimeoutPick != "15000" || a.testConcurrencyPick != "4" || a.Prefs() != defaultPrefs() {
-		t.Fatal("test draft lost or prematurely saved across tabs")
-	}
-}
-
-func TestDelayIndexHelpers(t *testing.T) {
-	for _, secs := range []int{30, 60, 300} {
-		if idx := delayIndexOf(secs); delayIndexOf(lightDelays[idx]) != idx {
-			t.Fatalf("delayIndexOf(%d) does not round-trip", secs)
-		}
-		if delayLabelOf(secs) == "" {
-			t.Fatalf("no label for %d", secs)
-		}
 	}
 }

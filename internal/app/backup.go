@@ -9,20 +9,14 @@ import (
 	"strings"
 	"time"
 
-	ui "gopurr/internal/appui"
 	"gopurr/internal/backup"
 	"gopurr/internal/patch"
 	"gopurr/internal/profile"
-	"gopurr/internal/shell"
 )
 
 type backupState struct {
-	backupError    string
-	backupStatus   string
-	restorePreview *backup.Snapshot
-	restoreName    string
-	restoreCount   int
-	showRestore    bool
+	backupError  string
+	backupStatus string
 }
 
 func (a *App) beginProfileWork() bool {
@@ -230,17 +224,10 @@ func (a *App) restoreBackup(s *backup.Snapshot) error {
 	if hook != nil {
 		hook(prefs)
 	}
-	a.settingsReady, a.extensionReady, a.dnsReady, a.snifferReady = false, false, false, false
-	a.appRulesReady, a.showAppPicker, a.showAppEditor = false, false, false
-	a.appRulesError, a.appRulesStatus = "", ""
-	a.extensionDrafts = nil
-	a.showEditSub, a.showRaw, a.showDeleteSub = false, false, false
-	a.aggregationState, a.proxyEditorState, a.overrideLibraryState = aggregationState{}, proxyEditorState{}, overrideLibraryState{}
 	a.bmu.Lock()
 	a.subAttempts = map[string]time.Time{}
 	a.bmu.Unlock()
 	a.proxyGroup = ""
-	a.connFetched = time.Time{}
 	a.modeToken = ov.Mode
 	a.modePick = labelFor(ov.Mode)
 	a.modeIdx = modeIndex(ov.Mode)
@@ -251,111 +238,4 @@ func (a *App) restoreBackup(s *backup.Snapshot) error {
 	}
 	a.notice = ""
 	return nil
-}
-
-func (a *App) backupSettings(c *ui.Context) {
-	busy, _ := a.subState()
-	settingsGroup(c, tr("本地备份"), func() {
-		settingsRow(c, tr("备份与恢复"), tr("保存订阅、规则、DNS 与偏好，便于迁移或恢复"), func() {
-			softButton(c, tr("导出备份…")).Disabled(busy).OnClick(a.exportBackupDialog)
-		})
-		hairline(c)
-		settingsRow(c, tr("从备份恢复"), tr("恢复前可查看摘要；当前配置将被替换"), func() {
-			softButton(c, tr("选择备份…")).Disabled(busy).OnClick(a.importBackupDialog)
-		})
-		if a.backupError != "" {
-			settingsFeedback(c, a.backupError, true)
-		} else if a.backupStatus != "" {
-			settingsFeedback(c, a.backupStatus, false)
-		}
-	})
-}
-
-func (a *App) exportBackupDialog() {
-	go func() {
-		path, err := shell.ChooseFile(true, "Gopurr-"+time.Now().Format("2006-01-02")+".zip", []string{"zip"})
-		if err != nil || path == "" {
-			return
-		}
-		runOnMain(func() {
-			a.backupError, a.backupStatus = "", ""
-			if !a.beginProfileWork() {
-				a.backupError = tr("订阅正在更新，请稍后重试")
-				return
-			}
-			defer a.endProfileWork()
-			s, err := a.backupSnapshot()
-			if err == nil {
-				err = backup.Write(path, s)
-			}
-			if err != nil {
-				a.backupError = tr("导出失败: ") + err.Error()
-			} else {
-				a.backupStatus = tr("备份已保存到 ") + path
-			}
-			a.invalidate()
-		})
-	}()
-}
-func (a *App) importBackupDialog() {
-	go func() {
-		path, err := shell.ChooseFile(false, "", []string{"zip"})
-		paths := []string(nil)
-		if path != "" {
-			paths = []string{path}
-		}
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		snapshot, readErr := backup.Read(paths[0])
-		runOnMain(func() {
-			a.backupError, a.backupStatus = "", ""
-			if readErr != nil {
-				a.backupError = readErr.Error()
-				a.invalidate()
-				return
-			}
-			_, _, count, err := a.prepareRestore(snapshot)
-			if err != nil {
-				a.backupError = tr("无法恢复: ") + err.Error()
-				a.invalidate()
-				return
-			}
-			a.restorePreview, a.restoreName, a.restoreCount, a.showRestore = snapshot, filepath.Base(paths[0]), count, true
-			a.invalidate()
-		})
-	}()
-}
-func (a *App) restoreDialog(c *ui.Context) {
-	pal := paletteFor(c)
-	softModal(c, "restore-backup", &a.showRestore, func() {
-		ui.Column(c).Width(480).Padding(20).Gap(14).Children(func() {
-			ui.Text(c, tr("恢复本地备份？")).FontSize(16).Bold().TextColor(pal.Text)
-			ui.Text(c, a.restoreName).FillWidth().SingleLine().Ellipsis("…").Tooltip(a.restoreName).FontSize(12).TextColor(pal.Text)
-			created := ""
-			if a.restorePreview != nil {
-				created = a.restorePreview.Created.Local().Format("2006-01-02 15:04")
-			}
-			ui.Text(c, fmt.Sprintf(tr("备份于 %s · %d 个订阅"), created, a.restoreCount)).FontSize(11).TextColor(pal.Muted)
-			ui.Text(c, tr("将替换当前订阅、规则、DNS 和偏好。建议先导出当前备份。")).FillWidth().FontSize(12).TextColor(pal.Text)
-			ui.Text(c, tr("登录自启、当前代理端口与 TUN 开关沿用本机设置。恢复的本地配置使用备份内容。")).FillWidth().FontSize(11).TextColor(pal.Muted)
-			if a.backupError != "" {
-				settingsFeedback(c, a.backupError, true)
-			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				softButton(c, tr("取消")).OnClick(func() { a.showRestore = false })
-				softPrimaryButton(c, tr("恢复备份")).OnClick(func() {
-					if a.restorePreview == nil {
-						return
-					}
-					if err := a.restoreBackup(a.restorePreview); err != nil {
-						a.backupError = tr("恢复失败: ") + err.Error()
-						return
-					}
-					a.showRestore = false
-					a.backupError = ""
-				})
-			})
-		})
-	})
 }

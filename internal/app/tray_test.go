@@ -189,7 +189,7 @@ func TestTrayUnavailableStates(t *testing.T) {
 		t.Fatal("unavailable service/kernel states not reflected")
 	}
 	clickTrayItem(t, findTrayItem(t, items, "tun-service"))
-	if opened != 1 || a.page != "overview" || a.confirmInstall {
+	if opened != 1 || a.page != "overview" {
 		t.Fatal("service setup must open overview without starting installation")
 	}
 	stopped := findTrayItem(t, items, "select-node").Submenu[0]

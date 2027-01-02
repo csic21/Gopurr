@@ -229,10 +229,8 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 			if w.store.ActiveID() != "" {
 				return nil, errors.New("select the local configuration before editing it")
 			}
-			w.rawDraft = nativeString(p, "yaml")
-			w.saveLocalConfig()
-			if w.rawError != "" {
-				return nil, errors.New(w.rawError)
+			if err := w.saveLocalConfig(nativeString(p, "yaml")); err != nil {
+				return nil, err
 			}
 			return map[string]any{"saved": true}, nil
 		}, func(w *App) { a.cfgText = w.cfgText })

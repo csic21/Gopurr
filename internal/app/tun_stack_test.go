@@ -62,15 +62,12 @@ func TestSettingsOfferOfficialTunStacks(t *testing.T) {
 	if !reflect.DeepEqual(settingsTunStacks, want) {
 		t.Fatalf("stacks = %v", settingsTunStacks)
 	}
-	if tunStackHint() != "建议 mips；官方默认栈" {
-		t.Fatalf("hint = %q", tunStackHint())
-	}
 }
 
 func TestNetworkSettingsSavesMipsAndRejectsUnknown(t *testing.T) {
 	before := patch.Default()
 	a := &App{prefs: defaultPrefs(), cfgText: demoConfig, ov: before, ovPath: filepath.Join(t.TempDir(), "overrides.json")}
-	a.initSettings()
+	a.resetNetworkDraft()
 	a.tunStackPick = "mips"
 	if !a.saveNetworkSettings() {
 		t.Fatal(a.networkError)

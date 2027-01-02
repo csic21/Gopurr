@@ -11,9 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	ui "gopurr/internal/appui"
-	"gopurr/internal/core"
 )
 
 func TestStartupPreferenceRollbackAndSilentPersistence(t *testing.T) {
@@ -51,18 +48,11 @@ func TestSubscriptionEditorAndIndependentSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.openSubscriptionEditor(p)
-	a.editSub.Name = "工作订阅"
-	a.editSubPolicy = 2
-	a.editSubHours = "-1"
-	a.saveSubscriptionEditor()
-	if a.editSubError == "" || !a.showEditSub {
-		t.Fatal("invalid interval accepted")
-	}
-	a.editSubHours = "1"
-	a.saveSubscriptionEditor()
-	if a.showEditSub {
-		t.Fatal(a.editSubError)
+	hours := 1
+	p.Name = "工作订阅"
+	p.UpdateHours = &hours
+	if err := a.store.Edit(p); err != nil {
+		t.Fatal(err)
 	}
 	// Independent intervals work even with global updates disabled.
 	a.store.Items[0].Updated = time.Now().Add(-2 * time.Hour)
@@ -132,10 +122,6 @@ func TestConnectionActionsAndScopedNodeCleanup(t *testing.T) {
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	a.refreshConnections()
-	if len(filterConnections(a.connRows, "browser")) != 1 || len(filterConnections(a.connRows, "1.2.3.4")) != 1 || a.connRows[0].ID == "" {
-		t.Fatal("connection metadata missing")
-	}
 	a.prefs.CloseOnSwitch = true
 	if !a.selectProxy("节点选择", "新节点") {
 		t.Fatal(a.notice)
@@ -156,7 +142,9 @@ func TestConnectionActionsAndScopedNodeCleanup(t *testing.T) {
 	if count != 1 {
 		t.Fatal("failed selection closed connections")
 	}
-	a.disconnectConnection("other")
+	if err := a.k.CloseConnection("other"); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.k.CloseAllConnections(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,69 +206,6 @@ func TestRestoreRejectsMissingProfileAndPreservesMachineSettings(t *testing.T) {
 		t.Fatal("missing active config accepted")
 	}
 }
-func TestProductFeatureControlsFitMinimumWindow(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a := subscriptionTestApp(t)
-	a.booted, a.ticking = true, true
-	a.page = "conns"
-	a.connFetched = time.Now()
-	a.connRows = []core.Conn{{ID: "sample", Host: "api.example.com", Process: "Browser", Chain: "节点选择 » 香港 01"}}
-	tr := ui.NewTester(a.View, 840, 560)
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 88})
-	tr.Advance(200 * time.Millisecond)
-	tr.Frame()
-	for _, label := range []string{"搜索连接", "查看连接 api.example.com", "断开全部…"} {
-		box, ok := tr.Find(label)
-		if !ok || box.X+box.W > 816 || box.Y+box.H > 544 {
-			t.Fatalf("control %s outside minimum window: %+v", label, box)
-		}
-	}
-	if err := tr.Click("查看连接 api.example.com"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	box, ok := tr.Find("断开连接")
-	if !ok || box.Y+box.H > 544 {
-		t.Fatalf("connection detail footer clipped: %+v", box)
-	}
-}
-
-func TestConnectionInspectorKeepsListInteractiveAndSurvivesResize(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a := subscriptionTestApp(t)
-	a.booted, a.ticking, a.page = true, true, "conns"
-	a.refreshConnections()
-	tr := ui.NewTester(a.View, 1060, 720)
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 88})
-	tr.Advance(200 * time.Millisecond)
-	for _, host := range []string{"api.github.com", "registry.npmjs.org"} {
-		if err := tr.Click("查看连接 " + host); err != nil {
-			t.Fatal(err)
-		}
-		tr.Frame()
-		if a.connSelected.Host != host || !a.showConn {
-			t.Fatal("inspector blocks choosing another connection")
-		}
-		if _, ok := tr.Find("连接详情侧栏"); !ok {
-			t.Fatal("wide window did not use the inspector")
-		}
-	}
-	tr.SetSize(840, 560)
-	tr.Frame()
-	if _, ok := tr.Find("连接详情侧栏"); ok {
-		t.Fatal("small window retained the cramped side inspector")
-	}
-	if a.connSelected.Host != "registry.npmjs.org" || !tr.HasText("连接详情") {
-		t.Fatal("selected connection was lost when switching to modal")
-	}
-	if err := tr.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
-	if a.showConn {
-		t.Fatal("inspector did not close")
-	}
-}
-
 func TestChangedSubscriptionSourceRejectedByKernelKeepsCache(t *testing.T) {
 	a, reloads := newSettingsTestApp(t, func(raw string) bool { return strings.Contains(raw, "rejected.example") })
 	raw := "rules:\n - DOMAIN,original.example,DIRECT\n - MATCH,DIRECT\n"

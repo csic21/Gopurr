@@ -474,7 +474,6 @@ func (a *App) webSelectInternal(group, member string, fromFallback bool) error {
 			}
 			a.notice += fmt.Sprintf(tr("节点已切换，%d 条旧连接未能断开"), failed)
 		}
-		a.connFetched = time.Time{}
 		a.invalidate()
 	})
 	if changed && !fromFallback {

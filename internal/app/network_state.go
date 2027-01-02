@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,31 @@ type networkState struct {
 	kernelStopped       bool
 	tunChanging         bool
 	recovery            kernelRecoveryPolicy
+}
+
+func busyNetwork(a *App) bool {
+	a.bmu.Lock()
+	defer a.bmu.Unlock()
+	return a.kernelBusy || a.svcBusy || a.sysBusy || a.tunChanging || a.proxySelecting || a.proxySelectionActive.Load() > 0
+}
+
+// mihomo reports gVisor, System, Mixed and Mips. Upstream documents the lowercase names.
+func officialTunStackName(name string) string {
+	switch strings.ToLower(name) {
+	case "system", "gvisor", "mixed", "mips":
+		return strings.ToLower(name)
+	default:
+		return name
+	}
+}
+
+func containsString(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) networkFresh() bool {

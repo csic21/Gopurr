@@ -9,24 +9,19 @@ func TestLocalConfigSaveSurvivesRestart(t *testing.T) {
 	t.Setenv("GOPURR_HOME", t.TempDir())
 	a := New()
 	a.k = nil
-	a.rawDraft = "rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n  - MATCH,DIRECT\n"
-	a.showRaw = true
-	a.saveLocalConfig()
-	if a.rawError != "" || a.showRaw {
-		t.Fatalf("save failed: %s", a.rawError)
+	draft := "rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n  - MATCH,DIRECT\n"
+	if err := a.saveLocalConfig(draft); err != nil {
+		t.Fatalf("save failed: %v", err)
 	}
-	if b := New(); b.cfgText != a.rawDraft {
+	if b := New(); b.cfgText != draft {
 		t.Fatalf("saved config lost on restart: %q", b.cfgText)
 	}
 	previous, err := os.ReadFile(a.cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.rawDraft = "[not, a, config]"
-	a.showRaw = true
-	a.saveLocalConfig()
-	if a.rawError == "" || !a.showRaw {
-		t.Fatal("invalid config closed the editor")
+	if err := a.saveLocalConfig("[not, a, config]"); err == nil {
+		t.Fatal("invalid config was accepted")
 	}
 	got, err := os.ReadFile(a.cfgPath)
 	if err != nil || string(got) != string(previous) || a.cfgText != string(previous) {

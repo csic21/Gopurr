@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	ui "gopurr/internal/appui"
-
 	"gopurr/internal/patch"
 	"gopurr/internal/remote"
 )
@@ -149,45 +147,6 @@ func waitFor(t *testing.T, timeout time.Duration, done func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition not met before timeout")
-}
-
-func TestRemoteSettingsDialogInteraction(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	dir := t.TempDir()
-	t.Setenv("GOPURR_HOME", dir)
-	a := New()
-	a.booted, a.ticking = true, true
-	a.page, a.settingsTab = "settings", 1
-	a.remotePortDraft = "7899"
-	tr := ui.NewTester(a.View, 1060, 720)
-	tr.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 80})
-	tr.SetDark(true)
-	tr.Frame()
-	if err := tr.Click("配置…"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if !a.remoteShow {
-		t.Fatal("remote settings dialog did not open")
-	}
-	if err := tr.Click("启用远程访问开关"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if !a.remoteEnabled {
-		t.Fatal("remote switch did not update the draft")
-	}
-	if !tr.HasText("监听地址") || !tr.HasText("保存并应用") {
-		t.Fatal("enabled dialog is missing its settings")
-	}
-	if err := tr.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if a.remoteShow {
-		t.Fatal("remote settings dialog did not close")
-	}
 }
 
 func TestRemoteDefaultScopeAndUnsavedState(t *testing.T) {

@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	ui "gopurr/internal/appui"
-
 	"gopurr/internal/kernel"
 	"gopurr/internal/sysproxy"
 )
@@ -287,11 +285,11 @@ func TestKernelResumeDoesNotPersistPreference(t *testing.T) {
 
 func TestStartupPolicyDoesNotCancelCurrentHealthRecovery(t *testing.T) {
 	a, calls := healthTestApp(t, nil)
-	a.reconcileSettings()
 	a.suspendProxyForKernelFailure(false)
 	waitProxyChange(t, a)
-	a.proxyStartupIdx = 2
-	a.reconcileSettings()
+	if err := a.changePrefs(func(p *Prefs) { p.SystemProxyStartup = proxyStartupOff }); err != nil {
+		t.Fatal(err)
+	}
 	if !a.proxySuspendedByHealth.Load() || !a.Prefs().RestoreSystemProxy || a.Prefs().systemProxyOnStartup() {
 		t.Fatal("next-launch policy changed current recovery or failed to save")
 	}
@@ -321,31 +319,6 @@ func TestTrayShowsAndCancelsPendingResume(t *testing.T) {
 	item = findTrayItem(t, a.trayItems(true, nil, func() {}), "system-proxy")
 	if item.Checked || item.Label != "系统代理" {
 		t.Fatalf("after cancel = label:%q checked:%v", item.Label, item.Checked)
-	}
-}
-
-func TestOverviewSwitchCancelsPendingResume(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	a, calls := healthTestApp(t, nil)
-	a.suspendProxyForKernelFailure(false)
-	waitProxyChange(t, a)
-	tr := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(theme(c.Theme().Dark))
-		a.overviewNetworkControls(c)
-	}, 720, 320)
-	tr.Frame()
-	if _, ok := tr.Find("内核恢复后自动重新开启 · 关闭开关可取消"); !ok {
-		t.Fatal("pending resume hint not shown")
-	}
-	if err := tr.Click("系统代理开关"); err != nil {
-		t.Fatal(err)
-	}
-	tr.Frame()
-	if a.proxySuspendedByHealth.Load() || a.Prefs().RestoreSystemProxy || calls.enable != 0 || a.kernelBusyState() {
-		t.Fatalf("overview cancel: suspended=%v pref=%v enable=%d busy=%v", a.proxySuspendedByHealth.Load(), a.Prefs().RestoreSystemProxy, calls.enable, a.kernelBusyState())
-	}
-	if a.sysOn || a.sysApplied {
-		t.Fatal("canceling turned the proxy on")
 	}
 }
 

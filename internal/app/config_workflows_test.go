@@ -132,12 +132,6 @@ func TestProxyRenameMapsAdditionalPoliciesAndEditorCanReopen(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "DOMAIN,work.example,Work Exit") {
 		t.Fatalf("extra policy not mapped: %v", err)
 	}
-	// Policies created after the rename already contain the new identity.
-	a.ov.ExtraRules = []string{"DOMAIN,work.example,Work Exit"}
-	a.openProfileProxyEditor(source.ID)
-	if !a.showProxyEditor || a.proxyEditorGroups["Select"] == nil {
-		t.Fatalf("could not reopen renamed editor: %s", a.notice)
-	}
 }
 
 func TestReimportUpdatesActiveAggregateWithoutRefetch(t *testing.T) {

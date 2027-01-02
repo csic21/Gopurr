@@ -1,37 +1,35 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
 
-func (a *App) saveLocalConfig() {
+func (a *App) saveLocalConfig(raw string) error {
 	previous := a.cfgText
-	a.cfgText = a.rawDraft
+	a.cfgText = raw
 	if _, err := a.configBytes(); err != nil {
 		a.cfgText = previous
-		a.rawError = tr("配置验证失败: ") + err.Error()
-		return
+		return errors.New(tr("配置验证失败: ") + err.Error())
 	}
 	running := a.k != nil && a.k.RunningForChange()
 	if running && !a.startKernel() {
 		a.cfgText = previous
-		a.rawError = a.notice
-		return
+		return errors.New(a.notice)
 	}
 	if err := writeLocalConfig(a.cfgPath, []byte(a.cfgText)); err != nil {
 		a.cfgText = previous
 		if running {
 			a.startKernel()
 		}
-		a.rawError = tr("保存失败: ") + err.Error()
-		return
+		return errors.New(tr("保存失败: ") + err.Error())
 	}
-	a.rawError, a.showRaw = "", false
 	a.successNotice(tr("本地配置已保存"))
 	if running {
 		a.notice += tr("并应用")
 	}
+	return nil
 }
 
 func writeLocalConfig(path string, raw []byte) error {

@@ -6,8 +6,6 @@ import (
 	"sync"
 	"time"
 
-	ui "gopurr/internal/appui"
-
 	"gopurr/internal/diagnostic"
 	"gopurr/internal/localize"
 )
@@ -157,27 +155,6 @@ func ConfigureLanguages(p Prefs) {
 			return lang
 		}
 		return resolvedSystemLanguage()
-	})
-}
-
-// localizedSelect keeps controller/filter values independent of display text.
-// Only labels are translated, so switching languages cannot change a target
-// named like a UI message or silently reset the selected sort order.
-func localizedSelect(c *ui.Context, value *string, values, labels []string) ui.Element {
-	label := ""
-	for i, candidate := range values {
-		if *value == candidate {
-			label = labels[i]
-			break
-		}
-	}
-	return ui.Select(c, &label, labels).OnChange(func() {
-		for i, candidate := range labels {
-			if label == candidate {
-				*value = values[i]
-				return
-			}
-		}
 	})
 }
 

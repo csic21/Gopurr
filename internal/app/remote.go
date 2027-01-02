@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	ui "gopurr/internal/appui"
-
 	"gopurr/internal/mesh"
 	"gopurr/internal/remote"
 )
@@ -46,13 +44,9 @@ type remoteSettingsState struct {
 	remotePortDraft    string
 	remoteToken        string
 	remoteTrustProxy   bool
-	remoteTokenVisible bool
 	remoteBusy         bool
 	remoteError        string
 	remoteStatus       string
-	remoteConfirmToken bool
-	remoteConfirmMesh  bool
-	remoteShow         bool
 }
 
 func (a *App) loadRemoteSettings() {
@@ -284,7 +278,6 @@ func (a *App) regenerateRemoteToken() {
 		return
 	}
 	a.remoteToken = token
-	a.remoteTokenVisible = true
 	if a.remoteEnabled {
 		a.requestRemoteSettings()
 		return
@@ -390,146 +383,4 @@ func (a *App) remoteSummary() string {
 		port = remote.DefaultPort
 	}
 	return fmt.Sprintf(tr("已开启 · 端口 %d"), port)
-}
-
-func (a *App) remoteSettingsPanel(c *ui.Context) {
-	pal := paletteFor(c)
-	if a.remotePortDraft == "" {
-		a.remotePortDraft = strconv.Itoa(remote.DefaultPort)
-	}
-	settingsGroup(c, "", func() {
-		settingsRow(c, tr("启用远程访问"), tr("通过浏览器查看状态、切换节点与网络开关"), func() {
-			softSwitch(c, &a.remoteEnabled).Label(tr("启用远程访问开关")).Disabled(a.remoteBusy)
-		})
-		if a.remoteEnabled {
-			hairline(c)
-			settingsRow(c, tr("监听地址"), tr("默认仅本机；局域网访问需选择所有网卡，组网可转发本机端口"), func() {
-				softSegmented(c, &a.remoteBindIdx, tr("所有网卡"), tr("仅本机")).
-					Label(tr("远程访问监听地址")).Disabled(a.remoteBusy)
-			})
-			hairline(c)
-			settingsRow(c, tr("端口"), tr("默认 7899；不能与混合代理端口相同"), func() {
-				ui.TextInput(c, &a.remotePortDraft).Width(96).Label(tr("远程访问端口")).Disabled(a.remoteBusy)
-			})
-			hairline(c)
-			settingsRow(c, tr("访问令牌"), tr("登录网页时输入；泄露等同于代理控制权"), func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					label := tr("显示")
-					if a.remoteTokenVisible {
-						label = tr("隐藏")
-					}
-					softButton(c, label).Disabled(a.remoteToken == "").OnClick(func() {
-						a.remoteTokenVisible = !a.remoteTokenVisible
-					})
-					softButton(c, tr("复制令牌")).Disabled(a.remoteToken == "").OnClick(func() {
-						a.services().WriteClipboard(a.remoteToken)
-						a.remoteStatus = tr("访问令牌已复制")
-					})
-					softButton(c, tr("重新生成")).Disabled(a.remoteBusy).OnClick(func() {
-						a.remoteConfirmToken = true
-					})
-				})
-			})
-			token := "••••••••••••••••"
-			if a.remoteToken == "" {
-				token = tr("保存并开启后生成")
-			} else if a.remoteTokenVisible {
-				token = a.remoteToken
-			}
-			ui.Column(c).FillWidth().Padding(0, 16, 14).Gap(4).Children(func() {
-				ui.Text(c, token).FillWidth().Font("monospace").FontSize(11.5).TextColor(pal.Muted).Selectable().MaxLines(2)
-				ui.Text(c, tr("令牌只保存在本机，请勿分享。")).FillWidth().FontSize(11).TextColor(pal.Faint)
-			})
-			hairline(c)
-			urls := a.remoteAccessURLs()
-			settingsRow(c, tr("访问地址"), tr("在浏览器中打开；公网地址由你的端口映射决定"), func() {
-				softButton(c, tr("复制地址")).Disabled(len(urls) == 0).OnClick(func() {
-					a.services().WriteClipboard(strings.Join(urls, "\n"))
-					a.remoteStatus = tr("访问地址已复制")
-				})
-			})
-			ui.Column(c).FillWidth().Padding(0, 16, 14).Gap(4).Children(func() {
-				if len(urls) == 0 {
-					ui.Text(c, tr("保存并开启后显示本机地址")).FillWidth().FontSize(11.5).TextColor(pal.Faint)
-				} else {
-					for _, u := range urls {
-						ui.Text(c, u).FillWidth().Font("monospace").FontSize(11.5).TextColor(pal.Muted).Selectable().MaxLines(1)
-					}
-				}
-				ui.Text(c, tr("通过组网访问还需在「组网 → 本机访问」中开放此端口；修改端口后需重新开放。")).FillWidth().FontSize(11).TextColor(pal.Faint)
-			})
-			hairline(c)
-			settingsRow(c, tr("组网访问"), tr("把 Web 端口加入组网的入站访问授权"), func() {
-				connected := a.meshClient != nil && a.meshClient.Snapshot().Status.Running
-				softButton(c, tr("在组网中开放此端口")).Disabled(a.remoteBusy || !connected).OnClick(func() {
-					a.remoteConfirmMesh = true
-				})
-			})
-			ui.Text(c, tr("公网访问请使用 HTTPS 反向代理；直接暴露 HTTP 会泄露令牌和流量。")).
-				FillWidth().Padding(0, 16, 14).FontSize(11).TextColor(pal.Danger)
-		}
-	})
-}
-
-func (a *App) remoteSettingsStatus(c *ui.Context) {
-	if a.remoteError == "" && a.remoteStatus == "" {
-		return
-	}
-	pal := paletteFor(c)
-	message, color := a.remoteStatus, pal.Success
-	if a.remoteError != "" {
-		message, color = a.remoteError, pal.Danger
-	}
-	ui.Text(c, message).FillWidth().FontSize(11).TextColor(color)
-}
-
-func (a *App) remoteSaveBar(c *ui.Context) {
-	pal := paletteFor(c)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("修改地址或端口后需要重新保存。")).Grow(1).MinWidth(0).FontSize(11).TextColor(pal.Faint)
-		if a.remoteBusy {
-			ui.Text(c, tr("正在应用…")).FontSize(11).TextColor(pal.Muted)
-		}
-		softPrimaryButton(c, tr("保存并应用")).Disabled(a.remoteBusy || !a.remoteSettingsDirty()).
-			OnClick(a.requestRemoteSettings)
-	})
-}
-
-func (a *App) remoteSettingsModal(c *ui.Context) {
-	if !a.remoteShow {
-		return
-	}
-	width, height := c.Size()
-	scrollHeight := height - 230
-	if scrollHeight < 180 {
-		scrollHeight = 180
-	}
-	if !a.remoteEnabled {
-		scrollHeight = 72
-	}
-	softModal(c, "remote-settings", &a.remoteShow, func() {
-		ui.Column(c).Width(min(float32(600), width-32)).MaxHeight(height - 32).Padding(16).Gap(10).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, tr("远程 Web 控制台")).Grow(1).FontSize(18).FontWeight(600).TextColor(paletteFor(c).Text)
-				softButton(c, tr("关闭")).OnClick(func() { a.remoteShow = false })
-			})
-			ui.Text(c, tr("浏览器访问需要访问令牌；默认关闭，修改后保存生效。")).FillWidth().FontSize(11.5).TextColor(paletteFor(c).Muted)
-			ui.Scroll(c).FillWidth().Height(scrollHeight).Children(func() {
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					a.remoteSettingsPanel(c)
-				})
-			})
-			a.remoteSettingsStatus(c)
-			a.remoteSaveBar(c)
-		})
-	})
-}
-
-func (a *App) remoteSettingsDialogs(c *ui.Context) {
-	if softAlertDialog(c, &a.remoteConfirmToken, tr("重新生成访问令牌？"), tr("重新生成后，现有网页登录会立即失效。"), tr("取消"), tr("重新生成")) == 1 {
-		a.regenerateRemoteToken()
-	}
-	if softAlertDialog(c, &a.remoteConfirmMesh, tr("允许组网设备访问 Web 控制台？"), tr("这会把 Web 端口加入组网的本机访问，并同时允许当前已授权的其他端口。只应在可信设备上使用。"), tr("取消"), tr("允许")) == 1 {
-		a.openRemotePortInMesh()
-	}
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	ui "gopurr/internal/appui"
 	"gopurr/internal/sysproxy"
 )
 
@@ -196,54 +195,6 @@ func (a *App) applyShutdownResult(result shutdownResult) {
 
 func (a *App) dismissShutdownError() {
 	a.shutdown.err, a.shutdown.relaunch = "", false
-}
-
-func (a *App) shutdownModal(c *ui.Context) {
-	pal := paletteFor(c)
-	width, _ := c.Size()
-	title, busyLabel, retryLabel := tr("正在退出"), tr("正在退出…"), tr("重试退出")
-	if a.shutdown.relaunch {
-		title, busyLabel, retryLabel = tr("正在重启"), tr("正在重启…"), tr("重试重启")
-	}
-	message := tr("正在恢复系统代理并结束当前会话，请稍候。")
-	failed := a.shutdown.err != ""
-	if failed {
-		title = tr("退出未完成")
-		if a.shutdown.relaunch {
-			title = tr("重启未完成")
-		}
-		message = tr("应用仍在运行，订阅与设置已保留。请稍后重试。")
-	}
-	ui.Overlay(c, func() {
-		back := ui.Box(c.Key("shutdown")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Modal()
-		modalBackdrop(back)
-		if failed && back.OverlayShortcut(0, ui.KeyEscape) {
-			a.dismissShutdownError()
-		}
-		back.Children(func() {
-			panel := ui.Column(c).Width(min(float32(560), width-64)).
-				Role(ui.RoleAlertDialog).Label(title).Description(message)
-			modalPanel(c, panel)
-			panel.Padding(24).Radius(14).Background(pal.Surface).Border(1, pal.Border).Gap(14)
-			panel.Children(func() {
-				ui.Text(c, title).FontSize(18).Bold().TextColor(pal.Text)
-				ui.Text(c, message).FillWidth().FontSize(12).TextColor(pal.Muted)
-				if failed {
-					ui.Text(c, a.shutdown.err).FillWidth().MaxLines(4).FontSize(11).TextColor(pal.Danger).Tooltip(a.shutdown.err)
-				} else {
-					ui.Progress(c, -1).FillWidth()
-				}
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					if failed {
-						softButton(c, tr("返回应用")).OnClick(a.dismissShutdownError)
-						softPrimaryButton(c, retryLabel).OnClick(func() { a.requestQuit(a.shutdown.relaunch) })
-					} else {
-						softPrimaryButton(c, busyLabel).Disabled(true)
-					}
-				})
-			})
-		})
-	})
 }
 
 // Profile imports/automatic refreshes reserve subBusy before downloading. They

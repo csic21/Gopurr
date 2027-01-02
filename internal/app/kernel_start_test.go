@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	ui "gopurr/internal/appui"
 )
 
 func TestStartKernelAsyncOccupiesBusyAndSurfacesPortError(t *testing.T) {
@@ -57,26 +55,6 @@ func TestStartKernelAsyncClearsBusyOnSuccess(t *testing.T) {
 	}
 	if !a.k.Running() {
 		t.Fatal("kernel not running after async start")
-	}
-}
-
-func TestKernelButtonShowsStartingWhileBusy(t *testing.T) {
-	t.Skip("legacy window harness was removed; the native host draws the desktop")
-	t.Setenv("GOPURR_HOME", t.TempDir())
-	a := New()
-	a.bmu.Lock()
-	a.kernelBusy = true
-	a.bmu.Unlock()
-	tr := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(theme(c.Theme().Dark))
-		a.kernelButton(c, false)
-	}, 400, 80)
-	tr.Frame()
-	if _, ok := tr.Find("正在启动…"); !ok {
-		t.Fatal("busy start state not shown on kernel button")
-	}
-	if _, ok := tr.Find("启动内核"); ok {
-		t.Fatal("start action remained clickable while busy")
 	}
 }
 

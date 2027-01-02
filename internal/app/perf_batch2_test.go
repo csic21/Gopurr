@@ -459,51 +459,6 @@ func TestFeatureSignatureDetectsDirectOverridesMutations(t *testing.T) {
 	}
 }
 
-func TestProxyEditorTargetAndMemberOptions(t *testing.T) {
-	a := &App{
-		proxyEditorState: proxyEditorState{
-			proxyEditorNodes: map[string]*proxyNodeForm{
-				"One":       {Source: "One", Name: "One-Renamed"},
-				"Missing":   {Source: "Missing", Name: "Ghost", Missing: true},
-				"CustomKey": {Source: "FallbackNode", Name: "FallbackNode-Renamed"},
-			},
-			proxyEditorGroups: map[string]*proxyGroupForm{
-				"Choice":    {Source: "Choice", Name: "Choice-Renamed"},
-				"Deleted":   {Source: "Deleted", Name: "Deleted-Renamed", Deleted: true},
-				"AltKey":    {Source: "FallbackGroup", Name: "FallbackGroup-Renamed"},
-				"Duplicate": {Source: "Duplicate", Name: "One-Renamed"},
-			},
-			proxyEditorNodeOrder:  []string{"One", "Missing", "CustomKey"},
-			proxyEditorGroupOrder: []string{"Choice", "Deleted", "AltKey", "Duplicate"},
-		},
-	}
-
-	if got := a.proxyEditorTarget("One"); got != "One-Renamed" {
-		t.Fatalf("direct node lookup = %q", got)
-	}
-	if got := a.proxyEditorTarget("Choice"); got != "Choice-Renamed" {
-		t.Fatalf("direct group lookup = %q", got)
-	}
-	if got := a.proxyEditorTarget("Deleted"); got != "Deleted" {
-		t.Fatalf("deleted group should keep original name, got %q", got)
-	}
-	if got := a.proxyEditorTarget("FallbackNode"); got != "FallbackNode-Renamed" {
-		t.Fatalf("fallback node lookup = %q", got)
-	}
-	if got := a.proxyEditorTarget("FallbackGroup"); got != "FallbackGroup-Renamed" {
-		t.Fatalf("fallback group lookup = %q", got)
-	}
-	if got := a.proxyEditorTarget("DIRECT"); got != "DIRECT" {
-		t.Fatalf("builtin lookup = %q", got)
-	}
-
-	opts := a.proxyMemberOptions(a.proxyEditorGroups["AltKey"])
-	want := []string{"DIRECT", "REJECT", "One-Renamed", "FallbackNode-Renamed", "Choice-Renamed"}
-	if !reflect.DeepEqual(opts, want) {
-		t.Fatalf("proxyMemberOptions = %v, want %v", opts, want)
-	}
-}
-
 func buildLargeProxyEditorYAML(nodeCount, groupCount int) string {
 	var sb strings.Builder
 	sb.WriteString("mixed-port: 7890\nproxies:\n")
@@ -612,15 +567,6 @@ func TestNativeProxyEditorParity1000NodesAndOffMainGate(t *testing.T) {
 	members := g0["members"].([]string)
 	if members[1] != renamedNode || members[len(members)-1] != "Node-0999" {
 		t.Fatalf("unexpected group[0] members: %v", members[:3])
-	}
-
-	// Verify openProfileProxyEditor still populates f.Advanced synchronously for Go UI compatibility.
-	a.openProfileProxyEditor(p.ID)
-	if !a.showProxyEditor {
-		t.Fatalf("openProfileProxyEditor failed: %s", a.notice)
-	}
-	if !strings.Contains(a.proxyEditorNodes["Node-0000"].Advanced, "override.example.com") {
-		t.Fatalf("expected synchronous Advanced YAML in Go UI editor, got %q", a.proxyEditorNodes["Node-0000"].Advanced)
 	}
 }
 

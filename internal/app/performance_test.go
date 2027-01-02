@@ -108,45 +108,6 @@ func TestOverviewFeatureComputationRejectsStaleSource(t *testing.T) {
 	}
 }
 
-func TestConnectionPageDoesNotWaitForController(t *testing.T) {
-	a := subscriptionTestApp(t)
-	queued := make(chan func(), 4)
-	previous := runOnMain
-	runOnMain = func(fn func()) { queued <- fn }
-	defer func() { runOnMain = previous }()
-	// Holding publication proves the page returns before completion, independent
-	// of machine speed or the local server's scheduling.
-	a.requestConnections()
-	if !a.connRefreshing || !a.connFetched.IsZero() {
-		t.Fatal("connection refresh did not return before publication")
-	}
-	a.requestConnections() // coalesced while the first refresh is pending
-	select {
-	case complete := <-queued:
-		complete()
-	case <-time.After(3 * time.Second):
-		t.Fatal("background snapshot did not complete")
-	}
-	if a.connRefreshing || len(a.connRows) == 0 {
-		t.Fatal("connection snapshot was not published")
-	}
-	a.connQuery = "github"
-	first := a.visibleConnections()
-	if len(first) != 1 {
-		t.Fatal("indexed search lost host matching")
-	}
-	for i := 0; i < 10; i++ {
-		rows := a.visibleConnections()
-		if len(rows) != 1 || &rows[0] != &first[0] {
-			t.Fatal("unchanged frame rebuilt filtered rows")
-		}
-	}
-	a.connQuery = "npmjs"
-	if rows := a.visibleConnections(); len(rows) != 1 || rows[0].Host == first[0].Host {
-		t.Fatal("search query did not invalidate results")
-	}
-}
-
 func performanceConfig(n int) string {
 	var text strings.Builder
 	text.WriteString("mixed-port: 7890\nproxies: []\nproxy-groups: []\nrules:\n")
@@ -174,20 +135,6 @@ func BenchmarkOverviewFeaturesUnchanged(b *testing.B) {
 				}
 			}
 		})
-	}
-}
-
-func BenchmarkConnectionSearchUnchanged10K(b *testing.B) {
-	a := &App{}
-	a.connRows = make([]core.Conn, 10000)
-	a.connQuery = "example"
-	for i := range a.connRows {
-		a.connRows[i] = core.Conn{ID: fmt.Sprint(i), Host: fmt.Sprintf("domain-%06d.example.com", i), Process: "Browser Helper", ProcessPath: "/Applications/Browser.app/Contents/Frameworks/Browser Helper.app/Contents/MacOS/Browser Helper", Rule: "DomainSuffix", RulePayload: "example.com", Chain: "Hong Kong 01 » Proxy", Network: "tcp"}
-	}
-	a.visibleConnections()
-	b.ReportAllocs()
-	for b.Loop() {
-		a.visibleConnections()
 	}
 }
 
