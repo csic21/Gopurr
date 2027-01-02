@@ -32,6 +32,6 @@ func init() {
 		}
 		cmd := exec.Command(filepath.Join(filepath.Dir(exe), "GopurrUI.exe"), args...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		return cmd.Run()
+		return cmd.Start()
 	}
 }

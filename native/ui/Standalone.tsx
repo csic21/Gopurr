@@ -15,11 +15,14 @@ import {
   onTrayInvalidated,
   page,
   state,
+  supportsDockVisibility,
   useDesktopTransport,
 } from "./src/desktop/client";
+import { createLightModeController } from "./src/desktop/light-mode";
 import { createShortcutSync } from "./src/desktop/shortcuts";
 import { signedUpdates } from "./src/desktop/standalone-build";
 import { startBackend } from "./src/desktop/stdio";
+import type { StdioEvent } from "./src/desktop/stdio";
 import { createTrayController } from "./src/desktop/tray";
 import type { TrayController } from "./src/desktop/tray";
 import { language, tr } from "./src/i18n";
@@ -73,11 +76,29 @@ let stopped = false;
 let showEvents = 0;
 let activated = false;
 let hidden = false;
+let lastEventId = 0;
 let pendingFocus = false;
 let pendingLegacySize: { width: number; height: number } | undefined;
 
 const windowOpen = signal(false);
+const windowHidden = signal(false);
 const winRef = signal<WindowRef | null>(null);
+
+function setHidden(value: boolean) {
+  hidden = value;
+  windowHidden.set(value);
+}
+
+const lightMode = createLightModeController({
+  isEnabled: () => state().prefs?.lightMode === true,
+  delaySeconds: () => Number(state().prefs?.lightDelaySeconds ?? 60),
+  hasUnsavedDraft: hasUnsavedDesktopDraft,
+  onRelease: () => {
+    if (!hidden || closing) return;
+    windowOpen.set(false);
+    void request("host.lightReleased", {}).catch(() => {});
+  },
+});
 
 const reportsTray = (Tray as typeof Tray & { supportsAvailability?: boolean }).supportsAvailability;
 let firstTrayState: ((value: boolean) => void) | undefined;
@@ -86,10 +107,20 @@ let trayAvailable: boolean | undefined;
 let trayFailed = false;
 let trayController: TrayController | undefined;
 
+function processHostEvent(event: StdioEvent) {
+  if (!event || typeof event.id !== "number" || event.id <= lastEventId) return;
+  lastEventId = event.id;
+  if (event.kind === "quit") { closing = true; return; }
+  if (event.kind === "show") { showEvents++; show(); }
+  if (event.kind === "error") show();
+  handleDesktopEvent(event);
+}
+
 const request: (method: string, params?: any) => Promise<any> = nativeQuit
   ? () => Promise.reject(new Error("Quitting"))
   : startBackend(code => {
       stopped = true;
+      lightMode.dispose();
       if (code === 23) return Application.quit();
       console.log("backend exit", code);
       if (closing && code === 0) {
@@ -108,11 +139,12 @@ const request: (method: string, params?: any) => Promise<any> = nativeQuit
         pendingFocus = true;
       }
       error.set(tr("后台进程已退出，请重新启动。", "Backend exited. Please restart.") + " (" + code + ")");
-    }, first.args);
+    }, first.args, processHostEvent);
 
 function show() {
   activated = true;
-  hidden = false;
+  setHidden(false);
+  lightMode.onShown();
   const active = windowOpen() ? (winRef() ?? Window.get("main")) : null;
   if (active) {
     active.show();
@@ -177,9 +209,10 @@ async function hideWindow() {
   if (closing) return;
   await request("host.visible", { visible: false });
   if (trayAvailable === false || trayFailed) return show();
-  hidden = true;
-  // Hide without closing so <DesktopApp /> keeps drafts, scroll offsets, and filters.
+  setHidden(true);
+  // Hide without closing first so quick reopens preserve drafts, scroll offsets, and filters.
   (winRef() ?? Window.get("main"))?.hide();
+  lightMode.onHidden();
   void request("host.lightReleased", {}).catch(() => {});
 }
 
@@ -213,18 +246,20 @@ async function chooseFile(save: boolean, params: { kind: string; name?: string; 
 }
 
 async function events() {
-  let after = 0;
+  try {
+    const sub = await request("host.events.subscribe", { after: lastEventId });
+    if (sub?.subscribed) {
+      for (const event of sub.events ?? []) processHostEvent(event);
+      return;
+    }
+  } catch (e) {
+    if (stopped) return;
+    console.log("event subscribe fallback", String(e));
+  }
   while (!stopped) {
     try {
-      const batch = await request("host.events", { after, waitMs: 15000 });
-      for (const event of batch) {
-        if (event.id <= after) continue;
-        after = event.id;
-        if (event.kind === "quit") { closing = true; return; }
-        if (event.kind === "show") { showEvents++; show(); }
-        if (event.kind === "error") show();
-        handleDesktopEvent(event);
-      }
+      const batch = await request("host.events", { after: lastEventId, waitMs: 15000 });
+      for (const event of batch) processHostEvent(event);
     } catch (e) {
       if (stopped) return;
       report(e);
@@ -256,16 +291,17 @@ async function restoreStartup() {
     await request("host.visible", { visible: false });
     if (trayAvailable === false || trayFailed) return show();
     if (!activated && !closing) {
-      hidden = true;
+      setHidden(true);
       const active = winRef() ?? Window.get("main");
       if (active) active.hide();
       else windowOpen.set(false);
+      lightMode.onHidden();
       void request("host.lightReleased", {}).catch(() => {});
     }
     return;
   }
   if (!activated && !closing) {
-    hidden = false;
+    setHidden(false);
     windowOpen.set(true);
     if (!stopped) void request("host.visible", { visible: true }).catch(report);
   }
@@ -300,6 +336,30 @@ function Root() {
     show();
   });
   Application.on("reopen", show);
+
+  const setActivationPolicy = (Application as typeof Application & {
+    setActivationPolicy?: (policy: "regular" | "accessory") => void;
+  }).setActivationPolicy;
+  const canSetActivationPolicy = platform.os === "macos" && typeof setActivationPolicy === "function";
+  supportsDockVisibility.set(canSetActivationPolicy);
+  if (canSetActivationPolicy) {
+    effect(() => {
+      const mode = state().prefs?.dockVisibility ?? "show";
+      const policy =
+        mode === "hide"
+          ? "accessory"
+          : mode === "follow-window"
+            ? (windowOpen() && !windowHidden() ? "regular" : "accessory")
+            : "regular";
+      setActivationPolicy.call(Application, policy);
+    });
+  }
+
+  effect(() => {
+    void state().prefs?.lightMode;
+    void state().prefs?.lightDelaySeconds;
+    lightMode.syncPrefs();
+  });
 
   if (platform.os === "macos") {
     effect(() => {
@@ -416,6 +476,7 @@ function Root() {
   });
 
   cleanup(() => {
+    lightMode.dispose();
     stopTrayInvalidated();
     shortcutSync.dispose();
     trayController?.dispose();
@@ -469,7 +530,6 @@ if (nativeQuit) {
     switch (method) {
       case "desktop.window.close": return closeWindow(true);
       case "desktop.window.restart": return shutdown(true);
-      case "desktop.window.repaint": return;
       case "desktop.clipboard.write":
         if (platform.os === "macos" || platform.os === "windows") {
           return request("host.clipboard.write", params);

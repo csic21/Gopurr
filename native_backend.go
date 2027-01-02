@@ -373,7 +373,7 @@ func runNativeBackend(args []string) error {
 	}
 	a.StartBackground()
 	if *stdio {
-		go runTraySignatureWatcher(trayWatchCtx, time.Second, trayNotify, func(ctx context.Context) (bool, error) {
+		go runTraySignatureWatcher(trayWatchCtx, 8*time.Second, trayNotify, func(ctx context.Context) (bool, error) {
 			if a.ShuttingDown() {
 				return false, nil
 			}
@@ -452,6 +452,8 @@ func runNativeBackend(args []string) error {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+		case "host.events.subscribe":
+			return nil, errors.New("event subscription requires stdio transport")
 		case "host.events":
 			var p struct {
 				After  uint64 `json:"after"`
@@ -558,7 +560,7 @@ func runNativeBackend(args []string) error {
 			defer closeFixture()
 		}
 		go func() {
-			if err := serveStdio(os.Stdin, out, dispatch); err != nil {
+			if err := serveStdioWithEvents(os.Stdin, out, dispatch, events); err != nil {
 				log.Print(err)
 			}
 			requestStop()
@@ -579,10 +581,14 @@ func runNativeBackend(args []string) error {
 	// mistake it for a live backend.
 	_ = os.Remove(nativehost.SessionPath(*home))
 	go func() {
-		// Check on each second boundary, aligned with the backend's
-		// other per-second maintenance wakeups.
+		// In stdio mode, stdin EOF detects parent exit immediately; poll less
+		// often as a fallback to avoid waking idle backends every second.
+		interval := time.Second
+		if *stdio {
+			interval = 5 * time.Second
+		}
 		for {
-			time.Sleep(clock.Delay(time.Second))
+			time.Sleep(clock.Delay(interval))
 			if !nativeParentAlive(*parent) {
 				requestStop()
 				return

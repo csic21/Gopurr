@@ -24,5 +24,9 @@ for (const [width, height] of [[840,560],[1060,720]]) {
       await app.waitFor("id:"+target);
     }
     expect(app.texts()).not.toContain("显示程序坞图标");
+    expect(app.texts()).not.toContain("全局快捷键");
+    await app.press("text:维护");
+    await app.waitFor("text:在文件管理器中打开");
+    expect(app.texts()).not.toContain("在访达中打开");
   });
 }

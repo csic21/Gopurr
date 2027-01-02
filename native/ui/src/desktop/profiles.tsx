@@ -630,7 +630,7 @@ export function ProfilesPage(p: PageProps) {
   />;
 
   const currentCard = (item: any) => <View class="rounded-2xl bg-surface border overflow-hidden flex-row" style={{ borderColor: tint(colors().accent, dark() ? "45" : "4d"), boxShadow: elevation("surface") }}>
-    <View class="w-[3.5px] bg-accent" />
+    <View class="w-[3px] my-3 ml-[2px] rounded-full bg-accent shrink-0" />
     <View class="flex-1 min-w-0 px-[18px] py-[15px] gap-[10px]">
       <Row gap={12} style={{ minWidth: 0 }}>
         {iconTile(profileIcon(item), 32, true)}

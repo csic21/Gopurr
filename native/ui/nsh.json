@@ -41,7 +41,6 @@
       "desktop.window.close",
       "desktop.window.restart",
       "desktop.window.dirty",
-      "desktop.window.repaint",
       "android.session",
       "android.connect",
       "android.disconnect",

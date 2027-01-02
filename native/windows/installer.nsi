@@ -71,24 +71,20 @@ Section
 !else
   Call CloseApp
   SetOutPath "$INSTDIR"
-  File /r /x "Gopurr.exe" /x "gopurr-desktop.exe" "${PAYLOAD}\*"
+  File /r /x "gopurr-desktop.exe" "${PAYLOAD}\*"
   SetOutPath "$INSTDIR\nsh\assets"
   File "${PAYLOAD}\nsh\assets\gopurr-desktop.exe"
   SetOutPath "$INSTDIR"
-  Delete "$INSTDIR\Gopurr.exe"
-  System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\Gopurr.exe", w "$INSTDIR\nsh\assets\gopurr-desktop.exe", p 0) i .r0'
-  IntCmp $0 0 0 +2 +2
-  CopyFiles /SILENT "$INSTDIR\nsh\assets\gopurr-desktop.exe" "$INSTDIR\Gopurr.exe"
   Delete "$INSTDIR\gopurr-desktop.exe"
-  System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\gopurr-desktop.exe", w "$INSTDIR\nsh\assets\gopurr-desktop.exe", p 0) i .r0'
+  System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\gopurr-desktop.exe", w "$INSTDIR\Gopurr.exe", p 0) i .r0'
   IntCmp $0 0 0 +2 +2
-  CopyFiles /SILENT "$INSTDIR\nsh\assets\gopurr-desktop.exe" "$INSTDIR\gopurr-desktop.exe"
+  CopyFiles /SILENT "$INSTDIR\Gopurr.exe" "$INSTDIR\gopurr-desktop.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortCut "$SMPROGRAMS\Gopurr.lnk" "$INSTDIR\Gopurr.exe"
+  CreateShortCut "$SMPROGRAMS\Gopurr.lnk" "$INSTDIR\Gopurr.exe" "" "$INSTDIR\Gopurr.ico" 0
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "DisplayName" "Gopurr"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "Publisher" "Gopurr"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "DisplayIcon" "$INSTDIR\Gopurr.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "DisplayIcon" "$INSTDIR\Gopurr.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -105,7 +101,7 @@ Section
 SectionEnd
 Function CreateDesktopShortcut
   SetOutPath "$INSTDIR"
-  CreateShortCut "$DESKTOP\Gopurr.lnk" "$INSTDIR\Gopurr.exe"
+  CreateShortCut "$DESKTOP\Gopurr.lnk" "$INSTDIR\Gopurr.exe" "" "$INSTDIR\Gopurr.ico" 0
 FunctionEnd
 Section "Uninstall"
   Call un.CloseApp

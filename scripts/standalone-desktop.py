@@ -126,6 +126,12 @@ def main():
         backend = Path(work) / ("gopurr-desktop.exe" if windows else "gopurr-desktop")
         run("go", "build", "-tags", "standalone,with_gvisor", "-ldflags", flags,
             "-o", backend, ".", env=dict(os.environ, CGO_ENABLED="0" if windows else "1"))
+        launcher = None
+        if windows:
+            launcher = Path(work) / "gopurr-launcher.exe"
+            launcher_flags = "-s -w -H=windowsgui -X gopurr/internal/buildinfo.Version=" + version
+            run("go", "build", "-ldflags", launcher_flags,
+                "-o", launcher, "./cmd/gopurr-launcher", env=dict(os.environ, CGO_ENABLED="0"))
         src = Path(work) / "ui"
         stage(src, target, backend, args)
         pkg_env = windows_package_env(work) if windows else None
@@ -135,9 +141,11 @@ def main():
             runner = root / "Gopurr.exe"
             runner.replace(root / "GopurrUI.exe")
             helper = root / "nsh/assets" / backend.name
-            for path in (runner, root / backend.name):
-                path.unlink(missing_ok=True)
-                os.link(helper, path)
+            runner.unlink(missing_ok=True)
+            shutil.copy2(launcher, runner)
+            compat = root / backend.name
+            compat.unlink(missing_ok=True)
+            os.link(runner, compat)
             if args.output:
                 shutil.copytree(root, args.output, dirs_exist_ok=True)
                 return
@@ -151,14 +159,17 @@ def main():
             helper = resources / "nsh/assets" / backend.name
             helper.chmod(0o755)
             run("codesign", "--force", "--sign", "-", helper)
-            shutil.copy2(helper, resources / backend.name)
+            compat = resources / backend.name
+            if compat.exists() or compat.is_symlink():
+                compat.unlink()
+            compat.symlink_to("nsh/assets/" + backend.name)
             if args.output:
-                shutil.copytree(app, args.output)
+                shutil.copytree(app, args.output, symlinks=True)
                 return
             run("codesign", "--force", "--sign", "-", app)
             run("codesign", "--verify", "--deep", "--strict", app)
             image = out / "Gopurr.dmg"
-            size = sum(f.stat().st_size for f in app.rglob("*") if f.is_file())
+            size = sum(f.stat().st_size for f in app.rglob("*") if f.is_file() and not f.is_symlink())
             run("hdiutil", "create", "-ov", "-size", f"{size // (1 << 20) + 128}m", "-format", "UDZO", "-srcfolder", app, image)
             run("hdiutil", "verify", image)
         if os.environ.get("GITHUB_ACTIONS") == "true":

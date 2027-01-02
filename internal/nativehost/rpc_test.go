@@ -124,6 +124,49 @@ func TestEventsWaitSinceWakesOnAddAndCancels(t *testing.T) {
 	}
 }
 
+func TestEventsWaitNextWakesOnAddAndCancels(t *testing.T) {
+	e := &Events{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Already-buffered event returns immediately.
+	e.Add("tray", nil)
+	if got := e.WaitNext(ctx, 0); len(got) != 1 || got[0].ID != 1 || got[0].Kind != "tray" {
+		t.Fatalf("immediate WaitNext = %+v", got)
+	}
+
+	gotCh := make(chan []Event, 1)
+	go func() {
+		gotCh <- e.WaitNext(ctx, 1)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	e.Add("show", "settings")
+	select {
+	case got := <-gotCh:
+		if len(got) != 1 || got[0].ID != 2 || got[0].Kind != "show" {
+			t.Fatalf("WaitNext wake = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("WaitNext did not wake on Add")
+	}
+
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	done := make(chan []Event, 1)
+	go func() {
+		done <- e.WaitNext(cancelCtx, 2)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	cancelNow()
+	select {
+	case got := <-done:
+		if len(got) != 0 {
+			t.Fatalf("canceled WaitNext = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("WaitNext did not exit on cancel")
+	}
+}
+
 func TestClientDisconnectCancelsHandler(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "gp-cancel-")
 	if err != nil {

@@ -8,7 +8,30 @@ export function backendAssetPath(os: string = platform.os): string {
   return os === "windows" ? "asset:/gopurr-desktop.exe" : "asset:/gopurr-desktop";
 }
 
-export function startBackend(onExit:(code:number|null)=>void, launchArgs:string[]) {
+export interface StdioEvent {
+  id: number;
+  kind: string;
+  value?: any;
+}
+
+export function routeStdioLine(
+  line: string,
+  onReply: (id: number, result: any, error?: string) => void,
+  onEvent?: (event: StdioEvent) => void,
+) {
+  const frame = JSON.parse(line);
+  if (frame && typeof frame === "object" && frame.event && frame.id === undefined) {
+    onEvent?.(frame.event as StdioEvent);
+    return;
+  }
+  onReply(frame.id, frame.result, frame.error);
+}
+
+export function startBackend(
+  onExit:(code:number|null)=>void,
+  launchArgs:string[],
+  onEvent?:(event:StdioEvent)=>void,
+) {
   const links = launchArgs.filter(arg=>/^(gopurr|clash):\/\//.test(arg));
   // Older runners ignore the additional option and have no drain method.
   const options = {stdin:"pipe" as const, shutdownGraceMs:1800};
@@ -38,8 +61,7 @@ export function startBackend(onExit:(code:number|null)=>void, launchArgs:string[
     buffer = lines.pop()!;
     for (const line of lines) {
       try {
-        const reply = JSON.parse(line);
-        pending.get(reply.id)?.(reply.result, reply.error);
+        routeStdioLine(line, (id, result, failure) => pending.get(id)?.(result, failure), onEvent);
       } catch {
         fail("Invalid backend reply");
         child.end();

@@ -18,21 +18,20 @@ $env:GOMODCACHE = "$root/.cache/mod"
 $env:GOCACHE = "$root/.cache/build"
 $env:GOTOOLCHAIN = 'go1.27.5'
 $env:GOFLAGS = '-tags=with_gvisor'
+$iconTool = "$root/.cache/windows-icon.exe"
+$previousCgo = $env:CGO_ENABLED
+$env:CGO_ENABLED = '0'
+$iconBuild = Start-Process -FilePath 'go' -ArgumentList @('build', '-o', $iconTool, './scripts/windows-icon') -NoNewWindow -PassThru
+if ($null -eq $previousCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $previousCgo }
+
 $nsh = (& "$PSScriptRoot/bootstrap-nsh-windows.ps1" | Select-Object -Last 1)
 if (-not $nsh -or -not (Test-Path $nsh)) { throw 'NSH SDK executable missing' }
 
 & python native/ui/sync-assets.py
 if ($LASTEXITCODE) { throw 'Sync NSH assets failed' }
 
-$iconTool = "$root/.cache/windows-icon.exe"
-$previousCgo = $env:CGO_ENABLED
-$env:CGO_ENABLED = '0'
-try {
-    & go build -o $iconTool ./scripts/windows-icon
-    if ($LASTEXITCODE) { throw 'Build Windows icon helper failed' }
-} finally {
-    if ($null -eq $previousCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $previousCgo }
-}
+$iconBuild.WaitForExit()
+if ($iconBuild.ExitCode -ne 0) { throw 'Build Windows icon helper failed' }
 & $iconTool -out "$stage/Gopurr.ico"
 if ($LASTEXITCODE) { throw 'Build Windows icon failed' }
 # The notification-area icons are explicit light/dark badges, not templates.

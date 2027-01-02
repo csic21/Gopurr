@@ -54,8 +54,10 @@ jobs:
         id: gobuild
         with:
           path: .cache/build
-          key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-          restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+          key: gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+            gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: govulncheck
         with:
@@ -107,7 +109,7 @@ jobs:
           sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
           clang_path="$(xcrun --sdk macosx --find clang)"
           CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_LDFLAGS="-isysroot $sdk_path" CGO_CFLAGS="-isysroot $sdk_path" CC="$clang_path" \
-            go build -o "$PWD/.cache/warm-gopurr-desktop" .
+            go build -tags standalone,with_gvisor -o "$PWD/.cache/warm-gopurr-desktop" .
           rm -f "$PWD/.cache/warm-gopurr-desktop"
       - name: Warm Windows standalone Go cache for releases
         if: ${{ runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.gobuild.outputs.cache-hit != 'true' }}
@@ -115,7 +117,9 @@ jobs:
         run: |
           go build -tags standalone,with_gvisor -o "$PWD/.cache/warm-gopurr.exe" .
           if ($LASTEXITCODE) { throw 'Warm Windows standalone Go build failed' }
-          Remove-Item "$PWD/.cache/warm-gopurr.exe" -Force -ErrorAction SilentlyContinue
+          go build -o "$PWD/.cache/warm-gopurr-launcher.exe" ./cmd/gopurr-launcher
+          if ($LASTEXITCODE) { throw 'Warm Windows launcher Go build failed' }
+          Remove-Item "$PWD/.cache/warm-gopurr.exe", "$PWD/.cache/warm-gopurr-launcher.exe" -Force -ErrorAction SilentlyContinue
       - name: Free macOS runner disk space if low
         # The MacCloud image can ship a large Android SDK/emulator (~13 GB)
         # that this job never builds. Clear it only when free space < 30 GiB.
@@ -218,7 +222,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.gobuild.outputs.cache-hit != 'true' }}
         with:
           path: .cache/build
-          key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !startsWith(github.ref, 'refs/tags/') && steps.govulncheck.outputs.cache-hit != 'true' }}
         with:

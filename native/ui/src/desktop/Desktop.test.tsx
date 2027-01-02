@@ -382,3 +382,15 @@ test("proxies page refreshes editor metadata when active profile gets a new loca
   await app.waitFor("text:删除节点");
   expect(app.shows("text:删除节点")).toBe(true);
 });
+
+test("macOS settings omit Dock visibility until runtime activation policy is supported", async () => {
+  const app = await open("../../Desktop.tsx", { host: host(), width: 840, height: 560, platform: "macos", locale: "zh-CN" });
+  await app.press("id:desktop-nav-settings");
+  await app.waitFor("text:启动与行为");
+  expect(app.texts()).not.toContain("显示程序坞图标");
+  await app.press("text:编辑快捷键");
+  await app.waitFor("text:例如 Cmd+Shift+G。留空以禁用；快捷键不能重复。");
+  await app.press("text:关闭");
+  await app.press("text:维护");
+  await app.waitFor("text:在访达中打开");
+});

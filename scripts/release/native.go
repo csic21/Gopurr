@@ -117,7 +117,7 @@ func nativeDMG(app, output string) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if !d.IsDir() {
+		if !d.IsDir() && d.Type().IsRegular() {
 			if info, infoErr := d.Info(); infoErr == nil {
 				total += info.Size()
 			}

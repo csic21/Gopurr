@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/gzip"
+	"golang.org/x/sys/windows"
 
 	"gopurr/internal/nativehost"
 	"gopurr/internal/securefs"
@@ -90,16 +91,17 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	for _, fx := range fixtures {
 		t.Logf("Building isolated Windows update fixture %s", fx.version)
 		flags := "-H=windowsgui -X main.standaloneProfile=production -X gopurr/internal/buildinfo.Version=" + fx.version
-		helper := filepath.Join(fx.app, "gopurr-desktop.exe")
+		helper := filepath.Join(fx.app, "nsh/assets/gopurr-desktop.exe")
 		fixtureCommand(t, repo, os.Environ(), "go", "build", "-tags", "standalone,with_gvisor,desktopfixture", "-ldflags", flags, "-o", helper, ".")
-		body, err := os.ReadFile(helper)
+		launcherFlags := "-s -w -H=windowsgui -X gopurr/internal/buildinfo.Version=" + fx.version
+		launcher := filepath.Join(fx.app, "Gopurr.exe")
+		fixtureCommand(t, repo, os.Environ(), "go", "build", "-ldflags", launcherFlags, "-o", launcher, "./cmd/gopurr-launcher")
+		body, err := os.ReadFile(launcher)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"Gopurr.exe", "nsh/assets/gopurr-desktop.exe"} {
-			if err = os.WriteFile(filepath.Join(fx.app, name), body, 0755); err != nil {
-				t.Fatal(err)
-			}
+		if err = os.WriteFile(filepath.Join(fx.app, "gopurr-desktop.exe"), body, 0755); err != nil {
+			t.Fatal(err)
 		}
 		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: fx.version, DataDirectory: "Gopurr"}
 		body, _ = json.Marshal(m)
@@ -149,6 +151,20 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		}
 		return cmd
 	}
+	waitPIDExit := func(pid uint32) {
+		if pid == 0 {
+			return
+		}
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			return
+		}
+		defer windows.CloseHandle(h)
+		event, err := windows.WaitForSingleObject(h, 30000)
+		if err != nil || event != windows.WAIT_OBJECT_0 {
+			t.Fatalf("process %d did not exit after graceful shutdown (event=%v err=%v)", pid, event, err)
+		}
+	}
 	stopHost := func(cmd *exec.Cmd, session windowsSession) {
 		t.Helper()
 		if session.Socket != "" {
@@ -159,11 +175,15 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		select {
 		case err := <-done:
 			if err != nil {
-				t.Fatalf("NSH host exit: %v", err)
+				t.Fatalf("NSH launcher exit: %v", err)
 			}
 		case <-time.After(30 * time.Second):
 			_ = cmd.Process.Kill()
-			t.Fatal("NSH host did not exit after graceful shutdown")
+			t.Fatal("NSH launcher did not exit promptly")
+		}
+		waitPIDExit(session.FrontendPID)
+		if session.BackendPID > 0 {
+			waitPIDExit(uint32(session.BackendPID))
 		}
 	}
 
@@ -174,6 +194,16 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		if latest, err := readWindowsSession(sessionPath); err == nil {
 			session = latest
 			_, _ = session.request("host.shutdown", nil)
+			if session.FrontendPID > 0 {
+				if p, err := os.FindProcess(int(session.FrontendPID)); err == nil {
+					_ = p.Kill()
+				}
+			}
+			if session.BackendPID > 0 {
+				if p, err := os.FindProcess(session.BackendPID); err == nil {
+					_ = p.Kill()
+				}
+			}
 		}
 	}()
 	waitWindows(t, 90*time.Second, func() bool {

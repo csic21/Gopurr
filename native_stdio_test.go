@@ -251,3 +251,83 @@ func TestIsTrayMutatingMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestStdioEventsSubscribePushAndEOF(t *testing.T) {
+	input, w := io.Pipe()
+	r, output := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+
+	events := &nativehost.Events{}
+	events.Add("show", "overview")
+	done := make(chan error, 1)
+	go func() {
+		done <- serveStdioWithEvents(input, output, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			return map[string]string{"method": method}, nil
+		}, events)
+	}()
+
+	lines := bufio.NewReader(r)
+
+	// Before subscribing, ordinary RPCs emit no push event frames.
+	if _, err := io.WriteString(w, `{"id":1,"method":"host.ping","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := lines.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ping struct {
+		ID    uint64          `json:"id"`
+		Event json.RawMessage `json:"event"`
+	}
+	if err := json.Unmarshal(raw, &ping); err != nil || ping.ID != 1 || len(ping.Event) != 0 {
+		t.Fatalf("unexpected pre-subscribe frame: %s (%v)", raw, err)
+	}
+
+	// Subscribing returns backlog first and then pushes subsequent events.
+	if _, err := io.WriteString(w, `{"id":2,"method":"host.events.subscribe","params":{"after":0}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = lines.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sub struct {
+		ID     uint64 `json:"id"`
+		Result struct {
+			Subscribed bool               `json:"subscribed"`
+			Events     []nativehost.Event `json:"events"`
+		} `json:"result"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &sub); err != nil || sub.ID != 2 || sub.Error != "" || !sub.Result.Subscribed || len(sub.Result.Events) != 1 || sub.Result.Events[0].ID != 1 {
+		t.Fatalf("unexpected subscribe reply: %s (%v)", raw, err)
+	}
+
+	events.Add("tray", nil)
+	raw, err = lines.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pushed struct {
+		ID    *uint64          `json:"id"`
+		Event nativehost.Event `json:"event"`
+	}
+	if err := json.Unmarshal(raw, &pushed); err != nil || pushed.ID != nil || pushed.Event.ID != 2 || pushed.Event.Kind != "tray" {
+		t.Fatalf("unexpected pushed event frame: %s (%v)", raw, err)
+	}
+
+	// Closing stdin cancels the push goroutine and returns cleanly.
+	_ = w.Close()
+	go io.Copy(io.Discard, r)
+	defer output.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("EOF did not stop subscribed stdio server")
+	}
+}

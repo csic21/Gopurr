@@ -1,6 +1,8 @@
 import { expect, test } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
-import { backendAssetPath } from "./stdio";
+import { backendAssetPath, routeStdioLine } from "./stdio";
+import type { StdioEvent } from "./stdio";
+import { createLightModeController } from "./light-mode";
 import { mapHostPlatform } from "./client";
 import { createShortcutSync, normalizeShortcut } from "./shortcuts";
 import { createTrayController, mapTrayItems } from "./tray";
@@ -255,4 +257,101 @@ test("createShortcutSync registers only on Windows, diffs stale bindings, swaps 
   expect(registered.size).toBe(0);
   await sync.sync(["Ctrl+Alt+G"]);
   expect(registered.size).toBe(0);
+});
+
+test("routeStdioLine distinguishes pushed events from RPC replies", () => {
+  const replies: Array<{ id: number; result: any; error?: string }> = [];
+  const events: StdioEvent[] = [];
+  routeStdioLine(
+    JSON.stringify({ id: 7, result: { ok: true } }),
+    (id, result, error) => replies.push({ id, result, error }),
+    event => events.push(event),
+  );
+  routeStdioLine(
+    JSON.stringify({ event: { id: 3, kind: "tray" } }),
+    (id, result, error) => replies.push({ id, result, error }),
+    event => events.push(event),
+  );
+  routeStdioLine(
+    JSON.stringify({ id: 8, result: null, error: "boom" }),
+    (id, result, error) => replies.push({ id, result, error }),
+    event => events.push(event),
+  );
+  expect(replies).toEqual([
+    { id: 7, result: { ok: true }, error: undefined },
+    { id: 8, result: null, error: "boom" },
+  ]);
+  expect(events).toEqual([{ id: 3, kind: "tray" }]);
+});
+
+test("createLightModeController schedules, cancels, guards drafts, and reacts to pref updates", () => {
+  let nextId = 1;
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  const setTimer = (fn: () => void, ms: number) => {
+    const id = nextId++;
+    timers.set(id, { fn, ms });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  };
+  const clearTimer = (id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  };
+  const fireAll = () => {
+    for (const [id, entry] of [...timers.entries()]) {
+      timers.delete(id);
+      entry.fn();
+    }
+  };
+
+  let enabled = true;
+  let delaySec = 30;
+  let dirty = false;
+  let releases = 0;
+
+  const ctrl = createLightModeController({
+    isEnabled: () => enabled,
+    delaySeconds: () => delaySec,
+    hasUnsavedDraft: () => dirty,
+    onRelease: () => { releases++; },
+    setTimer,
+    clearTimer,
+  });
+
+  // Hide arms release with configured delay.
+  ctrl.onHidden();
+  expect([...timers.values()].map(t => t.ms)).toEqual([30_000]);
+  fireAll();
+  expect(releases).toBe(1);
+
+  // Reopening before the timer cancels release.
+  ctrl.onShown();
+  ctrl.onHidden();
+  expect(timers.size).toBe(1);
+  ctrl.onShown();
+  expect(timers.size).toBe(0);
+  fireAll();
+  expect(releases).toBe(1);
+
+  // Unsaved draft blocks release.
+  dirty = true;
+  ctrl.onHidden();
+  fireAll();
+  expect(releases).toBe(1);
+
+  // Disabling lightMode while hidden cancels the pending timer; re-enabling re-arms it.
+  dirty = false;
+  ctrl.onShown();
+  ctrl.onHidden();
+  expect(timers.size).toBe(1);
+  enabled = false;
+  ctrl.syncPrefs();
+  expect(timers.size).toBe(0);
+  enabled = true;
+  delaySec = 60;
+  ctrl.syncPrefs();
+  expect([...timers.values()].map(t => t.ms)).toEqual([60_000]);
+  fireAll();
+  expect(releases).toBe(2);
+
+  ctrl.dispose();
+  expect(timers.size).toBe(0);
 });

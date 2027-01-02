@@ -151,7 +151,7 @@ Android 应用更新使用独立宿主方法 `android.update`、`android.update.
 
 ## Windows 正式桌面
 
-Windows 10 1809 及以上 x64 使用 Go 入口 `Gopurr.exe` 处理服务和辅助命令。交互启动时它运行预编译的 NSH 界面 `GopurrUI.exe`。TSX 通过标准输入输出与 `nsh/assets/gopurr-desktop.exe` 通信。根目录保留同版本的 Go 后台以兼容原有入口；打包时 NSIS 仅压缩一份 Go 二进制并通过 NTFS 硬链接复用到 `Gopurr.exe` 和 `gopurr-desktop.exe`，`scripts/standalone-desktop.py` 跳过 NSH 自带的一次性 Inno Setup 编译，更新归档采用 gzip level 3，`windows-linker` 由 `nsh-v2-0.12.0-windows` 缓存。
+Windows 10 1809 及以上 x64 使用极简 Go 入口 `Gopurr.exe`（`cmd/gopurr-launcher`，不含 mihomo/gvisor）处理交互启动与命令行转发：交互启动通过 `cmd.Start()` 拉起预编译 NSH 界面 `GopurrUI.exe` 后立即退出，不额外常驻 Go 进程；服务和辅助命令同步转发至唯一的完整后端 `nsh/assets/gopurr-desktop.exe`。根目录保留硬链接至 `Gopurr.exe` 的 `gopurr-desktop.exe` 以兼容旧入口。打包时 `scripts/standalone-desktop.py` 跳过 NSH 自带的一次性 Inno Setup 编译，Windows 与 macOS 更新归档均使用 `pgzip` 并行压缩，macOS 兼容路径 `Contents/Resources/gopurr-desktop` 采用相对符号链接指向 `nsh/assets/gopurr-desktop`，`windows-linker` 由 `nsh-v2-0.12.0-windows` 缓存。桌面 `--stdio` 通道支持可选 `host.events.subscribe` 服务端直推，轻量模式在隐藏窗口超时且无未保存草稿时卸载窗口树。
 
 原 `%APPDATA%\Gopurr` 数据原位保留，首次接管保存私有 `migration-nsh-v1` 快照。NSH 更新归档使用单一顶层 `Gopurr/` 目录，包内同时提供新卸载器；程序身份、安装路径、协议和快捷方式沿用原值。
 

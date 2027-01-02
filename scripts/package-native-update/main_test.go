@@ -60,6 +60,7 @@ func TestPackageWritesOfficialSingleAppArchive(t *testing.T) {
 	files := map[string]string{
 		"Contents/Info.plist":                            "plist",
 		"Contents/MacOS/Gopurr":                          "host",
+		"Contents/Resources/nsh/assets/gopurr-desktop":   "backend",
 		"Contents/Resources/nsh/assets/nsh-updater.json": "{}",
 	}
 	for name, body := range files {
@@ -68,6 +69,11 @@ func TestPackageWritesOfficialSingleAppArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("nsh/assets/gopurr-desktop", filepath.Join(app, "Contents/Resources/gopurr-desktop")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,6 +97,7 @@ func TestPackageWritesOfficialSingleAppArchive(t *testing.T) {
 	}
 	tr := tar.NewReader(gz)
 	seen := map[string]bool{}
+	links := map[string]string{}
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -102,12 +109,19 @@ func TestPackageWritesOfficialSingleAppArchive(t *testing.T) {
 		if !strings.HasPrefix(hdr.Name, "Gopurr.app/") && hdr.Name != "Gopurr.app" {
 			t.Fatalf("archive entry outside Gopurr.app: %q", hdr.Name)
 		}
-		seen[strings.TrimPrefix(hdr.Name, "Gopurr.app/")] = true
+		rel := strings.TrimPrefix(hdr.Name, "Gopurr.app/")
+		seen[rel] = true
+		if hdr.Typeflag == tar.TypeSymlink {
+			links[rel] = hdr.Linkname
+		}
 	}
 	for name := range files {
 		if !seen[name] {
 			t.Fatalf("archive is missing %s", name)
 		}
+	}
+	if runtime.GOOS != "windows" && links["Contents/Resources/gopurr-desktop"] != "nsh/assets/gopurr-desktop" {
+		t.Fatalf("archive did not preserve relative backend symlink: %v", links)
 	}
 	if _, _, err := packageBundle(options{app: app, out: out}, c); err == nil {
 		t.Fatal("overwrote an existing archive")
@@ -223,7 +237,6 @@ func TestValidateStandaloneMacApp(t *testing.T) {
 		files := map[string][]byte{
 			"Contents/Info.plist":                            plist,
 			"Contents/MacOS/Gopurr":                          hostBytes,
-			"Contents/Resources/gopurr-desktop":              helperBytes,
 			"Contents/Resources/native-build.json":           markerJSON,
 			"Contents/Resources/TrayTemplate.png":            []byte("png"),
 			"Contents/Resources/LICENSE":                     []byte("license"),
@@ -236,9 +249,11 @@ func TestValidateStandaloneMacApp(t *testing.T) {
 		}
 		writeBundleFiles(t, app, files, map[string]os.FileMode{
 			"Contents/MacOS/Gopurr":                        0o755,
-			"Contents/Resources/gopurr-desktop":            0o755,
 			"Contents/Resources/nsh/assets/gopurr-desktop": 0o755,
 		})
+		if err := os.Symlink("nsh/assets/gopurr-desktop", filepath.Join(app, "Contents/Resources/gopurr-desktop")); err != nil {
+			t.Fatal(err)
+		}
 		return app
 	}
 	o := options{bundleID: "io.github.gopurr.app", nshID: "io.github.gopurr.nsh.preview", production: true}
@@ -246,7 +261,30 @@ func TestValidateStandaloneMacApp(t *testing.T) {
 
 	o.app = makeApp(c.ID, c.ID, caps, helperBytes)
 	if err := validateBundle(o, c, inspect); err != nil {
-		t.Fatalf("expected valid macOS bundle, got: %v", err)
+		t.Fatalf("expected valid macOS bundle with relative symlink, got: %v", err)
+	}
+
+	// Wrong symlink target must be rejected.
+	badLink := makeApp(c.ID, c.ID, caps, helperBytes)
+	linkPath := filepath.Join(badLink, "Contents/Resources/gopurr-desktop")
+	_ = os.Remove(linkPath)
+	if err := os.Symlink("nsh/bundle.nshc", linkPath); err != nil {
+		t.Fatal(err)
+	}
+	o.app = badLink
+	if err := validateBundle(o, c, inspect); err == nil {
+		t.Fatal("accepted macOS bundle with wrong backend symlink target")
+	}
+
+	// Regular identical copy remains accepted; mismatched copy is rejected.
+	o.app = makeApp(c.ID, c.ID, caps, helperBytes)
+	linkPath = filepath.Join(o.app, "Contents/Resources/gopurr-desktop")
+	_ = os.Remove(linkPath)
+	if err := os.WriteFile(linkPath, helperBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBundle(o, c, inspect); err != nil {
+		t.Fatalf("expected valid macOS bundle with regular copy, got: %v", err)
 	}
 
 	o.app = makeApp(c.ID, c.ID, `{}`, helperBytes)
@@ -256,6 +294,10 @@ func TestValidateStandaloneMacApp(t *testing.T) {
 
 	different := append(append([]byte{}, helperBytes...), 0)
 	o.app = makeApp(c.ID, c.ID, caps, different)
+	_ = os.Remove(filepath.Join(o.app, "Contents/Resources/gopurr-desktop"))
+	if err := os.WriteFile(filepath.Join(o.app, "Contents/Resources/gopurr-desktop"), helperBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := validateBundle(o, c, inspect); err == nil {
 		t.Fatal("accepted macOS bundle with mismatched embedded backend")
 	}

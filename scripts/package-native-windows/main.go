@@ -18,10 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
-	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/pgzip"
 )
 
 const target = "windows-amd64"
@@ -191,11 +192,9 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"gopurr-desktop.exe", "nsh/assets/gopurr-desktop.exe"} {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
-		if err != nil || !bytes.Equal(host, data) {
-			return fmt.Errorf("inconsistent Go executable %s", name)
-		}
+	compat, err := os.ReadFile(filepath.Join(root, "gopurr-desktop.exe"))
+	if err != nil || !bytes.Equal(host, compat) {
+		return errors.New("inconsistent Go launcher gopurr-desktop.exe")
 	}
 
 	var m marker
@@ -224,23 +223,32 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 			return errors.New("NSH updater configuration does not match the release identity and trust")
 		}
 	}
-	bi, err := inspect.readBuildInfo(filepath.Join(root, "gopurr-desktop.exe"))
-	if err != nil {
-		return err
-	}
-	settings := map[string]string{}
-	for _, s := range bi.Settings {
-		settings[s.Key] = s.Value
-	}
-	if bi.Path != "gopurr" || settings["GOOS"] != "windows" || settings["GOARCH"] != "amd64" {
-		return errors.New("backend is not the Gopurr Windows amd64 application")
-	}
-	symbols, err := linkSymbols(settings["-ldflags"])
-	if err != nil {
-		return err
-	}
-	if symbols["gopurr/internal/buildinfo.Version"] != c.Version {
-		return errors.New("missing trusted helper version linker setting")
+	for _, spec := range []struct {
+		file string
+		path string
+		desc string
+	}{
+		{"Gopurr.exe", "gopurr/cmd/gopurr-launcher", "launcher"},
+		{"nsh/assets/gopurr-desktop.exe", "gopurr", "backend"},
+	} {
+		bi, err := inspect.readBuildInfo(filepath.Join(root, filepath.FromSlash(spec.file)))
+		if err != nil {
+			return fmt.Errorf("read %s build metadata: %w", spec.desc, err)
+		}
+		settings := map[string]string{}
+		for _, s := range bi.Settings {
+			settings[s.Key] = s.Value
+		}
+		if bi.Path != spec.path || settings["GOOS"] != "windows" || settings["GOARCH"] != "amd64" {
+			return fmt.Errorf("%s is not the Gopurr Windows amd64 executable (%s)", spec.desc, spec.path)
+		}
+		symbols, err := linkSymbols(settings["-ldflags"])
+		if err != nil {
+			return err
+		}
+		if symbols["gopurr/internal/buildinfo.Version"] != c.Version {
+			return fmt.Errorf("missing trusted %s version linker setting", spec.desc)
+		}
 	}
 	return nil
 }
@@ -304,8 +312,13 @@ func packageDirectoryWithLevel(root, out string, c config, level int) error {
 		return err
 	}
 	defer os.Remove(file.Name())
-	gzipWriter, err := gzip.NewWriterLevel(file, level)
+	gzipWriter, err := pgzip.NewWriterLevel(file, level)
 	if err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err = gzipWriter.SetConcurrency(1<<20, max(1, runtime.GOMAXPROCS(0))); err != nil {
+		_ = gzipWriter.Close()
 		_ = file.Close()
 		return err
 	}

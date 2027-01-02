@@ -2,7 +2,7 @@ import { batch, Canvas, cleanup, createAnimatedValue, effect, host, Image, keyma
 import { Tabs as NativeTabs, Tab } from "nsh/base";
 import { colors } from "../theme";
 import { language, tr } from "../i18n";
-import { busy, call, chromeHeight, chromeInset, clearTransientError, closeRequested, error, listenDesktopEvents, navigate, nativeCall, page, refresh, run, showDesktopFailure, sidebarCollapsed, state, transientError } from "./client";
+import { busy, call, chromeHeight, chromeInset, clearTransientError, closeRequested, error, listenDesktopEvents, loaded, navigate, nativeCall, page, refresh, run, showDesktopFailure, sidebarCollapsed, state, transientError } from "./client";
 import { Action, Feedback, Icon, Label, material, Modal, Row, StatusDot, tint , PressableRow } from "./ui";
 import { OverviewPage } from "./overview";
 import { ProfilesPage } from "./profiles";
@@ -19,20 +19,21 @@ export { hasUnsavedDesktopDraft } from "./drafts";
 import { navigationLayout } from "./navigation";
 import { DESKTOP_NAV as nav, NavigationFlight, brandLayout } from "./nav-flight";
 import logo from "../../assets/sidebar.png";
-// NSH does not rebuild a Button's content when only the appearance changes;
-// remount the page stack per scheme so labels always use the current palette.
+// NSH 0.12 keeps modal state in sync across schemes and windows natively.
 function DesktopPageStack(q:{page:Page;p:PageProps}) {const p=q.p;return <View class="flex-1 min-w-0"><If when={q.page==="overview"}><OverviewPage {...p}/></If><If when={q.page==="subs"}><ProfilesPage {...p}/></If><If when={q.page==="proxies"}><ProxiesPage {...p}/></If><If when={q.page==="conns"}><ConnectionsPage {...p}/></If><If when={q.page==="mesh"}><MeshPage {...p}/></If><If when={q.page==="rules"}><RulesPage {...p}/></If><If when={q.page==="logs"}><LogsPage {...p}/></If><If when={q.page==="settings"}><SettingsPage {...p}/></If></View>;}
 export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:boolean}={}) {
  // `settled` is the resting navigation. It changes only once the flight has
  // reached that pose, so the real labels are not shown while the overlay still
  // has them short of the end.
  const previewInitial=preview.motionProgress!==undefined||preview.motionCollapsed!==undefined;
- const collapsed=signal(preview.motionCollapsed??(preview.motionProgress!==undefined));
+ const restoredCollapsed=previewInitial?undefined:(loaded()?!!state().prefs.sidebarCollapsed:undefined);
+ const startCollapsed=preview.motionCollapsed??(preview.motionProgress!==undefined?true:(restoredCollapsed??false));
+ const collapsed=signal(startCollapsed);
  effect(()=>{sidebarCollapsed.set(collapsed());});
- const settled=signal(preview.motionCollapsed===true);
- const initial=signal(previewInitial);
+ const settled=signal(preview.motionCollapsed===true||restoredCollapsed===true);
+ const initial=signal(previewInitial||restoredCollapsed!==undefined);
  const navMoving=signal(preview.motionProgress!==undefined);
- const navProgress=createAnimatedValue(preview.motionProgress??(preview.motionCollapsed===true?1:0));
+ const navProgress=createAnimatedValue(preview.motionProgress??((preview.motionCollapsed===true||restoredCollapsed===true)?1:0));
  const closeBusy=signal(false),closeError=signal("");
  const continueInBackground=async()=>{if(closeBusy())return;closeBusy.set(true);closeError.set("");try{await call("desktop.prefs.save",{prefs:{closeToTrayAcknowledged:true}});await nativeCall("desktop.window.close");closeRequested.set(false);}catch(e){closeError.set(e instanceof Error?e.message:String(e));}finally{closeBusy.set(false);}};
  watchDesktopDraft("operations",()=>!!busy()||closeBusy());
@@ -93,7 +94,7 @@ export function DesktopApp(preview:{motionProgress?:number;motionCollapsed?:bool
  return <View class="flex-1 h-full overflow-hidden bg-bg" style={{backgroundImage:"radial-gradient(ellipse farthest-side at 90% 0%, "+colors().accent+(colorScheme()==="dark"?"0c":"09")+", transparent 64%)"}}>
  <View class="pointer-events-none absolute left-0 top-0 bottom-0 w-[184px] border-r border-border" style={{opacity:!settled()&&!moving()?1:0,...material("sidebar")}}/>
  <View class="flex-1 min-w-0" style={{pointerEvents:moving()?"none":"auto"}}><View testID="desktop-titlebar-drag" desktop={{windowDrag:platform.os==="macos"}} style={{height:titlebarHeight()}}/>
- <View testID="desktop-content" class="flex-1 min-w-0" style={{marginLeft:collapsed()?0:184,opacity:contentOpacity(),transform:contentTransform()}}><If when={!!transientError()}><View class={`${windowSize().width<960?"px-4":"px-6"} pb-[10px] gap-2`}><Feedback text={transientError()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={clearTransientError}/></Row></View></If><If when={!!error()}><View class={`${windowSize().width<960?"px-4":"px-6"} pb-[10px] gap-2`}><Feedback text={error()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={()=>error.set("")}/></Row></View></If><If when={colorScheme()==="light"}><DesktopPageStack page={page()} p={p}/></If><If when={colorScheme()==="dark"}><DesktopPageStack page={page()} p={p}/></If></View>
+ <View testID="desktop-content" class="flex-1 min-w-0" style={{marginLeft:collapsed()?0:184,opacity:contentOpacity(),transform:contentTransform()}}><If when={!!transientError()}><View class={`${windowSize().width<960?"px-4":"px-6"} pb-[10px] gap-2`}><Feedback text={transientError()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={clearTransientError}/></Row></View></If><If when={!!error()}><View class={`${windowSize().width<960?"px-4":"px-6"} pb-[10px] gap-2`}><Feedback text={error()} danger/><Row><Action label={tr("重试","Retry")} onPress={()=>reload(true)}/><Action label={tr("关闭提示","Dismiss")} onPress={()=>error.set("")}/></Row></View></If><DesktopPageStack page={page()} p={p}/></View>
  </View>
  <View class="pointer-events-none absolute right-[14px] h-[26px] flex-row items-center gap-[10px]" style={{top:(titlebarHeight()-26)/2}}>
  <If when={!!busy()&&!settled()}><Label text={tr("处理中…","Working…")} muted size={11}/></If>

@@ -26,7 +26,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/pgzip"
 )
 
 const updatePlatform = "macos-aarch64"
@@ -81,7 +81,7 @@ func run(args []string, out io.Writer, inspect inspectors) error {
 	f.StringVar(&o.bundleID, "bundle-id", "io.github.gopurr.native", "required NSH host bundle identifier")
 	f.StringVar(&o.nshID, "nsh-id", "io.github.gopurr.nsh.preview", "required embedded NSH app identifier")
 	f.BoolVar(&o.production, "production", false, "require the established desktop identity, data location and updater configuration")
-	f.IntVar(&o.compressionLevel, "compression-level", gzip.DefaultCompression, "gzip compression level")
+	f.IntVar(&o.compressionLevel, "compression-level", pgzip.DefaultCompression, "gzip compression level")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -180,16 +180,6 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if _, err := inspect.buildInfo(main); err == nil {
 		return errors.New("NSH host: expected the packaged NSH runner; refusing a Go executable")
 	}
-	if err := validateMachO(helper, false); err != nil {
-		return fmt.Errorf("desktop helper: %w", err)
-	}
-	bi, err := inspect.buildInfo(helper)
-	if err != nil {
-		return fmt.Errorf("read desktop helper build metadata: %w", err)
-	}
-	if err := validateHelper(bi, c); err != nil {
-		return err
-	}
 	resources := filepath.Join(o.app, "Contents/Resources/nsh")
 	var app struct {
 		ID string `json:"id"`
@@ -211,15 +201,36 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	}
 	asset := filepath.Join(resources, "assets/gopurr-desktop")
 	if err := validateMachO(asset, false); err != nil {
-		return err
+		return fmt.Errorf("desktop helper: %w", err)
 	}
-	backend, err := os.ReadFile(helper)
+	bi, err := inspect.buildInfo(asset)
 	if err != nil {
+		return fmt.Errorf("read desktop helper build metadata: %w", err)
+	}
+	if err := validateHelper(bi, c); err != nil {
 		return err
 	}
-	embedded, err := os.ReadFile(asset)
-	if err != nil || !bytes.Equal(backend, embedded) {
-		return errors.New("embedded Go backend differs from release helper")
+	helperInfo, err := os.Lstat(helper)
+	if err != nil {
+		return fmt.Errorf("desktop helper: %w", err)
+	}
+	if helperInfo.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(helper)
+		if err != nil || target != "nsh/assets/gopurr-desktop" {
+			return errors.New("desktop helper symlink must target nsh/assets/gopurr-desktop")
+		}
+	} else {
+		if err := validateMachO(helper, false); err != nil {
+			return fmt.Errorf("desktop helper: %w", err)
+		}
+		backend, err := os.ReadFile(helper)
+		if err != nil {
+			return err
+		}
+		embedded, err := os.ReadFile(asset)
+		if err != nil || !bytes.Equal(backend, embedded) {
+			return errors.New("embedded Go backend differs from release helper")
+		}
 	}
 	for _, name := range []string{"Contents/Resources/TrayTemplate.png", "Contents/Resources/nsh/bundle.nshc", "Contents/Resources/LICENSE", "Contents/Resources/THIRD_PARTY_NOTICES.md"} {
 		fi, e := os.Lstat(filepath.Join(o.app, name))
@@ -550,10 +561,14 @@ func (c *countWriter) Write(b []byte) (int, error) {
 }
 func writeArchive(w io.Writer, app string, level int) error {
 	if level == 0 {
-		level = gzip.DefaultCompression
+		level = pgzip.DefaultCompression
 	}
-	gz, e := gzip.NewWriterLevel(w, level)
+	gz, e := pgzip.NewWriterLevel(w, level)
 	if e != nil {
+		return e
+	}
+	if e = gz.SetConcurrency(1<<20, max(1, runtime.GOMAXPROCS(0))); e != nil {
+		_ = gz.Close()
 		return e
 	}
 	tw := tar.NewWriter(gz)

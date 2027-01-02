@@ -111,9 +111,13 @@ func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
 func fakeWindowsInspectors(version string) payloadInspectors {
 	return payloadInspectors{
 		checkPE: func(string, uint16) error { return nil },
-		readBuildInfo: func(string) (*buildinfo.BuildInfo, error) {
+		readBuildInfo: func(path string) (*buildinfo.BuildInfo, error) {
+			mod := "gopurr/cmd/gopurr-launcher"
+			if strings.HasSuffix(filepath.ToSlash(path), "nsh/assets/gopurr-desktop.exe") {
+				mod = "gopurr"
+			}
 			return &buildinfo.BuildInfo{
-				Path: "gopurr",
+				Path: mod,
 				Settings: []debug.BuildSetting{
 					{Key: "GOOS", Value: "windows"},
 					{Key: "GOARCH", Value: "amd64"},
@@ -142,9 +146,9 @@ func TestValidateWindowsPayload(t *testing.T) {
 			PublicKey: c.Updater.PublicKey,
 		})
 		writeFixtureFiles(t, root, map[string]string{
-			"Gopurr.exe":                    "go-backend",
+			"Gopurr.exe":                    "go-launcher",
 			"GopurrUI.exe":                  "nsh-runner",
-			"gopurr-desktop.exe":            "go-backend",
+			"gopurr-desktop.exe":            "go-launcher",
 			"Uninstall.exe":                 "uninstaller",
 			"Gopurr.ico":                    "icon",
 			"tray-windows-light.ico":        "light",
@@ -173,11 +177,25 @@ func TestValidateWindowsPayload(t *testing.T) {
 		t.Fatal("accepted mismatched updater feed id")
 	}
 	mismatch := makeRoot(c.ID, c.ID)
-	if err := os.WriteFile(filepath.Join(mismatch, "nsh/assets/gopurr-desktop.exe"), []byte("different"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(mismatch, "gopurr-desktop.exe"), []byte("different"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateWith(mismatch, c, true, inspect); err == nil {
-		t.Fatal("accepted inconsistent embedded Go backend")
+		t.Fatal("accepted inconsistent Go launcher gopurr-desktop.exe")
+	}
+	wrongBackend := fakeWindowsInspectors(c.Version)
+	wrongBackend.readBuildInfo = func(string) (*buildinfo.BuildInfo, error) {
+		return &buildinfo.BuildInfo{
+			Path: "gopurr/cmd/gopurr-launcher",
+			Settings: []debug.BuildSetting{
+				{Key: "GOOS", Value: "windows"},
+				{Key: "GOARCH", Value: "amd64"},
+				{Key: "-ldflags", Value: "-s -w -X gopurr/internal/buildinfo.Version=" + c.Version},
+			},
+		}, nil
+	}
+	if err := validateWith(makeRoot(c.ID, c.ID), c, true, wrongBackend); err == nil {
+		t.Fatal("accepted launcher mistakenly placed at nsh/assets/gopurr-desktop.exe")
 	}
 	missingRunner := makeRoot(c.ID, c.ID)
 	if err := os.Remove(filepath.Join(missingRunner, "GopurrUI.exe")); err != nil {

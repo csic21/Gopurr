@@ -1,11 +1,10 @@
-import { colorScheme, computed, platform, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Button, Checkbox, Collapsible as NativeCollapsible, Dialog, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
 import type { TrafficRow } from "./traffic";
 import { colors } from "../theme";
 import { tr } from "../i18n";
-import { nativeCall } from "./client";
 import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedShadow, material, navEdgeShadow, primaryShadow, tint } from "../ui/foundation";
 import { CheckboxControl, MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, switchThumbTransform } from "../ui/primitives";
 import { TooltipBubble } from "./tooltip";
@@ -192,22 +191,6 @@ export function Empty(p: { title: string; description?: string; action?: () => J
   return <SharedEmpty title={p.title} description={p.description} action={p.action} icon={p.icon} density="desktop" />;
 }
 
-// NSH 0.4.0's Win32 backend stops asking the window for frames once a dialog
-// has finished fading out: the dismissed dialog stays in the back buffer and
-// later updates go undrawn, which reads as a window that cannot be closed.
-// The Windows host draws the whole window once more on
-// `desktop.window.repaint`. Windows also dismisses the dialog through the app
-// so that this repaint lands after the 160 ms exit fade instead of meeting
-// its picture; elsewhere the platform may close it itself.
-const closeOnEscape = platform.os !== "windows";
-const closeOnBackdropPress = platform.os !== "windows";
-
-/** Asks the Windows host for one whole-window frame. */
-function requestWindowRepaint() {
-  if (platform.os !== "windows") return;
-  try { void Promise.resolve(nativeCall("desktop.window.repaint", {})).catch(() => {}); } catch {}
-}
-
 /**
  * Dialog: one surface, a title row, a scrolling body and a footer that stays
  * put. The close action keeps its label so keyboard and screen-reader users
@@ -217,11 +200,8 @@ export function Modal(p: { title: string; open: boolean; onClose: () => void; ch
   // Dialog recreates its native layer whenever its open dependency changes.
   // Deduplicate visibility so fresh snapshots update content without reopening.
   const open = computed(() => p.open);
-  // A press on Close, Escape or the backdrop removes the dialog from the app;
-  // a footer action that closes it does so itself. Both end in the dialog
-  // going away: ask for the repaint once the 160 ms exit fade is over.
-  const close = () => { p.onClose(); if (platform.os === "windows") setTimeout(requestWindowRepaint, 240); };
-  return <Dialog testID={p.testID} open={open()} onOpenChange={({ open }) => { if (!open) close(); }} onCancel={close} onClose={requestWindowRepaint} closeOnEscape={closeOnEscape} closeOnBackdropPress={closeOnBackdropPress} animation="fade"
+  const close = () => { p.onClose(); };
+  return <Dialog testID={p.testID} open={open()} onOpenChange={({ open }) => { if (!open) close(); }} onCancel={close} closeOnEscape closeOnBackdropPress animation="fade"
     class="mx-auto my-auto p-0 gap-0 rounded-2xl border border-border"
     style={{ width: Math.min(p.width ?? 560, windowSize().width - 48), maxHeight: windowSize().height - 48, boxShadow: elevation("dialog"), ...material("dialog") }}
     backdropStyle={material("scrim")}>

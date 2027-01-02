@@ -73,10 +73,16 @@ try {
     throw
 } finally {
     if ($started -and -not $started.HasExited) {
-        # Only this fixture's own frontend can be stopped. Its backend parent
-        # watchdog owns cleanup if an assertion interrupted graceful shutdown.
         Stop-Process -Id $started.Id -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 3
+    }
+    if (Test-Path $install) {
+        $prefix = [IO.Path]::GetFullPath($install).TrimEnd('\') + '\'
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+        } | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
     }
     $env:PATH = $previousPath
     $env:APPDATA = $previousAppData

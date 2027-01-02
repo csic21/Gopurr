@@ -276,6 +276,29 @@ func (e *Events) WaitSince(ctx context.Context, after uint64, timeout time.Durat
 	}
 }
 
+// WaitNext blocks until at least one event newer than after is available or
+// ctx is canceled, avoiding periodic timer wakeups on push transports.
+func (e *Events) WaitNext(ctx context.Context, after uint64) []Event {
+	for {
+		e.mu.Lock()
+		if out := e.sinceLocked(after); len(out) > 0 {
+			e.mu.Unlock()
+			return out
+		}
+		if e.notify == nil {
+			e.notify = make(chan struct{})
+		}
+		ch := e.notify
+		e.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
 // A socket or bearer credential must live in a private session directory.
 // Validate, rather than chmod, a caller-supplied parent: changing a shared
 // directory such as /tmp would be destructive.

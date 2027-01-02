@@ -27,9 +27,31 @@ jobs:
             !/docs/*.png
             !/native/ui/screenshots/
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        id: go
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: gomod
+        with:
+          path: .cache/mod
+          key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-v1-${{ runner.os }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: gobuild
+        with:
+          path: .cache/build
+          key: gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+            gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: nsh-linux
+        with:
+          path: |
+            .cache/nsh/nsh
+            .cache/nsh/verified-*
+          key: nsh-v1-0.12.0-linux-none
       - name: Install Linux desktop and test dependencies
         run: |
           sudo apt-get update
@@ -38,6 +60,23 @@ jobs:
         run: |
           make native-linux-release
           go test -tags standalone,with_gvisor . ./internal/autostart ./internal/nativehost ./internal/applications ./internal/service ./internal/kernel
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.gomod.outputs.cache-hit != 'true' }}
+        with:
+          path: .cache/mod
+          key: gomod-v1-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.gobuild.outputs.cache-hit != 'true' }}
+        with:
+          path: .cache/build
+          key: gobuild-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.nsh-linux.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .cache/nsh/nsh
+            .cache/nsh/verified-*
+          key: nsh-v1-0.12.0-linux-none
       - name: Verify signed update, restart and backend reconnect
         run: python3 scripts/smoke-linux-update.py
       - name: Collect Linux archive
