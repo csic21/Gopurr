@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.6.157
+
+- 补发未能发布的 `0.6.156`（修复 `internal/applications/linux_test.go` 在 Windows 上对路径分隔符的断言，并在 Windows 上跳过需要 Unix `0o111` 可执行位的 macOS Mach-O 单测）。
+- 桌面三端（macOS / Windows / Linux）正式全面切换至预编译 NSH 0.12.0 运行时与纯 TSX 入口（`Standalone.tsx`），彻底移除 `native/macos`、`native/windows`、`native/linux` 三个自定义 Rust 宿主、Cargo 缓存任务、`rustup` 安装与 `cargo test` 步骤（净删约 2 万行代码与锁文件）；Windows 通过 `Gopurr.exe` Go 启动器承接服务与辅助命令，交互式启动转发至 `GopurrUI.exe`。
+- 大幅优化 Windows 打包速度：`standalone-desktop.py` 跳过 NSH 打包时无用的 Inno Setup 编译、`bootstrap-nsh-windows.ps1` 预缓存 `windows-linker`（`nsh-v2-0.12.0-windows`）、`installer.nsi` 使用 `CreateHardLinkW` 去重 3 份相同的 Go 二进制、`package-native-windows` 默认采用 gzip-3 压缩。
+- 包含 `0.6.156` 全部界面与移动端改进：全站迁移至基于 `theme.json` 的 NSH 0.12 原生 Tailwind 语义 token class、日志列表 `WeakMap` 缓存与 `ReadonlyListSource` 增量更新、修复窄窗日志时间截断与提示条圆角细节，以及 Android 冗余宿主通道退场改用原生 `openUrl` / `Clipboard.writeText` / `Picker.pickFiles`。
+
 ## 0.6.156
 
 - 桌面三端统一 `--stdio` Go 后台（Unix `dup`/`dup2` 隔离 fd 1、跨平台前端路径解析、Windows LockHome 重试、`silentStart` 与 `"tray"` 签名变更事件推送）与纯 TSX 桌面入口（`Standalone.tsx`）：支持 macOS/Windows/Linux 动态托盘菜单、macOS 应用菜单、Windows 全局快捷键与纯 Go Linux `.desktop` 应用扫描；新增 macOS / Windows 独立打包脚本（`scripts/standalone-macos.sh`、`scripts/standalone-windows.ps1`）、Windows 单色镂空托盘 SVG 与双模式更新校验器。正式发版暂保留 macOS/Windows 既有宿主，待上游 NSH 补丁就位与实机验收后切换。
