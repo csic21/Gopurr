@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.156
+
+- 桌面三端统一 `--stdio` Go 后台（Unix `dup`/`dup2` 隔离 fd 1、跨平台前端路径解析、Windows LockHome 重试、`silentStart` 与 `"tray"` 签名变更事件推送）与纯 TSX 桌面入口（`Standalone.tsx`）：支持 macOS/Windows/Linux 动态托盘菜单、macOS 应用菜单、Windows 全局快捷键与纯 Go Linux `.desktop` 应用扫描；新增 macOS / Windows 独立打包脚本（`scripts/standalone-macos.sh`、`scripts/standalone-windows.ps1`）、Windows 单色镂空托盘 SVG 与双模式更新校验器。正式发版暂保留 macOS/Windows 既有宿主，待上游 NSH 补丁就位与实机验收后切换。
+- 桌面与移动端界面全面迁至基于 `theme.json` 的 NSH 0.12 原生 Tailwind 语义 token class（内联 `style={{` 减少约 80%）；日志列表改用 `WeakMap` 归一化缓存、`ReadonlyListSource` 增量更新并补齐 32px 微标签表头，同时修复 840×560 窄窗日志时间截断、提示条圆角左竖条与 `DIRECT` 行 `未测试` 列对齐。
+- Android 移除冗余宿主通道（`android.url.open`、`android.clipboard.write`、`android.file.pick`），改用 NSH 0.12 原生 `openUrl` / `Clipboard.writeText` / `Picker.pickFiles`；`VpnService`、JNI、磁贴、常驻通知、组网剪贴板同步与 APK 更新器保持不变。
+
 ## 0.6.155
 
 - Linux 正式包改为用随包的 NSH 0.12.0 运行时启动现有 TSX 桌面，Go 后端经标准输入输出提供核心。发布流程不再编译 Rust GTK 宿主；原宿主仍可用 `make native-linux` 构建。配置仍在 `$XDG_CONFIG_HOME/Gopurr`，签名更新在干净退出后安装。
