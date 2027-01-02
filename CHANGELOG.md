@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.6.158
+
+- **Windows 极简启动器与分离启动**：新增纯标准库 `cmd/gopurr-launcher` 作为 `Gopurr.exe`（及兼容硬链接 `gopurr-desktop.exe`），交互启动经 `cmd.Start()` 拉起 `GopurrUI.exe` 后立即退出（`standalone_windows.go` 同步改为 `cmd.Start()`），不再常驻额外的完整 Go/mihomo 进程；命令行与 `--native-quit` 转发至唯一的完整后端 `nsh/assets/gopurr-desktop.exe`，更新包体积显著缩小，安装器快捷方式与 `DisplayIcon` 改为指向 `Gopurr.ico`。
+- **macOS 符号链接去重与并行压缩**：`scripts/standalone-desktop.py` 将 macOS 兼容路径 `Contents/Resources/gopurr-desktop` 改为指向 `nsh/assets/gopurr-desktop` 的相对符号链接（`.app` 降至 113 MB，更新归档从 98.3 MB 降至 56 MB，-43%）；`package-native-update` 与 `package-native-windows` 统一改用 `github.com/klauspost/pgzip` 并行压缩；`release.yml` 增加符号链接校验断言。
+- **CI 缓存与构建加速**：`.github/workflows/linux.yml` 补齐 `.cache/mod`、`.cache/build` 与 NSH SDK 缓存；`ci.yml`、`release.yml`、`windows-nsh.yml` 升级 Go 构建缓存键至 `gobuild-v2-`，macOS 预热补齐 `-tags standalone,with_gvisor`，Windows 预热补齐 `./cmd/gopurr-launcher`；`build-native-windows.ps1` 并行编译 `windows-icon.exe`。
+- **真实轻量模式与事件直推**：新增 `native/ui/src/desktop/light-mode.ts` 在隐藏窗口超过 `lightDelaySeconds` 且无未保存草稿时真正卸载 `<Window>` / `<DesktopApp />`；`internal/nativehost/rpc.go` 与 `native_stdio.go` 新增零定时器唤醒的 `Events.WaitNext` 和可选 `host.events.subscribe` 服务端直推帧（兼容原有 `host.events`），`native_backend.go` 将托盘兜底检测和 `--stdio` 父进程轮询分别降频至 `8s` 和 `5s`。
+- **桌面 UX 与主题打磨**：移除 NSH 0.4.0 遗留的 Windows 弹窗禁用 `Esc`/遮罩关闭与 `desktop.window.repaint` 规避逻辑；`desktop/app.tsx` 移除浅/深色双分支整树重建并在重挂载时保留侧栏折叠态；活动订阅卡左侧高亮条改为 3px 上下内缩圆角；`desktop/settings.tsx` 按运行时能力与平台隐藏暂不支持的 Dock 切换（预留 `Application.setActivationPolicy` 探测）与 Linux 全局快捷键，修正数据目录按钮和快捷键提示文案，并改善轻量模式延迟选项与置灰状态。
+
 ## 0.6.157
 
 - 补发未能发布的 `0.6.156`（修复 `internal/applications/linux_test.go` 在 Windows 上对路径分隔符的断言，并在 Windows 上跳过需要 Unix `0o111` 可执行位的 macOS Mach-O 单测）。
