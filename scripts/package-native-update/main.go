@@ -5,6 +5,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"crypto/ed25519"
 	"debug/buildinfo"
 	"debug/macho"
@@ -46,27 +47,11 @@ type nativeBuild struct {
 	DataDirectory string `json:"dataDirectory,omitempty"`
 }
 type updaterConfig struct {
-	ID         string `json:"id"`
-	ManifestID string `json:"manifestId,omitempty"`
-	Version    string `json:"version"`
-	Name       string `json:"name"`
-	GitHub     string `json:"github"`
-	PublicKey  string `json:"publicKey"`
-}
-
-func isStandaloneBundle(app string) bool {
-	_, err := os.Lstat(filepath.Join(app, "Contents/Resources/nsh/assets/gopurr-desktop"))
-	return err == nil
-}
-
-func hasRegularFile(paths ...string) bool {
-	for _, p := range paths {
-		fi, err := os.Lstat(p)
-		if err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
-			return true
-		}
-	}
-	return false
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Name      string `json:"name"`
+	GitHub    string `json:"github"`
+	PublicKey string `json:"publicKey"`
 }
 type options struct {
 	app, out, configPath, bundleID, nshID string
@@ -171,22 +156,17 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if o.production && plist["LSMinimumSystemVersion"] != "14.0" {
 		return errors.New("production migration must retain the macOS 14 deployment floor")
 	}
-	standalone := isStandaloneBundle(o.app)
-	if !standalone {
-		var marker nativeBuild
-		if err := readJSON(filepath.Join(o.app, "Contents/Resources/native-build.json"), &marker); err != nil {
-			return fmt.Errorf("read native build marker: %w", err)
+	var marker nativeBuild
+	if err := readJSON(filepath.Join(o.app, "Contents/Resources/native-build.json"), &marker); err != nil {
+		return fmt.Errorf("read native build marker: %w", err)
+	}
+	if marker.Schema != 1 || marker.UI != "nsh-desktop" || marker.Backend != "desktop-v2" || marker.Version != c.Version {
+		return errors.New("native build marker does not match the native release")
+	}
+	if o.production {
+		if marker.DataDirectory != "Gopurr" || plist["GopurrDataDirectory"] != "Gopurr" || plist["CFBundleExecutable"] != "Gopurr" {
+			return errors.New("production NSH must preserve the desktop executable and data directory")
 		}
-		if marker.Schema != 1 || marker.UI != "nsh-desktop" || marker.Backend != "desktop-v2" || marker.Version != c.Version {
-			return errors.New("native build marker does not match the native release")
-		}
-		if o.production {
-			if marker.DataDirectory != "Gopurr" || plist["GopurrDataDirectory"] != "Gopurr" || plist["CFBundleExecutable"] != "Gopurr" {
-				return errors.New("production NSH must preserve the desktop executable and data directory")
-			}
-		}
-	} else if o.production && plist["CFBundleExecutable"] != "Gopurr" {
-		return errors.New("production NSH must preserve the desktop executable")
 	}
 	exe := plist["CFBundleExecutable"]
 	if exe == "" || filepath.Base(exe) != exe {
@@ -194,14 +174,11 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	}
 	main := filepath.Join(o.app, "Contents/MacOS", exe)
 	helper := filepath.Join(o.app, "Contents/Resources/gopurr-desktop")
-	if standalone {
-		helper = filepath.Join(o.app, "Contents/Resources/nsh/assets/gopurr-desktop")
-	}
 	if err := validateMachO(main, true); err != nil {
 		return fmt.Errorf("NSH host: %w", err)
 	}
 	if _, err := inspect.buildInfo(main); err == nil {
-		return errors.New("NSH host: expected the native Rust AppKit host; refusing a Go executable")
+		return errors.New("NSH host: expected the packaged NSH runner; refusing a Go executable")
 	}
 	if err := validateMachO(helper, false); err != nil {
 		return fmt.Errorf("desktop helper: %w", err)
@@ -220,66 +197,34 @@ func validateBundle(o options, c config, inspect inspectors) error {
 	if err := readJSON(filepath.Join(resources, "app.json"), &app); err != nil {
 		return err
 	}
-	if standalone {
-		if o.production {
-			if app.ID != "io.github.gopurr.app" {
-				return errors.New("standalone production NSH app identity must be io.github.gopurr.app")
-			}
-		} else if app.ID != o.bundleID && app.ID != o.nshID {
-			return errors.New("embedded NSH app identity mismatch")
-		}
-	} else if app.ID != o.nshID {
+	if app.ID != o.nshID {
 		return errors.New("embedded NSH app identity mismatch")
 	}
 	var caps struct {
-		Host []string `json:"host"`
+		Process json.RawMessage `json:"process"`
 	}
 	if err := readJSON(filepath.Join(resources, "capabilities.json"), &caps); err != nil {
 		return err
 	}
-	if !standalone {
-		found := false
-		for _, v := range caps.Host {
-			found = found || v == "desktop.dispatch"
-		}
-		if !found {
-			return errors.New("NSH bundle lacks the desktop.dispatch capability; refusing a mobile or legacy UI")
-		}
-		js, err := os.ReadFile(filepath.Join(resources, "bundle.js"))
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(string(js), "desktop-nav-") || !strings.Contains(string(js), "desktop.dispatch") {
-			return errors.New("NSH bundle is not the desktop UI")
-		}
-		for _, name := range []string{"Contents/Resources/TrayTemplate.png", "Contents/Resources/nsh/bundle.nshc", "Contents/Resources/LICENSE", "Contents/Resources/THIRD_PARTY_NOTICES.md"} {
-			fi, e := os.Lstat(filepath.Join(o.app, name))
-			if e != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-				return fmt.Errorf("missing native release resource: %s", name)
-			}
-		}
-	} else {
-		if fi, e := os.Lstat(filepath.Join(resources, "bundle.nshc")); e != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-			return errors.New("missing native release resource: Contents/Resources/nsh/bundle.nshc")
-		}
-		if !hasRegularFile(
-			filepath.Join(resources, "assets/assets/tray.svg"),
-			filepath.Join(resources, "assets/tray.svg"),
-			filepath.Join(o.app, "Contents/Resources/TrayTemplate.png"),
-		) {
-			return errors.New("missing standalone tray icon (tray.svg or TrayTemplate.png)")
-		}
-		if !hasRegularFile(
-			filepath.Join(resources, "assets/LICENSE"),
-			filepath.Join(o.app, "Contents/Resources/LICENSE"),
-		) {
-			return errors.New("missing standalone LICENSE resource")
-		}
-		if !hasRegularFile(
-			filepath.Join(resources, "assets/THIRD_PARTY_NOTICES.md"),
-			filepath.Join(o.app, "Contents/Resources/THIRD_PARTY_NOTICES.md"),
-		) {
-			return errors.New("missing standalone THIRD_PARTY_NOTICES.md resource")
+	if trimmed := bytes.TrimSpace(caps.Process); len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("missing NSH process capability")
+	}
+	asset := filepath.Join(resources, "assets/gopurr-desktop")
+	if err := validateMachO(asset, false); err != nil {
+		return err
+	}
+	backend, err := os.ReadFile(helper)
+	if err != nil {
+		return err
+	}
+	embedded, err := os.ReadFile(asset)
+	if err != nil || !bytes.Equal(backend, embedded) {
+		return errors.New("embedded Go backend differs from release helper")
+	}
+	for _, name := range []string{"Contents/Resources/TrayTemplate.png", "Contents/Resources/nsh/bundle.nshc", "Contents/Resources/LICENSE", "Contents/Resources/THIRD_PARTY_NOTICES.md"} {
+		fi, e := os.Lstat(filepath.Join(o.app, name))
+		if e != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			return fmt.Errorf("missing native release resource: %s", name)
 		}
 	}
 	updatePath := filepath.Join(resources, "assets/nsh-updater.json")
@@ -288,12 +233,9 @@ func validateBundle(o options, c config, inspect inspectors) error {
 		if err := readJSON(updatePath, &update); err != nil {
 			return fmt.Errorf("read signed NSH updater configuration: %w", err)
 		}
-		if update.ID != app.ID || update.Version != c.Version || update.Name != "Gopurr" ||
+		if update.ID != o.nshID || update.Version != c.Version || update.Name != "Gopurr" ||
 			update.GitHub != c.Updater.GitHub || update.PublicKey != c.Updater.PublicKey || update.PublicKey == "" {
 			return errors.New("NSH updater configuration does not match the release identity and trust")
-		}
-		if standalone && (update.ID != "io.github.gopurr.app" || update.ManifestID == "" || update.ManifestID != c.ID) {
-			return errors.New("standalone NSH updater identity or manifestId does not match native/ui/nsh.json")
 		}
 	}
 	if err := walkBundle(o.app, func(string, fs.FileInfo, string) error { return nil }); err != nil {

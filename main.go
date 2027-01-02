@@ -108,6 +108,12 @@ func main() {
 		}
 		return
 	}
+	if launchStandalone != nil {
+		if err := launchStandalone(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	log.Fatal("Gopurr's desktop is the native host. Launch the app bundle, or pass --native-backend from that host.")
 }
 
@@ -122,3 +128,5 @@ func activationHome(args []string) (string, error) {
 	}
 	return app.DataDirectory()
 }
+
+var launchStandalone func([]string) error

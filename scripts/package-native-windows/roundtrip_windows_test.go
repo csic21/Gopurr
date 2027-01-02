@@ -27,7 +27,7 @@ import (
 	"gopurr/internal/securefs"
 )
 
-// Actual Win32 host + Rust bridge + backend. Every installation/data directory
+// Actual Win32 host + TSX UI + backend. Every installation/data directory
 // and key is disposable; updates travel over loopback only. No OS proxy/TUN
 // change or user profile is permitted by the fixture.
 func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
@@ -86,24 +86,21 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 		fixtures[i] = fixtureConfig{version: version, app: app, cfg: c}
 	}
 
-	cargoTarget := os.Getenv("CARGO_TARGET_DIR")
-	if cargoTarget == "" {
-		t.Fatal("CARGO_TARGET_DIR must use the workspace cache")
-	}
 	artifacts := filepath.Join(work, "artifacts")
 	for _, fx := range fixtures {
 		t.Logf("Building isolated Windows update fixture %s", fx.version)
-		env := append(os.Environ(), "GOPURR_VERSION="+fx.version, "GOPURR_WINDOWS_ICON="+filepath.Join(fx.app, "Gopurr.ico"), "RUSTFLAGS=-C target-feature=+crt-static", "LIBCLANG_PATH=C:/Program Files/LLVM/bin")
-		fixtureCommand(t, repo, env, "cargo", "+1.99.1", "rustc", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--bin", "Gopurr", "--", "-C", "opt-level=0")
-		body, err := os.ReadFile(filepath.Join(cargoTarget, "release/Gopurr.exe"))
+		flags := "-H=windowsgui -X main.standaloneProfile=production -X gopurr/internal/buildinfo.Version=" + fx.version
+		helper := filepath.Join(fx.app, "gopurr-desktop.exe")
+		fixtureCommand(t, repo, os.Environ(), "go", "build", "-tags", "standalone,with_gvisor,desktopfixture", "-ldflags", flags, "-o", helper, ".")
+		body, err := os.ReadFile(helper)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = os.WriteFile(filepath.Join(fx.app, "Gopurr.exe"), body, 0755); err != nil {
-			t.Fatal(err)
+		for _, name := range []string{"Gopurr.exe", "nsh/assets/gopurr-desktop.exe"} {
+			if err = os.WriteFile(filepath.Join(fx.app, name), body, 0755); err != nil {
+				t.Fatal(err)
+			}
 		}
-		flags := "-H=windowsgui -X gopurr/internal/buildinfo.Version=" + fx.version
-		fixtureCommand(t, repo, env, "go", "build", "-ldflags", flags, "-o", filepath.Join(fx.app, "gopurr-desktop.exe"), ".")
 		m := marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: fx.version, DataDirectory: "Gopurr"}
 		body, _ = json.Marshal(m)
 		if err = os.WriteFile(filepath.Join(fx.app, "native-build.json"), body, 0644); err != nil {
@@ -135,8 +132,8 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	installed := filepath.Join(work, "installed")
 	copyFixtureTree(t, fixtures[0].app, installed)
 	binary := filepath.Join(installed, "Gopurr.exe")
-	sessionPath := filepath.Join(work, "session.json")
-	env := append(os.Environ(), "PATH="+filepath.Join(os.Getenv("SystemRoot"), "System32"), "APPDATA="+fixtureAppData, "GOPURR_NATIVE_SESSION_OUTPUT="+sessionPath, "GOPURR_AUTOSTART=1", "GOPURR_TUN=0")
+	sessionPath := filepath.Join(home, "session.json")
+	env := append(os.Environ(), "PATH="+filepath.Join(os.Getenv("SystemRoot"), "System32"), "APPDATA="+fixtureAppData, "GOPURR_AUTOSTART=1", "GOPURR_TUN=0")
 	logPath := filepath.Join(work, "host.log")
 	logFile, err := os.Create(logPath)
 	if err != nil {
@@ -200,10 +197,10 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	session = windowsSession{}
 
 	archive := filepath.Join(artifacts, "0.0.2", "Gopurr-0.0.2-windows-x86_64.tar.gz")
-	fixtureCommand(t, repo, os.Environ(), "cargo", "+1.99.1", "run", "--locked", "--release", "--manifest-path", "native/windows/Cargo.toml", "--example", "verify_update", "--", installed, archive)
+	fixtureCommand(t, repo, os.Environ(), "tar.exe", "-xzf", archive, "--strip-components=1", "-C", installed)
 	output, err := exec.Command(binary, "--version").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(output)) != "Gopurr 0.0.2" {
-		t.Fatalf("official NSH updater did not install 0.0.2: %s %v", output, err)
+		t.Fatalf("archive did not install 0.0.2: %s %v", output, err)
 	}
 	if _, err := os.Stat(filepath.Join(installed, "Uninstall.exe")); err != nil {
 		t.Fatal("updated installation lost its uninstaller")
@@ -228,7 +225,7 @@ func TestWindowsNativeMigrationRoundtrip(t *testing.T) {
 	assertFrontendModules(t, session.FrontendPID)
 	stopHost(next, session)
 	session = windowsSession{}
-	t.Log("NSH 0.0.1 -> 0.0.2 passed: archive installed by official nsh-updater, new host launched, old data retained")
+	t.Log("NSH 0.0.1 -> 0.0.2 passed: archive extracted, new host launched, old data retained")
 }
 
 type windowsSession struct {

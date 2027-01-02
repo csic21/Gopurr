@@ -108,7 +108,7 @@ func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-func fakeWindowsInspectors(desc, version string) payloadInspectors {
+func fakeWindowsInspectors(version string) payloadInspectors {
 	return payloadInspectors{
 		checkPE: func(string, uint16) error { return nil },
 		readBuildInfo: func(string) (*buildinfo.BuildInfo, error) {
@@ -121,116 +121,93 @@ func fakeWindowsInspectors(desc, version string) payloadInspectors {
 				},
 			}, nil
 		},
-		readResource: func(_ []byte, key string) string {
-			if key == "FileDescription" {
-				return desc
-			}
-			if key == "ProductVersion" {
-				return version
-			}
-			return ""
-		},
 	}
 }
 
-func TestValidateStandalonePayload(t *testing.T) {
+func TestValidateWindowsPayload(t *testing.T) {
 	var c config
-	c.ID, c.Name, c.Version = "io.github.gopurr.nsh.preview", "Gopurr", "0.6.155"
+	c.ID, c.Name, c.Version = "io.github.gopurr.nsh.preview", "Gopurr", "0.6.156"
 	c.Updater.GitHub = "csic21/Gopurr"
 	c.Updater.PublicKey = "test-public-key"
 
-	makeRoot := func(manifestID, appID string) string {
+	makeRoot := func(appID, feedID string) string {
 		root := t.TempDir()
+		markerJSON, _ := json.Marshal(marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: c.Version, DataDirectory: "Gopurr"})
 		appJSON, _ := json.Marshal(map[string]string{"id": appID})
 		feedJSON, _ := json.Marshal(updaterConfig{
-			ID:         appID,
-			ManifestID: manifestID,
-			Version:    c.Version,
-			Name:       "Gopurr",
-			GitHub:     c.Updater.GitHub,
-			PublicKey:  c.Updater.PublicKey,
+			ID:        feedID,
+			Version:   c.Version,
+			Name:      "Gopurr",
+			GitHub:    c.Updater.GitHub,
+			PublicKey: c.Updater.PublicKey,
 		})
 		writeFixtureFiles(t, root, map[string]string{
-			"Gopurr.exe":                        "host",
-			"Uninstall.exe":                     "uninstaller",
-			"nsh/bundle.nshc":                   "ui",
-			"nsh/app.json":                      string(appJSON),
-			"nsh/capabilities.json":             "{}",
-			"nsh/icon.ico":                      "icon",
-			"nsh/assets/gopurr-desktop.exe":     "backend",
-			"nsh/assets/LICENSE":                "license",
-			"nsh/assets/THIRD_PARTY_NOTICES.md": "notices",
-			"nsh/assets/nsh-updater.json":       string(feedJSON),
+			"Gopurr.exe":                    "go-backend",
+			"GopurrUI.exe":                  "nsh-runner",
+			"gopurr-desktop.exe":            "go-backend",
+			"Uninstall.exe":                 "uninstaller",
+			"Gopurr.ico":                    "icon",
+			"tray-windows-light.ico":        "light",
+			"tray-windows-dark.ico":         "dark",
+			"native-build.json":             string(markerJSON),
+			"nsh/bundle.nshc":               "ui",
+			"nsh/app.json":                  string(appJSON),
+			"nsh/capabilities.json":         `{"process":{"env":["APPDATA"]}}`,
+			"nsh/assets/gopurr-desktop.exe": "go-backend",
+			"nsh/assets/nsh-updater.json":   string(feedJSON),
+			"LICENSE":                       "license",
+			"THIRD_PARTY_NOTICES.md":        "notices",
 		})
 		return root
 	}
 
-	root := makeRoot(c.ID, "io.github.gopurr.app")
-	inspect := fakeWindowsInspectors("Gopurr", c.Version)
+	root := makeRoot(c.ID, c.ID)
+	inspect := fakeWindowsInspectors(c.Version)
 	if err := validateWith(root, c, true, inspect); err != nil {
-		t.Fatalf("expected valid standalone release payload, got: %v", err)
+		t.Fatalf("expected valid Windows release payload, got: %v", err)
 	}
-	if err := validateWith(root, c, true, fakeWindowsInspectors("Gopurr NSH Desktop", c.Version)); err == nil {
-		t.Fatal("accepted legacy FileDescription for standalone payload")
+	if err := validateWith(makeRoot("io.github.gopurr.app", "io.github.gopurr.app"), c, true, inspect); err == nil {
+		t.Fatal("accepted unexpected app.id")
 	}
-	if err := validateWith(makeRoot("wrong.manifest.id", "io.github.gopurr.app"), c, true, inspect); err == nil {
-		t.Fatal("accepted mismatched standalone manifestId")
+	if err := validateWith(makeRoot(c.ID, "wrong.feed.id"), c, true, inspect); err == nil {
+		t.Fatal("accepted mismatched updater feed id")
 	}
-	if err := validateWith(makeRoot(c.ID, "io.github.gopurr.nsh.preview"), c, true, inspect); err == nil {
-		t.Fatal("accepted legacy app.id for standalone payload")
+	mismatch := makeRoot(c.ID, c.ID)
+	if err := os.WriteFile(filepath.Join(mismatch, "nsh/assets/gopurr-desktop.exe"), []byte("different"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWith(mismatch, c, true, inspect); err == nil {
+		t.Fatal("accepted inconsistent embedded Go backend")
+	}
+	missingRunner := makeRoot(c.ID, c.ID)
+	if err := os.Remove(filepath.Join(missingRunner, "GopurrUI.exe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWith(missingRunner, c, false, inspect); err == nil {
+		t.Fatal("accepted payload missing GopurrUI.exe")
 	}
 	if err := os.Remove(filepath.Join(root, "nsh/assets/nsh-updater.json")); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateWith(root, c, true, inspect); err == nil {
-		t.Fatal("accepted standalone release missing nsh-updater.json")
+		t.Fatal("accepted release missing nsh-updater.json")
 	}
 	if err := validateWith(root, c, false, inspect); err != nil {
-		t.Fatalf("expected non-release standalone payload without updater config to pass, got: %v", err)
+		t.Fatalf("expected non-release payload without updater config to pass, got: %v", err)
 	}
-	if err := os.Symlink("nsh/assets/gopurr-desktop.exe", filepath.Join(root, "gopurr-desktop.exe")); err != nil {
+	if err := os.Symlink("nsh/assets/gopurr-desktop.exe", filepath.Join(root, "extra-link")); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateWith(root, c, false, inspect); err == nil {
 		t.Fatal("accepted symlink inside Windows payload")
 	}
 
-	// Ensure standalone archive packaging preserves the Gopurr/ root layout.
 	out := t.TempDir()
-	if err := packageDirectory(makeRoot(c.ID, "io.github.gopurr.app"), out, c); err != nil {
+	if err := packageDirectory(makeRoot(c.ID, c.ID), out, c); err != nil {
 		t.Fatal(err)
 	}
-	archivePath := filepath.Join(out, "Gopurr-0.6.155-windows-x86_64.tar.gz")
+	archivePath := filepath.Join(out, "Gopurr-0.6.156-windows-x86_64.tar.gz")
 	if info, err := os.Stat(archivePath); err != nil || info.Size() == 0 {
-		t.Fatalf("missing standalone archive %s: %v", archivePath, err)
-	}
-}
-
-func TestValidateLegacyPayloadStillAccepted(t *testing.T) {
-	var c config
-	c.ID, c.Name, c.Version = "io.github.gopurr.nsh.preview", "Gopurr", "0.6.154"
-	c.Updater.GitHub = "csic21/Gopurr"
-	c.Updater.PublicKey = "test-public-key"
-
-	root := t.TempDir()
-	markerJSON, _ := json.Marshal(marker{Schema: 1, UI: "nsh-desktop", Backend: "desktop-v2", Platform: target, Version: c.Version, DataDirectory: "Gopurr"})
-	feedJSON, _ := json.Marshal(updaterConfig{ID: c.ID, Version: c.Version, Name: "Gopurr", GitHub: c.Updater.GitHub, PublicKey: c.Updater.PublicKey})
-	writeFixtureFiles(t, root, map[string]string{
-		"Gopurr.exe":                  "host",
-		"gopurr-desktop.exe":          "backend",
-		"Uninstall.exe":               "uninstaller",
-		"Gopurr.ico":                  "icon",
-		"tray-windows-light.ico":      "light",
-		"tray-windows-dark.ico":       "dark",
-		"native-build.json":           string(markerJSON),
-		"nsh/bundle.nshc":             "ui",
-		"nsh/app.json":                `{"id":"io.github.gopurr.nsh.preview"}`,
-		"nsh/capabilities.json":       "{}",
-		"nsh/assets/nsh-updater.json": string(feedJSON),
-		"LICENSE":                     "license",
-		"THIRD_PARTY_NOTICES.md":      "notices",
-	})
-	if err := validateWith(root, c, true, fakeWindowsInspectors("Gopurr NSH Desktop", c.Version)); err != nil {
-		t.Fatalf("expected valid legacy release payload, got: %v", err)
+		t.Fatalf("missing archive %s: %v", archivePath, err)
 	}
 }

@@ -68,6 +68,29 @@ test("mapTrayItems maps separators, checked states, disabled items, submenus, an
   rule.onSelect?.();
   (items[5] as Exclude<MenuItem, { type: "separator" }>).onSelect?.();
   expect(invoked).toEqual(["1:0", "1:2", "1:5"]);
+
+  let quitCalls = 0;
+  const quitInvoked: string[] = [];
+  const withQuit = mapTrayItems(
+    [
+      { id: "quit", label: "Quit Gopurr", command: "1:5" },
+      { id: "quit", label: "Disabled Quit", disabled: true, command: "1:6" },
+    ],
+    command => quitInvoked.push(command),
+    () => { quitCalls++; },
+  );
+  (withQuit[0] as Exclude<MenuItem, { type: "separator" }>).onSelect?.();
+  expect(quitCalls).toBe(1);
+  expect(quitInvoked).toEqual([]);
+  expect((withQuit[1] as Exclude<MenuItem, { type: "separator" }>).onSelect).toBeUndefined();
+
+  const quitFallbackInvoked: string[] = [];
+  const withoutQuit = mapTrayItems(
+    [{ id: "quit", label: "Quit Gopurr", command: "1:5" }],
+    command => quitFallbackInvoked.push(command),
+  );
+  (withoutQuit[0] as Exclude<MenuItem, { type: "separator" }>).onSelect?.();
+  expect(quitFallbackInvoked).toEqual(["1:5"]);
 });
 
 test("createTrayController starts with fallback menu, dedups refreshes, discards stale responses, and recovers on error", async () => {

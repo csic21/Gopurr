@@ -5,11 +5,12 @@
 ## 结构
 
 ```text
-native/ui             Desktop.tsx 八页桌面；App.tsx 四页手机
+native/ui             Standalone.tsx 八页桌面；App.tsx 四页手机
 native/android        Java Activity、VpnService 和 JNI
-native/macos          Rust / 原生 AppKit（nsh-platform-macos）桌面宿主（macOS 14+）
-native/windows        Rust / Win32（nsh-platform-windows）桌面宿主
-native/linux          Rust / GTK 4（nsh-platform-linux）桌面宿主
+scripts/standalone-desktop.py   macOS 和 Windows 打包
+scripts/standalone-linux.sh     Linux 打包
+native/windows        NSIS 安装程序与进程检查脚本
+packaging/linux       Linux systemd 服务与说明（native/linux 保留历史副本）
 cmd/gopurr-bridge     Go C ABI；Android 进程内引擎共享库，不开放 HTTP 控制端口
 sdk/engine            手机进程内业务接口，复用 profile、patch、mihomo
 internal/workflow     桌面/手机共享配置提交、订阅导入更新与失败恢复
@@ -19,7 +20,7 @@ internal/nativehost   私有 Unix socket、会话认证和托盘/快捷键事件
 
 手机业务调用 `host.call("engine.dispatch", {method, params})`。Android 用 `NshView.handle` 接入 JNI。Android 连接意图由进程级 SessionController 管理，状态查询、延迟测速、配置下载和连接控制分开调度；配置写入与内核应用仍保持串行，耗时下载/测速不阻塞 UI 状态、断开和节点切换。
 
-桌面界面调用 `desktop.dispatch`，macOS、Windows 与 Linux 的 Rust 宿主各自直接启动包内 `gopurr-desktop --native-backend` 并通过私有认证 Unix socket 通信，UI 进程不再嵌入第二个 Go 运行时。它保留原桌面的业务模型、托盘菜单逻辑、全局快捷键、特权服务与独立内核进程，但不创建旧窗口。每次会话使用随机认证令牌、0700 目录与 0600 Unix socket，不开放额外 TCP 控制口。文件选择、剪贴板与外部客户端调用通过单独授权的宿主通道。
+桌面端从 `Standalone.tsx` 启动。NSH 预编译运行时从应用资源中拉起 Go 后端（零 Rust crate 编译），业务 RPC 和事件走标准输入输出，托盘、窗口和文件选择由 TSX 调用 NSH。Windows 的 `Gopurr.exe` 保留服务与命令行入口，并启动 `GopurrUI.exe`。
 
 ## 构建
 
@@ -34,7 +35,7 @@ make native-desktop-smoke # 桌面 helper + 真实内核事务/回滚/备份/退
 make native-android       # Android arm64 开发 APK
 make native-android-release # Android 正式签名 APK；需要专用签名环境变量
 make native-android-test  # 隔离模拟器上的实际 JNI / VPN / 路由规则验证
-make native-bundle        # macOS 原生 AppKit Rust 应用包（预览身份）
+make native-bundle        # macOS 原生 NSH 应用包（预览身份）
 make native-run           # 构建并打开 macOS 原生预览
 make bundle               # 正式身份的 macOS NSH 应用包（不发布）
 ```
@@ -68,10 +69,10 @@ Android 集成测试要求已经启动的**专用临时模拟器**，默认 `emu
 - Android 提供系统文件选择导入、可选通知权限，以及所有应用/仅选中/排除选中的 VPN 应用范围。仅选中列表为空时拒绝保存/接入，Gopurr 自身始终排除；这不是为各应用分配代理组的功能。
 - Android 使用自适应启动器图标，猫形前景按安全区域放大；VPN 常驻通知可选择实时上下行流量或仅连接状态，两行速率分别附带累计流量，断开按钮放在右侧同行，正文点击返回连接页。设置页提供通知授权和系统通知设置入口。亮屏每 2 秒更新，省电模式 10 秒；熄屏暂停速率更新，亮屏立即恢复。
 - Android 正式签名版本在设置页提供应用内更新：从固定的 GitHub Releases 地址读取 `update-android.json`，优先通过正在运行的本地代理检查清单并下载对应 ABI 的 APK（不可用时自动回退直连），校验 SHA-256、应用 ID、版本号及当前签名证书后，通过系统 `PackageInstaller` 打开安装确认。调试包不执行更新；通知权限与“安装未知应用”授权分别引导，并支持克制的原生触觉反馈（由 `nsh/mobile` 的 `Haptics` 提供，不占用宿主通道）。
-- macOS 使用原生 AppKit Rust 宿主（`native/macos`，macOS 14.0+）渲染完整八页桌面：概览、订阅、代理、连接、组网、规则、日志、设置；支持原业务的聚合、节点/策略组编辑、应用分流、YAML、覆写库、DNS/嗅探、备份、诊断、远程 Web 与快捷键。系统代理和 TUN 继续调用原桌面恢复/授权协议。
+- macOS 使用预编译 NSH 运行时（macOS 14.0+）渲染完整八页桌面：概览、订阅、代理、连接、组网、规则、日志、设置；支持原业务的聚合、节点/策略组编辑、应用分流、YAML、覆写库、DNS/嗅探、备份、诊断、远程 Web 与快捷键。系统代理和 TUN 继续调用原桌面恢复/授权协议。
 - 桌面侧栏切换一次提交布局，导航叠层与内容区使用 280ms 原生减速动画，不再对整页做逐帧几何插值，避免卡片和窗口边缘露出空白；流量历史使用 400ms 真实采样插值与光轨，遵循系统减少动态效果；侧栏切换和切页保留筛选/草稿。
 - Android 已包含移动端节点/策略组编辑器与组网管理；聚合订阅、应用分流规则、YAML 模板库与远程 Web 控制台仍为桌面端专属能力。此前实验性的 Mac Catalyst 与 iOS Simulator 预览宿主已退役。
-- 独立预览的整包更新保持禁用。正式包保留原应用身份及更新公钥，旧版与 NSH 清单指向同一整包；Rust 宿主退出后后台再结束，由安装器完成替换并启动新宿主。发布流程会验证生产签名包，并用临时密钥和实际 NSH 宿主验收连续两次更新。管理员授权与真实外部登录仍由用户主动执行。
+- 预览包禁用更新。正式包保留更新公钥，发布校验覆盖整包解压和版本检查。实际更新器替换和重启仍需在目标系统验收。
 
 Android 已完成一次 OPPO 真机拔线熄屏 VPN 待机 30 分钟观测，数据和限制见 [性能记录](PERFORMANCE.md)。过夜运行、重复耗电对照、Wi-Fi/蜂窝切换与厂商后台限制仍需真机验收；模拟器与本地流量测试不能替代这些验证。
 
@@ -150,7 +151,7 @@ Android 应用更新使用独立宿主方法 `android.update`、`android.update.
 
 ## Windows 正式桌面
 
-Windows 10 1809 及以上 x64 使用 `Gopurr.exe` NSH 宿主与 `gopurr-desktop.exe` 后台。宿主内的 Rust bridge 直接启动后台并访问其私有认证 Unix socket；UI 进程不再加载 Go DLL。正式构建默认选择 NSH，并在发布前验收生产更新签名、实际宿主连续升级、旧数据、安装/卸载、核心流量、Wintun 和系统服务。
+Windows 10 1809 及以上 x64 使用 Go 入口 `Gopurr.exe` 处理服务和辅助命令。交互启动时它运行预编译的 NSH 界面 `GopurrUI.exe`。TSX 通过标准输入输出与 `nsh/assets/gopurr-desktop.exe` 通信。根目录保留同版本的 Go 后台以兼容原有入口；打包时 NSIS 仅压缩一份 Go 二进制并通过 NTFS 硬链接复用到 `Gopurr.exe` 和 `gopurr-desktop.exe`，`scripts/standalone-desktop.py` 跳过 NSH 自带的一次性 Inno Setup 编译，更新归档采用 gzip level 3，`windows-linker` 由 `nsh-v2-0.12.0-windows` 缓存。
 
 原 `%APPDATA%\Gopurr` 数据原位保留，首次接管保存私有 `migration-nsh-v1` 快照。NSH 更新归档使用单一顶层 `Gopurr/` 目录，包内同时提供新卸载器；程序身份、安装路径、协议和快捷方式沿用原值。
 

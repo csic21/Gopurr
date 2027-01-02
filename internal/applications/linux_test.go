@@ -42,12 +42,12 @@ func TestLinuxDesktopDirsPrecedenceAndExtras(t *testing.T) {
 	}
 	got := linuxDesktopDirs(func(k string) string { return env[k] }, "/home/u")
 	want := []string{
-		"/home/u/.data/applications",
-		"/opt/share/applications",
-		"/usr/share/applications",
-		"/var/lib/snapd/desktop/applications",
-		"/home/u/.local/share/flatpak/exports/share/applications",
-		"/var/lib/flatpak/exports/share/applications",
+		filepath.FromSlash("/home/u/.data/applications"),
+		filepath.FromSlash("/opt/share/applications"),
+		filepath.FromSlash("/usr/share/applications"),
+		filepath.FromSlash("/var/lib/snapd/desktop/applications"),
+		filepath.FromSlash("/home/u/.local/share/flatpak/exports/share/applications"),
+		filepath.FromSlash("/var/lib/flatpak/exports/share/applications"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("linuxDesktopDirs = %v, want %v", got, want)
@@ -55,12 +55,12 @@ func TestLinuxDesktopDirsPrecedenceAndExtras(t *testing.T) {
 
 	gotDefault := linuxDesktopDirs(func(string) string { return "" }, "/home/u")
 	wantDefault := []string{
-		"/home/u/.local/share/applications",
-		"/usr/local/share/applications",
-		"/usr/share/applications",
-		"/home/u/.local/share/flatpak/exports/share/applications",
-		"/var/lib/flatpak/exports/share/applications",
-		"/var/lib/snapd/desktop/applications",
+		filepath.FromSlash("/home/u/.local/share/applications"),
+		filepath.FromSlash("/usr/local/share/applications"),
+		filepath.FromSlash("/usr/share/applications"),
+		filepath.FromSlash("/home/u/.local/share/flatpak/exports/share/applications"),
+		filepath.FromSlash("/var/lib/flatpak/exports/share/applications"),
+		filepath.FromSlash("/var/lib/snapd/desktop/applications"),
 	}
 	if !reflect.DeepEqual(gotDefault, wantDefault) {
 		t.Fatalf("default linuxDesktopDirs = %v, want %v", gotDefault, wantDefault)

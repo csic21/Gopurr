@@ -21,7 +21,6 @@ NATIVE_ANDROID_SERIAL ?= emulator-5580
 
 .PHONY: run build bundle brand-master icons preview-icons dev web web-dev tidy clean autostart test test-native update-geodata
 .PHONY: native-windows native-tools native-ui native-desktop-ui native-check native-test native-bundle native-run native-smoke native-desktop-smoke native-android native-android-release native-android-test
-.PHONY: native-macos-standalone native-macos-standalone-release native-macos-standalone-smoke
 
 # Native preview targets stay isolated. The macOS bundle/release entry point
 # below ships NSH using the established desktop identity and update trust.
@@ -49,19 +48,8 @@ native-test: native-tools
 	go test ./sdk/engine ./internal/workflow ./internal/profile ./internal/nativehost ./internal/app ./cmd/gopurr-bridge
 	$(NSH) test native/ui
 
-native-bundle: native-desktop-ui
+native-bundle: native-tools
 	bash scripts/build-native-macos.sh
-
-native-macos-standalone: native-tools
-	python3 native/ui/sync-assets.py
-	bash scripts/standalone-macos.sh --lab
-
-native-macos-standalone-release: native-tools
-	python3 native/ui/sync-assets.py
-	bash scripts/standalone-macos.sh --release
-
-native-macos-standalone-smoke: native-macos-standalone
-	python3 scripts/smoke-native-desktop.py --stdio --bundle .cache/macos-lab-out/GopurrLab.app
 
 native-run: native-bundle
 	open "bin/native/Gopurr.app"
@@ -143,17 +131,11 @@ tidy:
 clean:
 	rm -rf bin
 
-# Deprecated legacy GTK Rust host; use native-linux-release.
 .PHONY: native-linux
 native-linux: export NSH_BOOTSTRAP_EMBEDS := none
-native-linux: native-desktop-ui
-	mkdir -p bin/linux/nsh
-	go build -o bin/linux/gopurr-desktop .
-	cargo build --manifest-path native/linux/Cargo.toml --locked --release --target-dir .cache/target
-	install -m755 .cache/target/release/gopurr bin/linux/
-	install -m644 internal/brand/{icon,tray}.png bin/linux/
-	install -m644 native/linux/{gopurr@.service,README.md} bin/linux/
-	python3 native/linux/package.py
+native-linux: native-tools
+	python3 native/ui/sync-assets.py
+	scripts/standalone-linux.sh --production
 
 .PHONY: native-linux-release
 native-linux-release: export NSH_BOOTSTRAP_EMBEDS := none

@@ -3,6 +3,7 @@ import { Tray } from "nsh/desktop";
 import type { MenuItem, TrayClickEvent, TrayOptions } from "nsh/desktop";
 
 export interface NativeTrayItem {
+  id?: string;
   command?: string;
   label?: string;
   type?: string;
@@ -41,6 +42,7 @@ export interface TrayController {
 export function mapTrayItems(
   items: readonly NativeTrayItem[],
   onActivate: (command: string) => void,
+  onQuit?: () => void,
 ): MenuItem[] {
   const out: MenuItem[] = [];
   for (const item of items) {
@@ -58,7 +60,9 @@ export function mapTrayItems(
       entry.checked = true;
     }
     if (item.submenu && item.submenu.length > 0) {
-      entry.submenu = mapTrayItems(item.submenu, onActivate);
+      entry.submenu = mapTrayItems(item.submenu, onActivate, onQuit);
+    } else if (item.id === "quit" && !item.disabled && onQuit) {
+      entry.onSelect = () => onQuit();
     } else if (item.command && !item.disabled) {
       const command = item.command;
       entry.onSelect = () => onActivate(command);
@@ -118,7 +122,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
     if (disposed) return currentMenu;
     generation++;
     inFlight = null;
-    const menu = items.length > 0 ? mapTrayItems(items, activate) : fallbackMenu();
+    const menu = items.length > 0 ? mapTrayItems(items, activate, options.onQuit) : fallbackMenu();
     pushMenu(menu);
     return menu;
   }
@@ -134,7 +138,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
           pushMenu(fallbackMenu());
           return false;
         }
-        const menu = result.length > 0 ? mapTrayItems(result as NativeTrayItem[], activate) : fallbackMenu();
+        const menu = result.length > 0 ? mapTrayItems(result as NativeTrayItem[], activate, options.onQuit) : fallbackMenu();
         pushMenu(menu);
         return true;
       })

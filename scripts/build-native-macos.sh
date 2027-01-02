@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the shared NSH UI, Go desktop backend helper, and native AppKit Rust host.
+# Build the shared NSH UI, Go desktop backend helper, and prebuilt NSH runner.
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,8 +32,6 @@ if not updater.get("github") or not updater.get("publicKey"):
 PY
 fi
 
-sdk_root="$project_dir/.cache/nsh/nsh"
-nsh="$sdk_root/bin/nsh"
 # Bootstrap no-ops when the pinned SDK is already verified, and replaces a
 # cached CLI from an older pin.
 NSH_BOOTSTRAP_EMBEDS=none "$project_dir/scripts/bootstrap-nsh.sh" >/dev/null
@@ -43,42 +41,16 @@ export GOMODCACHE="$project_dir/.cache/mod"
 export GOCACHE="$project_dir/.cache/build"
 export GOTOOLCHAIN=go1.27.5
 export GOFLAGS="${GOFLAGS:--tags=with_gvisor}"
-export CARGO_HOME="$project_dir/.cache/cargo"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 
 build_dir="$project_dir/bin/native/macos"
-cargo_target_dir="$project_dir/.cache/cargo-target-macos"
-mkdir -p "$build_dir" "$cargo_target_dir"
+mkdir -p "$build_dir"
 
 final_app_path="$app_path"
 mkdir -p "$(dirname "$final_app_path")"
 bundle_work="$(mktemp -d "$(dirname "$final_app_path")/.native-bundle-XXXXXX")"
 trap 'rm -rf "$bundle_work"' EXIT
 staged_app_path="$bundle_work/$app_name.app"
-
-rm -rf "$build_dir/ui"
-
-helper_ldflags="-X gopurr/internal/buildinfo.Version=$app_version"
-
-# Build independent components concurrently: NSH UI bundle, Go backend helper,
-# native AppKit Rust host, and macOS AppIcon.icns.
-"$nsh" build native/ui/Desktop.tsx --release --out "$build_dir/ui" &
-pid_ui=$!
-
-(
-  CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
-    go build -ldflags="$helper_ldflags -s -w" -o "$build_dir/gopurr-desktop" .
-) &
-pid_helper=$!
-
-(
-  cargo build \
-    --manifest-path "$project_dir/native/macos/Cargo.toml" \
-    --locked \
-    --release \
-    --target-dir "$cargo_target_dir"
-) &
-pid_rust=$!
 
 (
   iconset="$build_dir/AppIcon.iconset"
@@ -93,9 +65,10 @@ pid_rust=$!
 ) &
 pid_icon=$!
 
-wait "$pid_ui"
-wait "$pid_helper"
-wait "$pid_rust"
+options=(--output "$staged_app_path" --version "$app_version")
+if [[ "$distribution" == 1 ]]; then options+=(--production); fi
+if [[ "$updates_enabled" == 1 ]]; then options+=(--updates); fi
+python3 scripts/standalone-desktop.py "${options[@]}"
 wait "$pid_icon"
 
 executable_dir="$staged_app_path/Contents/MacOS"
@@ -103,12 +76,6 @@ resource_dir="$staged_app_path/Contents/Resources"
 plist_path="$staged_app_path/Contents/Info.plist"
 mkdir -p "$executable_dir" "$resource_dir/nsh"
 
-cp "$cargo_target_dir/release/$app_name" "$executable_dir/$app_name"
-chmod +x "$executable_dir/$app_name"
-
-cp -R "$build_dir/ui/." "$resource_dir/nsh/"
-cp "$build_dir/gopurr-desktop" "$resource_dir/gopurr-desktop"
-chmod +x "$resource_dir/gopurr-desktop"
 if [[ "$updates_enabled" == 1 ]]; then
   python3 - "$resource_dir/nsh/app.json" "$app_version" "$resource_dir/nsh/assets/nsh-updater.json" <<'PY'
 import json, pathlib, sys
@@ -135,17 +102,6 @@ cp "$build_dir/AppIcon.icns" "$resource_dir/AppIcon.icns"
 cp internal/brand/tray.png "$resource_dir/TrayTemplate.png"
 cp LICENSE THIRD_PARTY_NOTICES.md "$resource_dir/"
 cp -R licenses "$resource_dir/"
-
-metadata_path="$bundle_work/cargo-metadata.json"
-cargo metadata \
-  --manifest-path "$project_dir/native/macos/Cargo.toml" \
-  --locked \
-  --filter-platform aarch64-apple-darwin \
-  --format-version 1 > "$metadata_path"
-python3 "$project_dir/scripts/cargo-notices.py" \
-  --metadata "$metadata_path" \
-  --out "$resource_dir/licenses/rust" \
-  --target-label macOS
 
 python3 - "$resource_dir/native-build.json" "$app_version" "$data_directory" <<'PY'
 import json, pathlib, sys
@@ -186,7 +142,6 @@ cat > "$plist_path" <<EOF
 </dict></plist>
 EOF
 
-codesign --force --sign - "$resource_dir/gopurr-desktop"
 codesign --force --sign - "$staged_app_path"
 codesign --verify --deep --strict "$staged_app_path"
 

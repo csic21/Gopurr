@@ -1,5 +1,7 @@
 # Windows NSH migration acceptance
 
+> Historical acceptance record. The custom host has been removed. See [current build instructions](README.md).
+
 Status: Windows NSH is accepted by [run 42488199190](https://github.com/csic21/Gopurr/actions/runs/42488199190), including the in-app replacement uninstaller, production-key verification and actual Win32 lifecycle. Native screenshots were visually reviewed at both sizes/themes, including hover states. The release builder selects NSH; publication requires complete CI and the official Release gates.
 
 The Rust-bridge replacement described below has not yet been through that

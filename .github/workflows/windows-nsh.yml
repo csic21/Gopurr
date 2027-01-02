@@ -27,10 +27,6 @@ env:
   GOMODCACHE: ${{ github.workspace }}/.cache/mod
   GOCACHE: ${{ github.workspace }}/.cache/build
   GOFLAGS: -tags=with_gvisor
-  CARGO_HOME: ${{ github.workspace }}/.cache/cargo
-  CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/cargo-target
-  LIBCLANG_PATH: C:/Program Files/LLVM/bin
-  RUSTFLAGS: -C target-feature=+crt-static
   NSH_BOOTSTRAP_PRUNE_DOWNLOADS: '1'
 
 jobs:
@@ -71,29 +67,19 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            .cache/cargo
-            .cache/cargo-target
-          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v3-${{ runner.os }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
             .cache/nsh-windows/nsh
             .cache/nsh-windows/verified-0.12.0
             ${{ steps.nsh-paths.outputs.ts_cache }}
-          key: nsh-v1-0.12.0-windows
-      - name: Configure short session paths and Rust
+          key: nsh-v2-0.12.0-windows
+          restore-keys: |
+            nsh-v2-0.12.0-windows
+            nsh-v1-0.12.0-windows
+      - name: Configure short session paths
         shell: pwsh
         run: |
           New-Item C:/gp-tmp -ItemType Directory -Force | Out-Null
           "TEMP=C:/gp-tmp" >> $env:GITHUB_ENV
           "TMP=C:/gp-tmp" >> $env:GITHUB_ENV
-          $toolchains = & rustup toolchain list 2>$null
-          if ($LASTEXITCODE -or -not ($toolchains -match '(^|\s)1\.99\.1')) {
-            rustup toolchain install 1.99.1 --profile minimal
-            if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
-          }
-          rustup override set 1.99.1
       - name: Build the default production Windows package
         if: ${{ !inputs.release }}
         shell: pwsh
@@ -171,38 +157,18 @@ jobs:
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            .cache/cargo
-            .cache/cargo-target
-          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v3-${{ runner.os }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
           path: .cache/go/bin
           key: govulncheck-v1.9.0-${{ runner.os }}-${{ steps.go.outputs.go-version }}
-      - name: Configure short session paths and Rust
+      - name: Configure short session paths
         shell: pwsh
         run: |
           New-Item C:/gp-tmp -ItemType Directory -Force | Out-Null
           "TEMP=C:/gp-tmp" >> $env:GITHUB_ENV
           "TMP=C:/gp-tmp" >> $env:GITHUB_ENV
-          $toolchains = & rustup toolchain list 2>$null
-          if ($LASTEXITCODE -or -not ($toolchains -match '(^|\s)1\.99\.1')) {
-            rustup toolchain install 1.99.1 --profile minimal
-            if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
-          }
-          rustup override set 1.99.1
-      - name: Test the Rust bridge and backend protocol
-        shell: pwsh
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          cargo test --locked --release --manifest-path native/windows/Cargo.toml
-          if ($LASTEXITCODE) { throw 'Rust bridge tests failed' }
       - name: Test Windows migration, authentication and backend
         env:
           CGO_ENABLED: '0'
-        run: go test -v . ./internal/nativehost -timeout=5m
+        run: go test -tags standalone,with_gvisor -v . ./internal/nativehost -timeout=5m
       - name: Test the complete release tree
         if: ${{ inputs.release }}
         env:
@@ -249,7 +215,10 @@ jobs:
             .cache/nsh-windows/nsh
             .cache/nsh-windows/verified-0.12.0
             ${{ steps.nsh-paths.outputs.ts_cache }}
-          key: nsh-v1-0.12.0-windows
+          key: nsh-v2-0.12.0-windows
+          restore-keys: |
+            nsh-v2-0.12.0-windows
+            nsh-v1-0.12.0-windows
       - name: Check, test and render Windows UI (shard ${{ matrix.shard }})
         shell: pwsh
         run: |
@@ -360,30 +329,17 @@ jobs:
           path: .cache/build
           key: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: gobuild-v1-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            .cache/cargo
-            .cache/cargo-target
-          key: windows-cargo-v3-${{ runner.os }}-${{ hashFiles('native/windows/Cargo.lock', 'native/windows/Cargo.toml', 'native/windows/build.rs') }}
-          restore-keys: windows-cargo-v3-${{ runner.os }}-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-nsh-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: .
-      - name: Configure short session paths and Rust
+      - name: Configure short session paths
         shell: pwsh
         run: |
           New-Item C:/gp-tmp -ItemType Directory -Force | Out-Null
           "TEMP=C:/gp-tmp" >> $env:GITHUB_ENV
           "TMP=C:/gp-tmp" >> $env:GITHUB_ENV
           New-Item native/ui/screenshots -ItemType Directory -Force | Out-Null
-          $toolchains = & rustup toolchain list 2>$null
-          if ($LASTEXITCODE -or -not ($toolchains -match '(^|\s)1\.99\.1')) {
-            rustup toolchain install 1.99.1 --profile minimal
-            if ($LASTEXITCODE) { throw 'Install pinned Rust toolchain failed' }
-          }
-          rustup override set 1.99.1
       - name: Verify actual NSH old-data migration and subsequent update
         env:
           CGO_ENABLED: '0'

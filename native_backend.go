@@ -206,35 +206,7 @@ func runNativeBackend(args []string) error {
 		show()
 		return nil
 	}
-	var requestStop func()
-	activate := func(args []string) {
-		app.RunOnMain(func() {
-			for _, arg := range args {
-				if arg == "--native-quit" {
-					a.SetQuitHandler(nil)
-					requestStop()
-					return
-				}
-			}
-			for _, arg := range args {
-				if strings.HasPrefix(arg, "gopurr://") || strings.HasPrefix(arg, "clash://") {
-					if err := importURL(arg); err != nil {
-						events.Add("error", err.Error())
-					}
-				}
-			}
-			for _, arg := range args {
-				if arg == "--autostart" {
-					return
-				}
-			}
-			show()
-		})
-	}
-	stopInstance, err := instance.Listen(*home, activate)
-	if err != nil {
-		return err
-	}
+	var stopInstance func()
 	trayNotify := make(chan struct{}, 1)
 	notifyTray := func() {
 		select {
@@ -259,7 +231,9 @@ func runNativeBackend(args []string) error {
 				_ = s.Close()
 				_ = nativehost.CleanupSession(*socket, *tokenFile, token)
 			}
-			stopInstance()
+			if stopInstance != nil {
+				stopInstance()
+			}
 			_ = homeLock.Close()
 		})
 	}
@@ -333,7 +307,7 @@ func runNativeBackend(args []string) error {
 			shutdownWaiters = nil
 		})
 	}
-	requestStop = func() {
+	requestStop := func() {
 		go func() {
 			done := make(chan error, 1)
 			app.RunOnMain(func() { beginShutdown(done) })
@@ -344,6 +318,34 @@ func runNativeBackend(args []string) error {
 				app.RunOnMain(show)
 			}
 		}()
+	}
+	activate := func(args []string) {
+		app.RunOnMain(func() {
+			for _, arg := range args {
+				if arg == "--native-quit" {
+					a.SetQuitHandler(nil)
+					requestStop()
+					return
+				}
+			}
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "gopurr://") || strings.HasPrefix(arg, "clash://") {
+					if err := importURL(arg); err != nil {
+						events.Add("error", err.Error())
+					}
+				}
+			}
+			for _, arg := range args {
+				if arg == "--autostart" {
+					return
+				}
+			}
+			show()
+		})
+	}
+	stopInstance, err = instance.Listen(*home, activate)
+	if err != nil {
+		return err
 	}
 	mainloop.SetTerminateHandler(requestStop)
 	defer mainloop.SetTerminateHandler(nil)
@@ -404,7 +406,7 @@ func runNativeBackend(args []string) error {
 			}
 			return a.NativeCall(ctx, method, params)
 		case "host.tray.available":
-			return standaloneTrayAvailable != nil && standaloneTrayAvailable(), nil
+			return runtime.GOOS != "linux" || (standaloneTrayAvailable != nil && standaloneTrayAvailable()), nil
 		case "host.startup":
 			startup := map[string]any{
 				"showWindow":  showWindowOnLaunch,
@@ -548,6 +550,13 @@ func runNativeBackend(args []string) error {
 		}
 	}
 	if *stdio {
+		if fixtureRPC != nil {
+			closeFixture, err := fixtureRPC(*home, *parent, dispatch)
+			if err != nil {
+				return err
+			}
+			defer closeFixture()
+		}
 		go func() {
 			if err := serveStdio(os.Stdin, out, dispatch); err != nil {
 				log.Print(err)
@@ -707,6 +716,8 @@ func prepareNativeHome(home string) error {
 var standaloneTrayAvailable func() bool
 var standaloneApps func(context.Context) ([]applications.Application, error)
 
+var fixtureRPC func(string, int, nativehost.Handler) (func(), error)
+
 // Set only in the production package. Lab builds keep their private home.
 var standaloneProfile = "lab"
 
@@ -836,4 +847,22 @@ func saveProfileExport(params json.RawMessage) (any, error) {
 		return nil, errors.New("missing export path or profile content")
 	}
 	return nil, securefs.WriteFile(p.Path, []byte(p.Content), 0600)
+}
+
+func packagedFrontend(platform, exe string) (string, error) {
+	clean := filepath.Clean(exe)
+	assets := filepath.Dir(clean)
+	nsh := filepath.Dir(assets)
+	root := filepath.Dir(nsh)
+	if filepath.Base(assets) == "assets" && filepath.Base(nsh) == "nsh" {
+		switch platform {
+		case "windows":
+			return filepath.Join(root, "Gopurr.exe"), nil
+		case "darwin":
+			if filepath.Base(root) == "Resources" {
+				return filepath.Join(filepath.Dir(root), "MacOS", "Gopurr"), nil
+			}
+		}
+	}
+	return "", errors.New("unexpected standalone backend location")
 }

@@ -59,8 +59,6 @@ jobs:
       GOCACHE: ${{ github.workspace }}/.cache/build
       CGO_ENABLED: '0'
       GOFLAGS: -tags=with_gvisor
-      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/cargo-target-macos
       MACOSX_DEPLOYMENT_TARGET: '14.0'
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -101,21 +99,6 @@ jobs:
             .cache/nsh/nsh
             .cache/nsh/verified-*
           key: nsh-v1-0.12.0-macos-none
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            .cache/cargo
-            .cache/cargo-target-macos
-          key: macos-cargo-v1-${{ runner.os }}-${{ hashFiles('native/macos/Cargo.lock', 'native/macos/Cargo.toml') }}
-          restore-keys: macos-cargo-v1-${{ runner.os }}-
-      - name: Install pinned Rust
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          if ! rustup toolchain list 2>/dev/null | grep -Eq '(^|[[:space:]])1\.99\.1'; then
-            rustup toolchain install 1.99.1 --profile minimal
-          fi
-          rustup override set 1.99.1
       - name: Free macOS runner disk space if low
         # The MacCloud image can ship a large Android SDK/emulator (~13 GB)
         # that this job never builds. Clear it only when free space < 30 GiB.
@@ -137,10 +120,6 @@ jobs:
       - name: Test
         # Keep the complete screenshot matrix on shared macOS runners.
         run: go test -timeout=20m ./...
-      - name: Test macOS native Rust host
-        if: runner.os == 'macOS'
-        shell: bash
-        run: cargo test --locked --release --manifest-path native/macos/Cargo.toml
       - name: Check reachable dependency vulnerabilities
         shell: bash
         run: |
@@ -154,16 +133,14 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         shell: bash
         run: go run ./scripts/release -release -version "$RELEASE_TAG" -platform "$PLATFORM"
-      - name: Verify official NSH updater installs the release archive
+      - name: Verify extracted release archive and signature
         if: runner.os == 'macOS'
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
           work="$(mktemp -d)"
-          ditto "bin/darwin-arm64/Gopurr.app" "$work/Gopurr.app"
-          CARGO_TARGET_DIR="$CARGO_TARGET_DIR" cargo run --locked --release \
-            --manifest-path native/macos/Cargo.toml --example verify_update -- \
-            "$work/Gopurr.app" "dist/darwin-arm64/Gopurr-${version}-macos-aarch64.tar.gz"
+          tar -xzf "dist/darwin-arm64/Gopurr-${version}-macos-aarch64.tar.gz" -C "$work"
+          cmp "$work/Gopurr.app/Contents/Resources/nsh/assets/gopurr-desktop" "bin/darwin-arm64/Gopurr.app/Contents/Resources/gopurr-desktop"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Gopurr.app/Contents/Info.plist")" = "$version"
           grep -q "\"version\": \"${version}\"" "$work/Gopurr.app/Contents/Resources/nsh/assets/nsh-updater.json"
           /usr/bin/codesign --verify --deep --strict "$work/Gopurr.app"

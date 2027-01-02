@@ -9,10 +9,8 @@ $work = [IO.Path]::GetFullPath((Join-Path $env:TEMP ('gp-install-' + [Guid]::New
 $install = Join-Path $work 'application'
 $fixtureAppData = Join-Path $work 'appdata'
 $fixtureHome = Join-Path $fixtureAppData 'Gopurr'
-$session = Join-Path $work 'session.json'
 $previousPath = $env:PATH
 $previousAppData = $env:APPDATA
-$previousSessionOutput = $env:GOPURR_NATIVE_SESSION_OUTPUT
 $started = $null
 try {
     New-Item $fixtureHome -ItemType Directory -Force | Out-Null
@@ -34,10 +32,9 @@ try {
     if (-not $fixturePort) { throw 'Could not reserve a fixture TCP/UDP port' }
     [IO.File]::WriteAllText((Join-Path $fixtureHome 'overrides.json'), (@{mixedPort=$fixturePort;tunEnable=$false} | ConvertTo-Json -Compress))
     $env:APPDATA = $fixtureAppData
-    $env:GOPURR_NATIVE_SESSION_OUTPUT = $session
     $process = Start-Process ([IO.Path]::GetFullPath($Installer)) -ArgumentList @('/S', "/D=$install") -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
-    foreach ($file in @('Gopurr.exe','gopurr-desktop.exe','nsh/bundle.nshc','Uninstall.exe')) {
+    foreach ($file in @('Gopurr.exe','GopurrUI.exe','nsh/assets/gopurr-desktop.exe','gopurr-desktop.exe','nsh/bundle.nshc','Uninstall.exe')) {
         if (-not (Test-Path (Join-Path $install $file))) { throw "Incomplete installed NSH payload: $file" }
     }
     $entry = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/io.github.gopurr.app'
@@ -54,6 +51,7 @@ try {
     $env:PATH = Join-Path $env:SystemRoot 'System32'
     $started = Start-Process (Join-Path $install 'Gopurr.exe') -RedirectStandardError (Join-Path $work 'host-stderr.log') -RedirectStandardOutput (Join-Path $work 'host-stdout.log') -PassThru
     $deadline = (Get-Date).AddSeconds(50)
+    $session = Join-Path $fixtureHome 'migration-nsh-v1/manifest.json'
     while (-not (Test-Path $session) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
     if (-not (Test-Path $session)) { throw 'Installed NSH host did not start its backend' }
     if (-not (Test-Path (Join-Path $fixtureHome 'migration-nsh-v1/manifest.json'))) { throw 'Installed NSH host did not snapshot old data' }
@@ -82,6 +80,5 @@ try {
     }
     $env:PATH = $previousPath
     $env:APPDATA = $previousAppData
-    $env:GOPURR_NATIVE_SESSION_OUTPUT = $previousSessionOutput
     if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 }

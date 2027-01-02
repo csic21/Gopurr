@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export HOME="$(mktemp -d)"
-trap 'rm -rf -- "$HOME"' EXIT
+smoke_dir="$(mktemp -d)"
+export HOME="$smoke_dir"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
 export XDG_RUNTIME_DIR="$HOME/run" GOPURR_AUTOSTART=0
 mkdir -m 700 "$XDG_RUNTIME_DIR"

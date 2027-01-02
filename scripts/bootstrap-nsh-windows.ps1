@@ -43,6 +43,11 @@ if (-not $verified) {
     Set-Content $stamp $hash
 }
 
+if (-not (Test-Path (Join-Path $sdk 'nsh/runtime/windows/nsh-windows-app.link'))) {
+    & $nsh component add windows-linker | Out-Host
+    if ($LASTEXITCODE) { throw 'Install NSH windows-linker failed' }
+}
+
 if ($env:NSH_BOOTSTRAP_PRUNE_DOWNLOADS -eq '1' -and (Test-Path $archive)) {
     Remove-Item $archive -Force
 }

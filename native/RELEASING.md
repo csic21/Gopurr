@@ -145,15 +145,7 @@ tagged archive and patch URLs, sizes and SHA-256 digests before publication.
 When all three previous archives were downloaded, the publish job also passes
 `-require-deltas` so a release cannot silently lose patch updates.
 
-On macOS and Windows the Rust NSH host enables the `updater` feature, exposes
-`nshUpdates`/`signedUpdates` to the shared desktop UI, handles
-`desktop.window.restart` by shutting the Go backend down gracefully, and calls
-`nsh_core::restart::run_at_exit()` on normal exit. A staged update is swapped
-in by `nsh-updater` on quit and the new host is started through
-`nsh_core::restart::spawn_after_exit()`. Windows waits for `NSH_RESTART_AFTER`
-before taking the home lock and retries the lock while the previous backend
-finishes cleanup. macOS writes the one-shot `.relaunch-show` marker so an
-update restart shows the window even with silent start enabled.
+The desktop release scripts enable signed updates in the staged TSX entry. The UI requests a graceful Go shutdown before asking the packaged NSH runtime to restart.
 
 The old legacy update feeds (`update-*.json`), linker flags and Go updater were
 removed. Clients on 0.6.140 and earlier, including the macOS 0.6.136–0.6.138
@@ -166,25 +158,31 @@ equivalent compatibility check.
 
 ### Windows build cache
 
-Windows release tags restore Cargo and NSH dependencies from the default
-branch. The `CI` workflow warms that cache after pushes to `main`; the key is
-derived only from `native/windows/Cargo.lock`, `Cargo.toml` and `build.rs`, so
-application-only changes reuse the dependency artifacts. Tag workflows may
-read the default-branch cache but cannot populate it for future tags.
+Windows builds reuse the Go build/module caches and package the TSX entry with
+the pinned NSH SDK and `windows-linker` (zero Rust crates). The `CI` workflow
+warms the Windows Go `-tags standalone,with_gvisor` build cache and the
+`nsh-v2-0.12.0-windows` cache (NSH SDK, `windows-linker`, and TypeScript 7
+cache) on pushes to `main`, so tag workflows avoid cold builds and linker
+downloads. `scripts/standalone-desktop.py` strips Inno Setup from the
+`nsh package --target windows` environment to skip NSH's throwaway setup
+build, `native/windows/installer.nsi` compresses `gopurr-desktop.exe` once and
+hard-links `Gopurr.exe` and `gopurr-desktop.exe` (falling back to copy if
+hard-linking fails), and `scripts/package-native-windows` writes update
+archives with gzip level 3.
 
-`windows-nsh` runs the Rust tests in the release profile and produces the
-installer and NSH update archive once. The Release workflow does not build a
-second Windows package: it publishes the artifacts from the same job that ran
-the migration, archive install, core, service and UI acceptance checks.
+`windows-nsh` runs Go backend tests with `-tags standalone,with_gvisor` and
+produces the installer and NSH update archive once. The Release workflow does
+not build a second Windows package: it publishes the artifacts from the same job
+that ran the migration, archive install, core, service and UI acceptance checks.
 
 ### macOS production entry point
 
 `scripts/release` / `make bundle` builds `bin/darwin-arm64/Gopurr.app` with the
 established `io.github.gopurr.app` identity, `Contents/MacOS/Gopurr` native
-AppKit Rust host and `Application Support/Gopurr` data directory.
+NSH runtime and `Application Support/Gopurr` data directory.
 `make native-bundle` remains an isolated preview. The macOS deployment target
 is macOS 14.0; production validation enforces `LSMinimumSystemVersion = 14.0`
-and requires an arm64 native macOS Rust Mach-O host while rejecting retired
+and requires an arm64 macOS Mach-O runner while rejecting retired
 Mac Catalyst and legacy Go hosts.
 
 The built app keeps a private atomic `migration-nsh-v1/` snapshot before the
@@ -202,16 +200,13 @@ with only the trusted version linker setting, desktop NSH capabilities and
 bytecode, safe symlinks, full `codesign --verify --deep --strict`, and the
 signed `nsh-updater.json` asset. It writes
 `Gopurr-<version>-macos-aarch64.tar.gz` without reading any signing key.
-The build job then installs that archive into a disposable copy using the real
-`nsh-updater` crate (`cargo run --example verify_update`) and verifies the
-resulting version and code signature.
+The build job extracts the archive and verifies the version, packaged Go helper and code signature. This does not exercise the runtime updater.
 
 The Windows build validates the PE host/helper, NSIS uninstaller, desktop
 bundle, `nsh-updater.json` and helper version with
 `scripts/package-native-windows`; its update archive uses the single
 top-level `Gopurr/` layout. `TestWindowsNativeMigrationRoundtrip` installs the
-0.0.2 archive into a disposable 0.0.1 installation with the Rust
-`verify_update` example, then launches the new host and checks retained data,
+0.0.2 archive into a disposable 0.0.1 installation by extraction, then launches the new UI and checks retained data,
 proxy traffic, login registration, silent launch and native UI.
 
 The publish job runs `scripts/verify-update` after generating `latest.json`
@@ -237,16 +232,9 @@ go run ./scripts/package-native-update -production \
   -app 'bin/darwin-arm64/Gopurr.app' -out dist/darwin-arm64
 ```
 
-To exercise the real updater crate against the built archive without modifying
-the source bundle:
-
-```sh
-work="$(mktemp -d)"
-ditto bin/darwin-arm64/Gopurr.app "$work/Gopurr.app"
-CARGO_TARGET_DIR="$PWD/.cache/cargo-target-macos" cargo run --locked --release \
-  --manifest-path native/macos/Cargo.toml --example verify_update -- \
-  "$work/Gopurr.app" dist/darwin-arm64/Gopurr-<version>-macos-aarch64.tar.gz
-```
+The archive extraction check covers bundle layout and signatures only.
+Verify replacement and restart separately in a disposable installation
+before release.
 
 Optional `GOPURR_NATIVE_PACKAGE_TEST_APP=$PWD/bin/darwin-arm64/Gopurr.app`
 lets `go test ./scripts/package-native-update -run TestRealNativeBundlePackaging`

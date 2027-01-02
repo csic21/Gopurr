@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,20 +41,26 @@ func main() {
 }
 
 func freeMixedPort() (int, error) {
-	for i := 0; i < 20; i++ {
-		tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	// Windows can reserve a range of ephemeral ports for UDP only.
+	// Sample independent candidates below its dynamic range.
+	var lastErr error
+	for i := 0; i < 64; i++ {
+		port := 10000 + mrand.IntN(30000)
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		tcp, err := net.Listen("tcp", addr)
 		if err != nil {
-			return 0, err
+			lastErr = err
+			continue
 		}
-		port := tcp.Addr().(*net.TCPAddr).Port
-		udp, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		udp, err := net.ListenPacket("udp", addr)
+		lastErr = err
 		tcp.Close()
 		if err == nil {
 			udp.Close()
 			return port, nil
 		}
 	}
-	return 0, errors.New("no available TCP/UDP port")
+	return 0, fmt.Errorf("no available TCP/UDP port: %w", lastErr)
 }
 
 func run(binary string) (result error) {

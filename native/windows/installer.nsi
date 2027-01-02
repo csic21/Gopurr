@@ -52,7 +52,9 @@ Function ${PREFIX}CloseApp
   done:
 FunctionEnd
 !macroend
-!insertmacro CloseApp ""
+!ifndef EMIT_UNINSTALLER
+  !insertmacro CloseApp ""
+!endif
 !insertmacro CloseApp "un."
 
 Section
@@ -69,7 +71,18 @@ Section
 !else
   Call CloseApp
   SetOutPath "$INSTDIR"
-  File /r "${PAYLOAD}\*"
+  File /r /x "Gopurr.exe" /x "gopurr-desktop.exe" "${PAYLOAD}\*"
+  SetOutPath "$INSTDIR\nsh\assets"
+  File "${PAYLOAD}\nsh\assets\gopurr-desktop.exe"
+  SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\Gopurr.exe"
+  System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\Gopurr.exe", w "$INSTDIR\nsh\assets\gopurr-desktop.exe", p 0) i .r0'
+  IntCmp $0 0 0 +2 +2
+  CopyFiles /SILENT "$INSTDIR\nsh\assets\gopurr-desktop.exe" "$INSTDIR\Gopurr.exe"
+  Delete "$INSTDIR\gopurr-desktop.exe"
+  System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\gopurr-desktop.exe", w "$INSTDIR\nsh\assets\gopurr-desktop.exe", p 0) i .r0'
+  IntCmp $0 0 0 +2 +2
+  CopyFiles /SILENT "$INSTDIR\nsh\assets\gopurr-desktop.exe" "$INSTDIR\gopurr-desktop.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\Gopurr.lnk" "$INSTDIR\Gopurr.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.gopurr.app" "DisplayName" "Gopurr"

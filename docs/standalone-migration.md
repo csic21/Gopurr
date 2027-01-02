@@ -1,9 +1,10 @@
 # Pure-TSX Standalone Migration Runbook
 
 This runbook covers the architecture, build/release commands, upgrade checks,
-platform boundaries, and retirement gates for moving Gopurr's desktop apps from
-the legacy Rust hosts (`native/{linux,macos,windows}/`) to NSH 0.12.0 pure-TSX
-standalone packaging.
+and platform boundaries after retiring the legacy Rust desktop hosts
+(`native/macos/`, `native/windows/src/`, `native/linux/src/`, and
+`scripts/cargo-notices.py`) in favor of NSH 0.12.0 pure-TSX standalone
+packaging.
 
 ---
 
@@ -59,26 +60,43 @@ scripts/standalone-linux.sh --production
 make native-linux-release
 ```
 
-### Windows (staged standalone script; legacy `scripts/release/windows.go` still default)
+### Windows (live via `scripts/standalone-desktop.py` + `scripts/build-native-windows.ps1`)
 
 ```powershell
-# Lab build (.cache\lab-out-windows\GopurrLab\, skips NSIS so HKCU io.github.gopurr.app is untouched)
-pwsh -NoProfile -File scripts/standalone-windows.ps1 -Mode lab
+# Isolated check/package via the unified desktop packager
+python scripts/standalone-desktop.py
 
 # Production-profile local package (emits Uninstall.exe + setup exe, updater stripped)
-pwsh -NoProfile -File scripts/standalone-windows.ps1 -Mode production
+./scripts/build-native-windows.ps1
+./scripts/package-native-windows.ps1
 
 # Release build (enables signedUpdates, NSIS installer + Uninstall.exe + Gopurr-<ver>-windows-x86_64.tar.gz)
-pwsh -NoProfile -File scripts/standalone-windows.ps1 -Mode release
+go run ./scripts/release -platform windows/amd64 -release
 ```
 
-Key Windows constraints:
+Key Windows constraints and packaging speedups:
 - **Keep `native/windows/installer.nsi` + `check-installer-processes.ps1`**; do
   not run Inno Setup (`Gopurr.iss`), which force-closes proxy owners and changes
   the uninstall registry key away from `HKCU\...\Uninstall\io.github.gopurr.app`.
+- **Skip NSH's throwaway Inno Setup build**: `scripts/standalone-desktop.py`
+  strips Inno Setup from `PATH` and points `ProgramFiles` / `ProgramFiles(x86)`
+  at an empty temp dir during `nsh package --target windows`, avoiding compiling
+  an unused `Gopurr-setup.exe`.
+- **Cached `windows-linker`**: `scripts/bootstrap-nsh-windows.ps1` installs
+  the `windows-linker` component into `.cache/nsh-windows/nsh`, and CI/Windows
+  workflows cache it under `nsh-v2-0.12.0-windows` (with `nsh-v1-0.12.0-windows`
+  restore fallback).
+- **NSIS hard-link deduplication**: `native/windows/installer.nsi` compresses
+  `nsh\assets\gopurr-desktop.exe` once and uses `CreateHardLinkW` to create
+  `Gopurr.exe` and `gopurr-desktop.exe` (falling back to `CopyFiles` if
+  hard-linking fails).
+- **Gzip level 3**: `scripts/package-native-windows` writes update archives at
+  gzip level 3 (matching `scripts/standalone-linux.sh`), cutting archive time
+  compared with default level 6.
 - **No symlinks** anywhere in the Windows payload (`nsh-updater` fails non-admin
   symlink creation with `ERROR_PRIVILEGE_NOT_HELD`). Keep the backend strictly
-  at `nsh\assets\gopurr-desktop.exe`.
+  at `nsh\assets\gopurr-desktop.exe` (hard-linked to `Gopurr.exe` and
+  `gopurr-desktop.exe` for existing launcher/service contracts).
 - **Environment allowlist**: `ProgramData` must be listed in
   `capabilities.process.env` so `internal/applications` scans all-users Start
   Menu entries.
@@ -90,23 +108,26 @@ Key Windows constraints:
   `--mcp` reliable; verify handle inheritance on Windows before adding
   `-H=windowsgui` to standalone builds.
 
-### macOS (legacy Rust host currently default; packager now dual-mode)
-
-Current production command (Rust host):
+### macOS (live via `scripts/standalone-desktop.py` + `scripts/build-native-macos.sh`)
 
 ```sh
-make native-bundle                                              # local preview
+# Local preview (isolated io.github.gopurr.native identity)
+make native-bundle
+
+# Production bundle (io.github.gopurr.app, no DMG)
+make bundle
+
+# Production release (app, DMG, and Gopurr-<ver>-macos-aarch64.tar.gz)
 go run ./scripts/release -release -version v<ver> -platform darwin/arm64
 ```
 
-`scripts/package-native-update` already validates both legacy `.app` bundles
-(`Contents/Resources/gopurr-desktop`, `bundle.js`, `TrayTemplate.png`) and
-pure-TSX standalone `.app` bundles
-(`Contents/Resources/nsh/assets/gopurr-desktop`, `bundle.nshc`, `tray.svg` or
-`TrayTemplate.png`, `app.json.id == "io.github.gopurr.app"`,
-`nsh-updater.json.manifestId == native/ui/nsh.json.id`). Once the macOS
-standalone staging script lands (mirroring `scripts/standalone-linux.sh`), it
-will feed directly into `scripts/package-native-update -production`.
+`scripts/package-native-update -production` validates the standalone `.app`
+bundle (`Contents/MacOS/Gopurr` NSH runner,
+`Contents/Resources/nsh/assets/gopurr-desktop` matching
+`Contents/Resources/gopurr-desktop`, `bundle.nshc`, `TrayTemplate.png`,
+`app.json.id == native/ui/nsh.json.id`, and `nsh-updater.json`). The release
+workflow extracts the built archive and checks its version, helper binary, and
+code signature without Cargo or Rust.
 
 ---
 
@@ -127,7 +148,7 @@ will feed directly into `scripts/package-native-update -production`.
 
 - [ ] `go test ./scripts/package-native-windows ./scripts/release` passes.
 - [ ] Live Win32 test confirms NSH 0.12 `<Dialog>` close/fade repaints cleanly without `desktop.window.repaint`.
-- [ ] `scripts/standalone-windows.ps1 -Mode release` produces `gopurr-setup-<ver>-amd64.exe`, `Uninstall.exe`, and `Gopurr-<ver>-windows-x86_64.tar.gz` with zero symlinks and `nsh-updater.json` matching `native/ui/nsh.json`.
+- [ ] `scripts/build-native-windows.ps1 -Updates` and `scripts/package-native-windows.ps1 -Release` produce `gopurr-setup-<ver>-amd64.exe`, `Uninstall.exe`, and `Gopurr-<ver>-windows-x86_64.tar.gz` with zero symlinks and `nsh-updater.json` matching `native/ui/nsh.json`.
 - [ ] Verify `0.6.155` → standalone **full** `.tar.gz`, **delta** `.patch`, and **fallback** upgrades over a loopback feed:
   - Running `0.6.155` exits cleanly before replacement; `nsh-updater` swaps running `.exe` files and cleans dropped top-level `gopurr-desktop.exe` / `tray-windows-*.ico`.
   - Uninstall/upgrade after migration invokes `nsh\assets\gopurr-desktop.exe --native-activate --native-quit` cleanly (legacy installs still hit `Gopurr.exe --native-quit`).
@@ -165,10 +186,15 @@ will feed directly into `scripts/package-native-update -production`.
 
 ---
 
-## Retirement Criteria for `native/{linux,macos,windows}/`
+## Retirement Status
 
-| Directory | Delete only after |
+The custom Rust desktop hosts and notice generator have been retired:
+
+| Path | Status |
 | --- | --- |
-| `native/linux/` | (1) `gopurr@.service` and `README.md` are moved to a non-Rust location (e.g. `packaging/linux/` or `docs/`) and `scripts/standalone-linux.sh` points there; (2) `Makefile`'s legacy `native-linux` target is removed; (3) v0.6.155+ standalone field soak completes cleanly (ideally after Patches #3 and #5 merge upstream). |
-| `native/windows/` | (1) Upstream Patch #1 (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`) lands in pinned NSH and crash-recovery smoke test passes; (2) Win32 NSH 0.12 dialog repaint check passes; (3) dynamic tray menu & knockout icon parity verified; (4) `0.6.155` → standalone full/delta/fallback upgrade roundtrip passes; (5) `scripts/release/windows.go` and `.github/workflows/windows-nsh.yml` switch to `scripts/standalone-windows.ps1` (preserving `installer.nsi` + `check-installer-processes.ps1` outside any deleted Rust crate files); (6) `roundtrip_windows_test.go` no longer depends on `native/windows/Cargo.toml`. |
-| `native/macos/` | (1) Upstream Patches #2 (`disableSuddenTermination`), #3 (`shutdownGraceMs` + `drain()`), and #4 (`setActivationPolicy`) land in pinned NSH (or `dockVisibility` product scope is adjusted); (2) `lightMode` RSS decision is signed off; (3) macOS standalone packaging script passes `codesign`, DMG, LaunchDaemon, logout proxy restore, and `0.6.155` → standalone full/delta/fallback upgrade roundtrips; (4) `.github/workflows/release.yml` drops `native/macos` Cargo build/test and `verify_update` example dependency. |
+| `native/macos/` | Deleted (`scripts/build-native-macos.sh` calls `scripts/standalone-desktop.py`). |
+| `native/windows/` | Cargo project, `build.rs`, `src/`, and `examples/` deleted; **`installer.nsi` and `check-installer-processes.ps1` kept**. |
+| `native/linux/` | Cargo project, `src/`, and `package.py` deleted; **`gopurr@.service` and `README.md` kept** for reference/legacy links (active Linux builds use `packaging/linux/` and `scripts/standalone-linux.sh`). |
+| `scripts/cargo-notices.py` | Deleted alongside the Cargo hosts. |
+| `scripts/standalone-macos.sh`, `scripts/standalone-windows.ps1` | Superseded by `scripts/standalone-desktop.py` + `scripts/build-native-{macos.sh,windows.ps1}`. |
+| `.github/workflows/{ci,release,windows-nsh}.yml` | Removed `macos-build-cache`, `windows-build-cache`, `rustup`, Cargo caches/tests, and `verify_update` example runs; CI warms Windows Go `-tags standalone,with_gvisor` and `nsh-v2-0.12.0-windows` (with `windows-linker`) on `main`. |

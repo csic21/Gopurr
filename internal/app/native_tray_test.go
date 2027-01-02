@@ -11,7 +11,7 @@ func TestNativeTrayCommandsPreserveCheckboxesAndRejectStaleMenus(t *testing.T) {
 	checked := false
 	menu := NewNativeTrayMenu(func() *Menu {
 		return NewMenu([]*MenuItem{
-			{Label: "Proxy", Type: MenuItemCheckbox, Checked: checked, Click: func(it *MenuItem, _ *Window) { checked = it.IsChecked(); calls++ }},
+			{ID: "proxy", Label: "Proxy", Type: MenuItemCheckbox, Checked: checked, Click: func(it *MenuItem, _ *Window) { checked = it.IsChecked(); calls++ }},
 			{Label: "Unavailable", Disabled: true, Submenu: []*MenuItem{{Label: "Child", Click: func(*MenuItem, *Window) { calls += 100 }}}},
 			{Label: "Hidden", Hidden: true, Click: func(*MenuItem, *Window) { calls += 1000 }},
 			Separator(),
@@ -22,7 +22,7 @@ func TestNativeTrayCommandsPreserveCheckboxesAndRejectStaleMenus(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := first.([]NativeTrayItem)
-	if len(old) != 3 || old[0].Command == "" || old[1].Submenu[0].Command != "" || !old[1].Submenu[0].Disabled {
+	if len(old) != 3 || old[0].ID != "proxy" || old[0].Command == "" || old[1].Submenu[0].Command != "" || !old[1].Submenu[0].Disabled {
 		t.Fatal(old)
 	}
 	second, err := menu.Snapshot(context.Background())

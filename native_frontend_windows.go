@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"syscall"
 	"unsafe"
 )
@@ -19,17 +18,18 @@ var (
 )
 
 func resolveStdioFrontend(parent int) (string, error) {
-	if path, err := queryProcessImagePath(uint32(parent)); err == nil {
-		return path, nil
-	} else {
-		exe, exeErr := os.Executable()
-		if exeErr == nil {
-			if fallback, ok := resolveWindowsFallbackFrontend(exe); ok {
-				return fallback, nil
+	if exe, err := os.Executable(); err == nil {
+		if frontend, err := packagedFrontend("windows", exe); err == nil {
+			if info, statErr := os.Stat(frontend); statErr == nil && info.Mode().IsRegular() {
+				return frontend, nil
 			}
 		}
+	}
+	path, err := queryProcessImagePath(uint32(parent))
+	if err != nil {
 		return "", fmt.Errorf("resolve frontend executable for parent %d: %w", parent, err)
 	}
+	return path, nil
 }
 
 func queryProcessImagePath(pid uint32) (string, error) {
@@ -56,13 +56,4 @@ func queryProcessImagePath(pid uint32) (string, error) {
 		return "", errors.New("QueryFullProcessImageNameW returned empty path")
 	}
 	return syscall.UTF16ToString(buf[:size]), nil
-}
-
-func resolveWindowsFallbackFrontend(exe string) (string, bool) {
-	candidate := filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "..", "Gopurr.exe"))
-	info, err := os.Stat(candidate)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	return candidate, true
 }

@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-// The production macOS entry point ships the complete native AppKit Rust host
+// The production macOS entry point ships the complete prebuilt NSH runner
 // plus its desktop backend. Windows retains its existing packaging path.
 func buildNativeMac(config map[string]any, version, output string, release, skipDMG bool, env []string) error {
 	if release {

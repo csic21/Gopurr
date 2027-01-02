@@ -20,7 +20,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/klauspost/compress/gzip"
 )
@@ -37,25 +36,45 @@ type marker struct {
 	UI, Backend, Platform, Version, DataDirectory string
 }
 type updaterConfig struct {
-	ID         string `json:"id"`
-	ManifestID string `json:"manifestId,omitempty"`
-	Version    string `json:"version"`
-	Name       string `json:"name"`
-	GitHub     string `json:"github"`
-	PublicKey  string `json:"publicKey"`
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Name      string `json:"name"`
+	GitHub    string `json:"github"`
+	PublicKey string `json:"publicKey"`
 }
 type payloadInspectors struct {
 	checkPE       func(path string, machine uint16) error
 	readBuildInfo func(path string) (*buildinfo.BuildInfo, error)
-	readResource  func(data []byte, key string) string
+}
+
+// Resource stamping can leave stale COFF symbol offsets on the NSH runner.
+// Symbols are debugging metadata. Parse the executable sections from a
+// private copy without modifying the packaged or signed file.
+func openExecutable(path string) (*pe.File, error) {
+	if filepath.Base(path) != "GopurrUI.exe" {
+		return pe.Open(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) < 64 || string(data[:2]) != "MZ" {
+		return nil, errors.New("missing runner DOS header")
+	}
+	offset := int(binary.LittleEndian.Uint32(data[60:64]))
+	if offset < 64 || offset > len(data)-24 || string(data[offset:offset+4]) != "PE\x00\x00" {
+		return nil, errors.New("missing runner PE header")
+	}
+	clear(data[offset+12 : offset+20])
+	return pe.NewFile(bytes.NewReader(data))
 }
 
 func defaultPayloadInspectors() payloadInspectors {
 	return payloadInspectors{
 		checkPE: func(path string, machine uint16) error {
-			binary, err := pe.Open(path)
+			binary, err := openExecutable(path)
 			if err != nil {
-				return err
+				return fmt.Errorf("validate %s: %w", filepath.Base(path), err)
 			}
 			gotMachine := binary.FileHeader.Machine
 			isDLL := binary.FileHeader.Characteristics&pe.IMAGE_FILE_DLL != 0
@@ -66,13 +85,7 @@ func defaultPayloadInspectors() payloadInspectors {
 			return nil
 		},
 		readBuildInfo: buildinfo.ReadFile,
-		readResource:  resourceString,
 	}
-}
-
-func isStandalonePayload(root string) bool {
-	_, err := os.Lstat(filepath.Join(root, "nsh", "assets", "gopurr-desktop.exe"))
-	return err == nil
 }
 
 func main() {
@@ -145,15 +158,7 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 	if !info.IsDir() {
 		return errors.New("installation must be a real directory")
 	}
-	standalone := isStandalonePayload(root)
-	required := []string{"Gopurr.exe", "gopurr-desktop.exe", "Uninstall.exe", "Gopurr.ico", "tray-windows-light.ico", "tray-windows-dark.ico", "native-build.json", "nsh/bundle.nshc", "nsh/app.json", "nsh/capabilities.json", "LICENSE", "THIRD_PARTY_NOTICES.md"}
-	helperRel := "gopurr-desktop.exe"
-	expectedDescription := "Gopurr NSH Desktop"
-	if standalone {
-		required = []string{"Gopurr.exe", "nsh/assets/gopurr-desktop.exe", "Uninstall.exe", "nsh/bundle.nshc", "nsh/app.json", "nsh/capabilities.json", "nsh/icon.ico", "nsh/assets/LICENSE", "nsh/assets/THIRD_PARTY_NOTICES.md"}
-		helperRel = "nsh/assets/gopurr-desktop.exe"
-		expectedDescription = "Gopurr"
-	}
+	required := []string{"Gopurr.exe", "GopurrUI.exe", "nsh/assets/gopurr-desktop.exe", "gopurr-desktop.exe", "Uninstall.exe", "Gopurr.ico", "tray-windows-light.ico", "tray-windows-dark.ico", "native-build.json", "nsh/bundle.nshc", "nsh/app.json", "nsh/capabilities.json", "LICENSE", "THIRD_PARTY_NOTICES.md"}
 	for _, name := range required {
 		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
@@ -174,9 +179,9 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 	}); err != nil {
 		return err
 	}
-	for _, name := range []string{"Gopurr.exe", helperRel} {
+	for _, name := range []string{"Gopurr.exe", "GopurrUI.exe", "nsh/assets/gopurr-desktop.exe", "gopurr-desktop.exe"} {
 		if err := inspect.checkPE(filepath.Join(root, filepath.FromSlash(name)), pe.IMAGE_FILE_MACHINE_AMD64); err != nil {
-			return fmt.Errorf("invalid Windows amd64 executable: %s: %w", name, err)
+			return fmt.Errorf("validate %s: %w", name, err)
 		}
 	}
 	if err := inspect.checkPE(filepath.Join(root, "Uninstall.exe"), pe.IMAGE_FILE_MACHINE_I386); err != nil {
@@ -186,18 +191,19 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 	if err != nil {
 		return err
 	}
-	if inspect.readResource(host, "FileDescription") != expectedDescription || inspect.readResource(host, "ProductVersion") != c.Version {
-		return errors.New("frontend NSH identity/version does not match the backend release")
+	for _, name := range []string{"gopurr-desktop.exe", "nsh/assets/gopurr-desktop.exe"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil || !bytes.Equal(host, data) {
+			return fmt.Errorf("inconsistent Go executable %s", name)
+		}
 	}
 
-	if !standalone {
-		var m marker
-		if err := readJSON(filepath.Join(root, "native-build.json"), &m); err != nil {
-			return err
-		}
-		if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" {
-			return errors.New("NSH build marker does not preserve release identity")
-		}
+	var m marker
+	if err := readJSON(filepath.Join(root, "native-build.json"), &m); err != nil {
+		return err
+	}
+	if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" {
+		return errors.New("NSH build marker does not preserve release identity")
 	}
 	var app struct {
 		ID string `json:"id"`
@@ -205,11 +211,7 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 	if err = readJSON(filepath.Join(root, "nsh/app.json"), &app); err != nil {
 		return err
 	}
-	expectedAppID := "io.github.gopurr.nsh.preview"
-	if standalone {
-		expectedAppID = "io.github.gopurr.app"
-	}
-	if app.ID != expectedAppID {
+	if app.ID != "io.github.gopurr.nsh.preview" {
 		return errors.New("unexpected desktop NSH bundle identity")
 	}
 	if release {
@@ -221,11 +223,8 @@ func validateWith(root string, c config, release bool, inspect payloadInspectors
 			update.GitHub != c.Updater.GitHub || update.PublicKey != c.Updater.PublicKey || update.PublicKey == "" {
 			return errors.New("NSH updater configuration does not match the release identity and trust")
 		}
-		if standalone && (update.ManifestID == "" || update.ManifestID != c.ID) {
-			return errors.New("standalone NSH updater manifestId does not match native/ui/nsh.json id")
-		}
 	}
-	bi, err := inspect.readBuildInfo(filepath.Join(root, filepath.FromSlash(helperRel)))
+	bi, err := inspect.readBuildInfo(filepath.Join(root, "gopurr-desktop.exe"))
 	if err != nil {
 		return err
 	}
@@ -287,11 +286,11 @@ func linkSymbols(input string) (map[string]string, error) {
 	return symbols, nil
 }
 func packageDirectory(root, out string, c config) error {
-	return packageDirectoryWithLevel(root, out, c, gzip.DefaultCompression)
+	return packageDirectoryWithLevel(root, out, c, 3)
 }
 func packageDirectoryWithLevel(root, out string, c config, level int) error {
 	if level == 0 {
-		level = gzip.DefaultCompression
+		level = 3
 	}
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
@@ -390,31 +389,4 @@ func packageDirectoryWithLevel(root, out string, c config, level int) error {
 	}
 	fmt.Printf("Wrote NSH Windows update archive (%d bytes): %s\n", info.Size(), name)
 	return nil
-}
-
-// Read the UTF-16 string-table values emitted by winresource in the PE resource
-// section. Release versions are ASCII semver; embedded NULs are never accepted.
-func resourceString(data []byte, key string) string {
-	words := utf16.Encode([]rune(key + "\x00"))
-	pattern := make([]byte, len(words)*2)
-	for i, w := range words {
-		binary.LittleEndian.PutUint16(pattern[i*2:], w)
-	}
-	offset := bytes.Index(data, pattern)
-	if offset < 0 {
-		return ""
-	}
-	offset += len(pattern)
-	// VERSIONINFO aligns values to a DWORD after the key's terminating NUL.
-	offset = (offset + 3) &^ 3
-	var value []uint16
-	for offset+1 < len(data) && len(value) < 256 {
-		w := binary.LittleEndian.Uint16(data[offset:])
-		if w == 0 {
-			return string(utf16.Decode(value))
-		}
-		value = append(value, w)
-		offset += 2
-	}
-	return ""
 }

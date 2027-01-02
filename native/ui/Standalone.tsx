@@ -428,6 +428,7 @@ function Root() {
   return (
     <Window
       id="main"
+      title="Gopurr"
       open={windowOpen()}
       defaultSize={{ width: 1060, height: 720 }}
       minSize={{ width: 840, height: 560 }}
