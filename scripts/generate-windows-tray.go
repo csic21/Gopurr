@@ -17,6 +17,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"flag"
 	"fmt"
 	"image"
@@ -26,6 +27,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
@@ -164,6 +167,13 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	if layout == layoutFace && chosen.name == "C" {
+		knockoutPath := filepath.Join(dir, "tray-windows-knockout.svg")
+		if err := writeWindowsTrayKnockout(filepath.Join(dir, "tray-face.svg"), knockoutPath, circleRadius, 0.75); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("%s (32 × 32 evenodd knockout)\n", knockoutPath)
+	}
 	fb := opaqueBounds(light, 8)
 	fmt.Printf("default variant=%s layout=%s r=%.2f margin=%.2f content bbox=%v size=%dx%d\n",
 		chosen.name, layout, circleRadius, catMargin, fb, fb.Dx(), fb.Dy())
@@ -272,6 +282,149 @@ func renderSource(layout layoutMode) (*image.NRGBA, error) {
 		return nil, err
 	}
 	return svgrender.RenderSmooth(svg, 256, 256, nil), nil
+}
+
+func writeWindowsTrayKnockout(faceSVGPath, outPath string, r, faceScale float64) error {
+	raw, err := os.ReadFile(faceSVGPath)
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		Paths []struct {
+			D string `xml:"d,attr"`
+		} `xml:"path"`
+	}
+	if err := xml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", faceSVGPath, err)
+	}
+	if len(doc.Paths) != 1 || strings.TrimSpace(doc.Paths[0].D) == "" {
+		return fmt.Errorf("%s: expected a single non-empty <path>", faceSVGPath)
+	}
+	side := float64(outSize) * faceScale
+	tx := (float64(outSize) - side) / 2
+	ty := tx - 1 // matches renderFaceBadge: (4, 3) on a 32x32 canvas
+	facePath, err := transformFacePath(doc.Paths[0].D, faceScale, tx, ty)
+	if err != nil {
+		return fmt.Errorf("transform %s: %w", faceSVGPath, err)
+	}
+	circlePath := circleBezierPath(float64(outSize)/2, float64(outSize)/2, r)
+	content := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Windows monochrome knockout tray badge (Variant C + tray-face.svg).
+       Disc r=15.5 centered at (16,16); cat face scaled 75%% at (4,3).
+       Single even-odd path with fill="#000000" so NSH tints it white on dark
+       taskbars and black on light taskbars while the cutout reveals the taskbar. -->
+  <path fill="#000000" fill-rule="evenodd" d="%s %s"/>
+</svg>
+`, circlePath, facePath)
+	data := []byte(content)
+	parsed, err := svgrender.Parse(data)
+	if err != nil {
+		return fmt.Errorf("validate knockout SVG parse: %w", err)
+	}
+	rendered := svgrender.RenderSmooth(parsed, outSize, outSize, nil)
+	if err := validateWindowsTray(filepath.Base(outPath), rendered); err != nil {
+		return err
+	}
+	if rendered.NRGBAAt(outSize/2, outSize/2).A != 0 {
+		return fmt.Errorf("%s: expected transparent cat cutout at center (%d,%d)", outPath, outSize/2, outSize/2)
+	}
+	if rendered.NRGBAAt(outSize/2, 2).A == 0 {
+		return fmt.Errorf("%s: expected opaque outer disc at (%d,2)", outPath, outSize/2)
+	}
+	return os.WriteFile(outPath, data, 0o644)
+}
+
+func circleBezierPath(cx, cy, r float64) string {
+	const kappa = 0.5522847498307936
+	k := r * kappa
+	f := fmtSVGNum
+	return fmt.Sprintf("M%s %s C%s %s %s %s %s %s C%s %s %s %s %s %s C%s %s %s %s %s %s C%s %s %s %s %s %s Z",
+		f(cx), f(cy-r),
+		f(cx+k), f(cy-r), f(cx+r), f(cy-k), f(cx+r), f(cy),
+		f(cx+r), f(cy+k), f(cx+k), f(cy+r), f(cx), f(cy+r),
+		f(cx-k), f(cy+r), f(cx-r), f(cy+k), f(cx-r), f(cy),
+		f(cx-r), f(cy-k), f(cx-k), f(cy-r), f(cx), f(cy-r),
+	)
+}
+
+func transformFacePath(d string, scale, tx, ty float64) (string, error) {
+	tokens := tokenizeSVGPath(d)
+	var out []string
+	i := 0
+	for i < len(tokens) {
+		cmd := tokens[i]
+		i++
+		var arity int
+		switch cmd {
+		case "M", "L":
+			arity = 2
+		case "Q":
+			arity = 4
+		case "C":
+			arity = 6
+		case "Z", "z":
+			out = append(out, "Z")
+			continue
+		default:
+			return "", fmt.Errorf("unsupported path command %q", cmd)
+		}
+		if i+arity > len(tokens) {
+			return "", fmt.Errorf("truncated path command %q", cmd)
+		}
+		coords := make([]string, arity)
+		for j := 0; j < arity; j++ {
+			v, err := strconv.ParseFloat(tokens[i+j], 64)
+			if err != nil {
+				return "", fmt.Errorf("invalid coordinate %q: %w", tokens[i+j], err)
+			}
+			if j%2 == 0 {
+				v = tx + v*scale
+			} else {
+				v = ty + v*scale
+			}
+			coords[j] = fmtSVGNum(v)
+		}
+		i += arity
+		out = append(out, cmd+strings.Join(coords, " "))
+	}
+	return strings.Join(out, " "), nil
+}
+
+func tokenizeSVGPath(d string) []string {
+	var tokens []string
+	i := 0
+	for i < len(d) {
+		ch := d[i]
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == ',' {
+			i++
+			continue
+		}
+		if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') {
+			tokens = append(tokens, d[i:i+1])
+			i++
+			continue
+		}
+		start := i
+		for i < len(d) && (d[i] == '-' || d[i] == '+' || d[i] == '.' || (d[i] >= '0' && d[i] <= '9')) {
+			i++
+		}
+		if i == start {
+			i++
+			continue
+		}
+		tokens = append(tokens, d[start:i])
+	}
+	return tokens
+}
+
+func fmtSVGNum(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 3, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimRight(s, ".")
+	if s == "-0" || s == "" {
+		return "0"
+	}
+	return s
 }
 
 func validateWindowsTray(name string, img *image.NRGBA) error {

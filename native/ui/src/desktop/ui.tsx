@@ -1,11 +1,12 @@
-import { colorScheme, computed, host, platform, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, platform, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Button, Checkbox, Collapsible as NativeCollapsible, Dialog, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot } from "nsh/base/plot";
 import type { TrafficRow } from "./traffic";
 import { colors } from "../theme";
 import { tr } from "../i18n";
-import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedBorder, liftedShadow, liftedSurface, liftedSurfaceHover, material, navEdgeShadow, primaryShadow, tint } from "../ui/foundation";
+import { nativeCall } from "./client";
+import { accentFill, bytes, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, groupTypeLabel, liftedShadow, material, navEdgeShadow, primaryShadow, tint } from "../ui/foundation";
 import { CheckboxControl, MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, switchThumbTransform } from "../ui/primitives";
 import { TooltipBubble } from "./tooltip";
 
@@ -24,7 +25,7 @@ export const CONTROL_HEIGHT = 30;
 export const ROW_HEIGHT = 50;
 export const RADIUS = { control: 8, surface: 16, dialog: 16, pill: 999 } as const;
 export const SPACE = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 } as const;
-const MOTION = { transitionProperty: "background-color, border-color, color, opacity, box-shadow", transitionDuration: 140, transitionTimingFunction: "ease-out" } as const;
+const MOTION_CLASS = "transition-[background-color,border-color,color,opacity,box-shadow] duration-[140ms] ease-out";
 
 /** How far a surface floats above the canvas. Kept low in light and deeper in the dark. */
 export function elevation(kind: "surface" | "popover" | "dialog" = "surface") {
@@ -32,7 +33,27 @@ export function elevation(kind: "surface" | "popover" | "dialog" = "surface") {
 }
 
 export function Label(p: { text: string; muted?: boolean; faint?: boolean; size?: number; weight?: number; bold?: boolean; color?: string; mono?: boolean; lines?: number; tabular?: boolean; tooltip?: string }) {
-  return <Text tooltip={p.tooltip ? <TooltipBubble text={p.tooltip} /> : undefined} style={{ fontSize: p.size ?? TYPE.body, fontWeight: p.weight ?? (p.bold ? 600 : 400), fontFamily: p.mono ? "monospace" : "system-ui", color: p.color ?? (p.faint ? colors().faint : p.muted ? colors().muted : colors().text), numberOfLines: p.lines, textOverflow: p.lines === 1 ? "ellipsis" : undefined, fontVariant: p.tabular ? "tabular-nums" : undefined }}>{p.text}</Text>;
+  const toneClass = () => p.color ? "" : (p.faint ? " text-faint" : p.muted ? " text-muted" : " text-text");
+  return (
+    <Text
+      tooltip={p.tooltip ? <TooltipBubble text={p.tooltip} /> : undefined}
+      class={
+        (p.mono ? "font-mono" : "")
+        + (p.tabular ? " tabular-nums" : "")
+        + (p.lines === 1 ? " truncate" : "")
+        + toneClass()
+      }
+      style={{
+        fontSize: p.size ?? TYPE.body,
+        fontWeight: p.weight ?? (p.bold ? 600 : 400),
+        fontFamily: p.mono ? undefined : "system-ui",
+        color: p.color,
+        numberOfLines: p.lines !== 1 ? p.lines : undefined,
+      }}
+    >
+      {p.text}
+    </Text>
+  );
 }
 
 /**
@@ -42,28 +63,40 @@ export function Label(p: { text: string; muted?: boolean; faint?: boolean; size?
  */
 export function Action(p: { label: string; onPress: () => void; primary?: boolean; danger?: boolean; quiet?: boolean; disabled?: boolean; testID?: string; bold?: boolean; icon?: string; size?: "regular" | "small" }) {
   const filled = () => !!p.primary, plain = () => !filled() && (p.quiet || p.danger);
-  const fill = () => accentFill();
-  const fg = () => filled() ? fill().fg : p.danger ? colors().danger : colors().text;
-  const height = p.size === "small" ? 26 : CONTROL_HEIGHT;
+  const dark = () => colorScheme() === "dark";
+  const fg = () => filled() ? accentFill().fg : p.danger ? colors().danger : colors().text;
+  const heightClass = () => p.size === "small" ? "h-[26px] min-h-[26px]" : "h-[30px] min-h-[30px]";
+  const padClass = () => plain() ? "px-2" : filled() ? "px-[14px]" : "px-3";
+  const surfaceClass = () => {
+    if (filled()) {
+      return dark()
+        ? "border-0 bg-primary-dark hover:bg-primary-dark-hover active:bg-primary-dark-pressed active:opacity-100"
+        : "border-0 bg-accent hover:bg-accent-hover active:bg-accent-pressed active:opacity-100";
+    }
+    if (plain()) {
+      return "border-0 bg-transparent hover:bg-hover active:bg-selected active:opacity-[0.92]";
+    }
+    return "border border-lifted-border bg-lifted-surface hover:bg-lifted-surface-hover active:bg-selected active:opacity-[0.92]";
+  };
   const shadow = () => filled() ? primaryShadow("desktop") : plain() ? [] : liftedShadow();
-  return <Button testID={p.testID} onPress={p.onPress} disabled={p.disabled} style={{ height, minHeight: height, paddingHorizontal: plain() ? 8 : filled() ? 14 : 12, borderRadius: RADIUS.control, alignItems: "center", justifyContent: "center", borderWidth: filled() || plain() ? 0 : 1, borderColor: liftedBorder(), backgroundColor: filled() ? fill().bg : plain() ? "transparent" : liftedSurface(), boxShadow: shadow(), ...MOTION }}
-    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : liftedSurfaceHover() }}
-    activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.92 }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
-    disabledStyle={{ opacity: 0.38 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+  const labelColorClass = () => {
+    if (filled()) return dark() ? "text-primary-dark-foreground" : "text-accent-foreground";
+    return p.danger ? "text-danger" : "text-text";
+  };
+  return <Button testID={p.testID} onPress={p.onPress} disabled={p.disabled}
+    class={`items-center justify-center rounded-[8px] focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 disabled:opacity-[0.38] ${heightClass()} ${padClass()} ${surfaceClass()} ${MOTION_CLASS}`}
+    style={{ boxShadow: shadow() }}>
+    <View class="flex-row items-center gap-[6px]">
       <If when={!!p.icon}><Icon name={p.icon ?? "circle"} size={filled() ? 14 : 13.5} color={filled() ? fg() : p.danger ? colors().danger : colors().muted} /></If>
-      <Text style={{ fontSize: p.size === "small" ? 12 : 12.5, fontWeight: filled() || p.bold ? 600 : 500, color: fg(), numberOfLines: 1 }}>{p.label}</Text>
+      <Text class={`${p.size === "small" ? "text-[12px]" : "text-[12.5px]"} ${filled() || p.bold ? "font-semibold" : "font-medium"} line-clamp-1 ${labelColorClass()}`}>{p.label}</Text>
     </View>
   </Button>;
 }
 
 export function IconButton(p: { icon: string; label: string; onPress: () => void; disabled?: boolean; testID?: string; flat?: boolean; size?: number }) {
-  return <Button testID={p.testID} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress} style={{ width: p.size ?? CONTROL_HEIGHT, height: p.size ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: "transparent", ...MOTION }}
-    hoverStyle={{ backgroundColor: colors().hover }}
-    activeStyle={{ backgroundColor: colors().selected }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}
-    disabledStyle={{ opacity: 0.35 }}><Icon name={p.icon} size={15} color={colors().muted} /></Button>;
+  return <Button testID={p.testID} accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
+    class={`items-center justify-center rounded-[8px] bg-transparent hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 disabled:opacity-[0.35] ${MOTION_CLASS}`}
+    style={{ width: p.size ?? CONTROL_HEIGHT, height: p.size ?? CONTROL_HEIGHT }}><Icon name={p.icon} size={15} color={colors().muted} /></Button>;
 }
 
 export function StatusDot(p: { on: boolean; size?: number; color?: string; glow?: boolean }) {
@@ -77,7 +110,7 @@ export function Tag(p: { text: string; tone?: "accent" | "success" | "danger" | 
 
 /** A floating surface: content card, dialog body or a page section. */
 export function Panel(p: { children?: JSX.Element; padding?: number; gap?: number; style?: any; inset?: boolean }) {
-  return <View style={{ padding: p.padding ?? 18, gap: p.gap ?? 12, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: p.inset ? undefined : elevation("surface"), ...p.style }}>{p.children}</View>;
+  return <View class="rounded-2xl bg-surface border border-border p-[18px] gap-3" style={{ ...(p.padding !== undefined ? { padding: p.padding } : null), ...(p.gap !== undefined ? { gap: p.gap } : null), ...(p.inset ? null : { boxShadow: elevation("surface") }), ...p.style }}>{p.children}</View>;
 }
 
 /**
@@ -85,35 +118,36 @@ export function Panel(p: { children?: JSX.Element; padding?: number; gap?: numbe
  * one-point gaps become separators. No border per row, no nested cards.
  */
 export function Group(p: { children?: JSX.Element; style?: any }) {
-  return <View style={{ borderRadius: RADIUS.surface, backgroundColor: colors().border, overflow: "hidden", gap: 1, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface"), ...p.style }}>{p.children}</View>;
+  return <View class="rounded-2xl bg-border overflow-hidden gap-[1px] border border-border" style={{ boxShadow: elevation("surface"), ...p.style }}>{p.children}</View>;
 }
 
 export function GroupRow(p: { children?: JSX.Element; gap?: number; style?: any; hover?: boolean }) {
-  return <View hoverStyle={p.hover ? { backgroundColor: colors().hover } : undefined} style={{ flexDirection: "row", alignItems: "center", minHeight: ROW_HEIGHT, paddingHorizontal: 16, paddingVertical: 10, gap: p.gap ?? 14, backgroundColor: colors().surface, ...MOTION, ...p.style }}>{p.children}</View>;
+  return <View class={`flex-row items-center min-h-[50px] px-4 py-[10px] gap-[14px] bg-surface ${p.hover ? "hover:bg-hover " : ""}${MOTION_CLASS}`} style={{ ...(p.gap !== undefined ? { gap: p.gap } : null), ...p.style }}>{p.children}</View>;
 }
 
 export function Row(p: { children?: JSX.Element; gap?: number; justify?: "space-between" | "flex-end" | "flex-start" | "center"; wrap?: boolean; style?: any; testID?: string }) {
-  return <View testID={p.testID} style={{ flexDirection: "row", alignItems: "center", gap: p.gap ?? 8, justifyContent: p.justify, flexWrap: p.wrap ? "wrap" : "nowrap", ...p.style }}>{p.children}</View>;
+  const justifyClass = p.justify === "space-between" ? " justify-between" : p.justify === "flex-end" ? " justify-end" : p.justify === "flex-start" ? " justify-start" : p.justify === "center" ? " justify-center" : "";
+  return <View testID={p.testID} class={`flex-row items-center gap-2${justifyClass}${p.wrap ? " flex-wrap" : " flex-nowrap"}`} style={{ ...(p.gap !== undefined ? { gap: p.gap } : null), ...p.style }}>{p.children}</View>;
 }
 
 export function Column(p: { children?: JSX.Element; gap?: number; flex?: number; style?: any }) {
-  return <View style={{ gap: p.gap ?? 8, flex: p.flex, ...p.style }}>{p.children}</View>;
+  return <View class="gap-2" style={{ ...(p.gap !== undefined ? { gap: p.gap } : null), ...(p.flex !== undefined ? { flex: p.flex } : null), ...p.style }}>{p.children}</View>;
 }
 
 export function Heading(p: { title: string; description: string; action?: () => JSX.Element; descriptionTone?: "muted" | "danger" }) {
-  return <View style={{ gap: 6 }}>
+  return <View class="gap-[6px]">
     <Row justify="space-between" style={{ minHeight: CONTROL_HEIGHT, gap: 12 }}>
-      <Text role="header" style={{ fontSize: windowSize().height < 660 ? 21 : TYPE.display, fontWeight: "600", letterSpacing: -0.6, color: colors().text, numberOfLines: 1, flexShrink: 1, minWidth: 0 }}>{p.title}</Text>
-      <View style={{ flexShrink: 0 }}>{p.action?.()}</View>
+      <Text role="header" class={`${windowSize().height < 660 ? "text-[21px]" : "text-[24px]"} font-semibold tracking-[-0.6px] text-text line-clamp-1 shrink min-w-0`}>{p.title}</Text>
+      <View class="shrink-0">{p.action?.()}</View>
     </Row>
-    <Text style={{ fontSize: 12.5, lineHeight: 17, color: p.descriptionTone === "danger" ? colors().danger : colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.description}</Text>
+    <Text class={`text-[12.5px] leading-[17px] truncate ${p.descriptionTone === "danger" ? "text-danger" : "text-muted"}`}>{p.description}</Text>
   </View>;
 }
 
 /** A quiet group label above a grouped surface; the page title stays the loudest element. */
 export function Section(p: { title: string; subtitle?: string }) {
   return <Row justify="space-between" style={{ paddingTop: windowSize().height < 660 ? 8 : 14, paddingHorizontal: 2, gap: 8 }}>
-    <Text style={{ fontSize: TYPE.section, fontWeight: "600", letterSpacing: 0.2, color: colors().muted, numberOfLines: 1 }}>{p.title}</Text>
+    <Text class="text-[12px] font-semibold tracking-[0.2px] text-muted line-clamp-1">{p.title}</Text>
     <If when={!!p.subtitle}><Label text={p.subtitle ?? ""} faint size={TYPE.caption} lines={1} tabular /></If>
   </Row>;
 }
@@ -122,10 +156,11 @@ export function Section(p: { title: string; subtitle?: string }) {
 // the remote token are not web credentials, and macOS otherwise launches its
 // Safari autofill helper for any editable field.
 export function Field(p: { accessibilityLabel?: string; label?: string; value: string; onChange: (value: string) => void; placeholder?: string; multiline?: boolean; height?: number; readonly?: boolean; secret?: boolean; testID?: string }) {
-  return <View style={{ gap: 6 }}>
-    <If when={!!p.label}><Text style={{ fontSize: TYPE.secondary, fontWeight: "600", color: colors().muted }}>{p.label ?? ""}</Text></If>
+  return <View class="gap-[6px]">
+    <If when={!!p.label}><Text class="text-[12px] font-semibold text-muted">{p.label ?? ""}</Text></If>
     <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} multiline={p.multiline} readonly={p.readonly} masked={p.secret} autoComplete="off" autoCorrect={false} autoCapitalize="none"
-      style={{ height: p.height ?? (p.multiline ? 150 : 32), minHeight: 32, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, color: colors().text, placeholderColor: colors().faint, fontSize: p.multiline ? TYPE.mono : TYPE.body, fontFamily: p.multiline ? "monospace" : "system-ui", ...MOTION }}
+      class={`min-h-[32px] px-[10px] py-[7px] rounded-[8px] border border-border text-text ${colorScheme() === "dark" ? "bg-bg" : "bg-surface"} ${p.multiline ? "text-[12px] font-mono" : "text-[13px]"} ${MOTION_CLASS}`}
+      style={{ height: p.height ?? (p.multiline ? 150 : 32), placeholderColor: colors().faint, ...(p.multiline ? null : { fontFamily: "system-ui" }) }}
       focusStyle={{ borderColor: colors().accent, backgroundColor: colors().surface, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1f") }] }} />
   </View>;
 }
@@ -170,7 +205,7 @@ const closeOnBackdropPress = platform.os !== "windows";
 /** Asks the Windows host for one whole-window frame. */
 function requestWindowRepaint() {
   if (platform.os !== "windows") return;
-  try { void Promise.resolve(host.call("desktop.window.repaint", {})).catch(() => {}); } catch {}
+  try { void Promise.resolve(nativeCall("desktop.window.repaint", {})).catch(() => {}); } catch {}
 }
 
 /**
@@ -187,20 +222,21 @@ export function Modal(p: { title: string; open: boolean; onClose: () => void; ch
   // going away: ask for the repaint once the 160 ms exit fade is over.
   const close = () => { p.onClose(); if (platform.os === "windows") setTimeout(requestWindowRepaint, 240); };
   return <Dialog testID={p.testID} open={open()} onOpenChange={({ open }) => { if (!open) close(); }} onCancel={close} onClose={requestWindowRepaint} closeOnEscape={closeOnEscape} closeOnBackdropPress={closeOnBackdropPress} animation="fade"
-    style={{ marginHorizontal: "auto", marginVertical: "auto", width: Math.min(p.width ?? 560, windowSize().width - 48), maxHeight: windowSize().height - 48, padding: 0, gap: 0, borderRadius: RADIUS.dialog, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("dialog"), ...material("dialog") }}
+    class="mx-auto my-auto p-0 gap-0 rounded-2xl border border-border"
+    style={{ width: Math.min(p.width ?? 560, windowSize().width - 48), maxHeight: windowSize().height - 48, boxShadow: elevation("dialog"), ...material("dialog") }}
     backdropStyle={material("scrim")}>
     <Row justify="space-between" gap={12} style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 13 }}>
-      <Text style={{ fontSize: 16, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.title}</Text>
+      <Text class="text-[16px] font-semibold tracking-[-0.2px] text-text truncate">{p.title}</Text>
       <Action quiet testID={p.closeTestID} label={tr("关闭", "Close")} onPress={close} />
     </Row>
     <Scroll style={{ maxHeight: p.height ?? windowSize().height - 210 }} contentStyle={{ paddingHorizontal: 20, paddingBottom: 18, gap: 13 }}>{p.children}</Scroll>
-    <If when={!!p.error}><View style={{ paddingHorizontal: 20, paddingBottom: 13 }}><Feedback text={p.error ?? ""} danger /></View></If>
-    <If when={!!p.footer}><View style={{ paddingHorizontal: 20, paddingVertical: 13, borderTopWidth: 1, borderColor: colors().border, borderBottomLeftRadius: RADIUS.dialog - 1, borderBottomRightRadius: RADIUS.dialog - 1, backgroundColor: colorScheme() === "dark" ? tint(colors().surface, "00") : tint(colors().bg, "66") }}>{p.footer?.()}</View></If>
+    <If when={!!p.error}><View class="px-5 pb-[13px]"><Feedback text={p.error ?? ""} danger /></View></If>
+    <If when={!!p.footer}><View class="px-5 py-[13px] border-t border-border rounded-b-[15px]" style={{ backgroundColor: colorScheme() === "dark" ? tint(colors().surface, "00") : tint(colors().bg, "66") }}>{p.footer?.()}</View></If>
   </Dialog>;
 }
 
 export function Stat(p: { label: string; value: string; tooltip?: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, minWidth: 0 }}>
+  return <View class="flex-row items-baseline gap-[6px] min-w-0">
     <Label text={p.label} faint size={TYPE.micro} lines={1} />
     <Label text={p.value} size={12.5} weight={600} tabular tooltip={p.tooltip} />
   </View>;
@@ -225,16 +261,15 @@ export async function confirmDialog(options: {
 /** Secret input with masked text and a 26x26 eye / eye-off reveal button. */
 export function SecretField(p: { label?: string; value: string; onChange: (value: string) => void; placeholder?: string; testID?: string; accessibilityLabel?: string }) {
   const revealed = signal(false);
-  return <View style={{ gap: 6 }}>
-    <If when={!!p.label}><Text style={{ fontSize: TYPE.secondary, fontWeight: "600", color: colors().muted }}>{p.label ?? ""}</Text></If>
-    <View style={{ height: 32, minHeight: 32, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 10, paddingRight: 3, borderRadius: 8, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface, ...MOTION }}
+  return <View class="gap-[6px]">
+    <If when={!!p.label}><Text class="text-[12px] font-semibold text-muted">{p.label ?? ""}</Text></If>
+    <View class={`h-[32px] min-h-[32px] flex-row items-center gap-1 pl-[10px] pr-[3px] rounded-[8px] border border-border ${colorScheme() === "dark" ? "bg-bg" : "bg-surface"} ${MOTION_CLASS}`}
       focusWithinStyle={{ borderColor: colors().accent, backgroundColor: colors().surface, boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1f") }] }}>
       <Input testID={p.testID} accessibilityLabel={p.accessibilityLabel ?? p.label} value={p.value} onChange={({ value }) => p.onChange(value)} placeholder={p.placeholder} masked={!revealed()} autoComplete="off" autoCorrect={false} autoCapitalize="none"
-        style={{ flex: 1, minWidth: 0, height: 30, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, backgroundColor: "transparent", color: colors().text, placeholderColor: colors().faint, fontSize: TYPE.body, fontFamily: "system-ui" }} />
+        class="flex-1 min-w-0 h-[30px] px-0 py-0 border-0 bg-transparent text-text text-[13px]"
+        style={{ placeholderColor: colors().faint, fontFamily: "system-ui" }} />
       <Button testID={p.testID ? `${p.testID}-toggle` : undefined} accessibilityLabel={revealed() ? tr("隐藏内容", "Hide value") : tr("显示内容", "Show value")} onPress={() => revealed.set(!revealed())}
-        style={{ width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6, ...MOTION }}
-        hoverStyle={{ backgroundColor: colors().hover }}
-        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+        class={`w-[26px] h-[26px] items-center justify-center rounded-[6px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${MOTION_CLASS}`}>
         <Icon name={revealed() ? "eyeOff" : "eye"} size={14} color={colors().muted} />
       </Button>
     </View>
@@ -255,24 +290,19 @@ export interface MenuPopoverItem {
 export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string; triggerLabel: string; triggerSize?: number; testID?: string; disabled?: boolean }) {
   const open = signal(false);
   return <Menu onOpenChange={({ open: next }) => open.set(next)} placement="bottom" align="end" offset={4} margin={12}
-    popupStyle={{ minWidth: 176, maxWidth: 260, padding: 5, borderWidth: 1, borderColor: colors().border, borderRadius: 10, boxShadow: elevation("popover"), gap: 2, ...material("popover") }}
+    popupClass="min-w-[176px] max-w-[260px] p-[5px] border border-border rounded-[10px] gap-[2px]"
+    popupStyle={{ boxShadow: elevation("popover"), ...material("popover") }}
     trigger={<View testID={p.testID} role="button" accessibilityLabel={p.triggerLabel} accessibilityState={{ expanded: open(), disabled: !!p.disabled }} disabled={p.disabled}
-      style={{ width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.control, backgroundColor: open() ? colors().hover : "transparent", opacity: p.disabled ? 0.35 : 1, ...MOTION }}
-      hoverStyle={{ backgroundColor: colors().hover }}
-      activeStyle={{ backgroundColor: colors().selected }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 1 }}>
+      class={`items-center justify-center rounded-[8px] hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1 ${open() ? "bg-hover" : "bg-transparent"} ${p.disabled ? "opacity-[0.35]" : "opacity-100"} ${MOTION_CLASS}`}
+      style={{ width: p.triggerSize ?? CONTROL_HEIGHT, height: p.triggerSize ?? CONTROL_HEIGHT }}>
       <Icon name={p.triggerIcon ?? "ellipsis"} size={15} color={colors().muted} />
     </View>}>
     <Each of={p.items} key={(it) => it.id}>{(it) => <>
-      <If when={!!it().dividerBefore}><MenuSeparator style={{ height: 1, backgroundColor: colors().grid, marginVertical: 3, marginHorizontal: 6 }} /></If>
+      <If when={!!it().dividerBefore}><MenuSeparator class="h-[1px] bg-grid my-[3px] mx-[6px]" /></If>
       <MenuItem testID={p.testID ? `${p.testID}-${it().id}` : undefined} disabled={it().disabled} destructive={it().danger} onSelect={() => it().onPress()}
-        style={{ minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8 }}
-        hoverStyle={{ backgroundColor: colors().hover }}
-        focusStyle={{ backgroundColor: colors().hover }}
-        activeStyle={{ backgroundColor: colors().selected }}
-        disabledStyle={{ opacity: 0.38 }}>
+        class="min-h-[30px] px-[10px] py-[5px] rounded-[6px] flex-row items-center gap-2 hover:bg-hover focus:bg-hover active:bg-selected disabled:opacity-[0.38]">
         <If when={!!it().icon}><Icon name={it().icon ?? "circle"} size={14} color={it().danger ? colors().danger : colors().muted} /></If>
-        <Text style={{ fontSize: 12.5, fontWeight: "500", color: it().danger ? colors().danger : colors().text, numberOfLines: 1, flexShrink: 1 }}>{it().label}</Text>
+        <Text class={`text-[12.5px] font-medium line-clamp-1 shrink ${it().danger ? "text-danger" : "text-text"}`}>{it().label}</Text>
       </MenuItem>
     </>}</Each>
   </Menu>;
@@ -280,19 +310,17 @@ export function MenuPopover(p: { items: MenuPopoverItem[]; triggerIcon?: string;
 
 /** Styled desktop checkbox row using native Checkbox semantics. */
 export function CheckRow(p: { checked: boolean; onChange: (checked: boolean) => void; label: string; subtitle?: string; disabled?: boolean; testID?: string; trailing?: () => JSX.Element }) {
-  const fill = () => accentFill();
+  const dark = () => colorScheme() === "dark";
+  const indicatorBg = () => p.checked ? (dark() ? "bg-primary-dark border-primary-dark" : "bg-accent border-accent") : (dark() ? "bg-bg border-border" : "bg-surface border-border");
   return <Checkbox testID={p.testID} checked={p.checked} disabled={p.disabled} onChange={({ checked }) => p.onChange(checked)}
-    style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
-    hoverStyle={{ backgroundColor: colors().hover }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-    disabledStyle={{ opacity: 0.4 }}
-    indicatorStyle={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: p.checked ? fill().bg : colors().border, backgroundColor: p.checked ? fill().bg : (colorScheme() === "dark" ? colors().bg : colors().surface), alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-    indicator={<If when={p.checked}><Icon name="checkMark" size={11} color={fill().fg} /></If>}>
-    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-      <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={p.label} />}>{p.label}</Text>
-      <If when={!!p.subtitle}><Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.subtitle}</Text></If>
+    class={`flex-row items-center gap-[10px] px-[10px] py-[7px] min-h-[34px] rounded-[8px] bg-transparent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${MOTION_CLASS}`}
+    indicatorClass={`w-4 h-4 rounded-[4px] border items-center justify-center shrink-0 ${indicatorBg()}`}
+    indicator={<If when={p.checked}><Icon name="checkMark" size={11} color={accentFill().fg} /></If>}>
+    <View class="flex-1 min-w-0 gap-[1px]">
+      <Text class="text-[12.5px] font-medium text-text truncate" tooltip={<TooltipBubble text={p.label} />}>{p.label}</Text>
+      <If when={!!p.subtitle}><Text class="text-[11px] text-faint truncate">{p.subtitle}</Text></If>
     </View>
-    <If when={!!p.trailing}><View style={{ flexShrink: 0 }}>{p.trailing?.()}</View></If>
+    <If when={!!p.trailing}><View class="shrink-0">{p.trailing?.()}</View></If>
   </Checkbox>;
 }
 
@@ -304,18 +332,16 @@ export function QuotaBar(p: { ratio: number; tone?: "accent" | "warn" | "danger"
 
 /** Collapsible disclosure section for progressive forms. */
 export function Collapsible(p: { title: string; summary?: string; open: boolean; onToggle: () => void; children?: JSX.Element; testID?: string }) {
-  return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().text, "03") : tint(colors().bg, "70"), overflow: "hidden" }}>
+  return <View class="rounded-[10px] border border-border overflow-hidden" style={{ backgroundColor: colorScheme() === "dark" ? tint(colors().text, "03") : tint(colors().bg, "70") }}>
     <NativeCollapsible open={p.open} reveal
-      content={<View style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12, gap: 10, borderTopWidth: 1, borderColor: colors().grid }}>{p.children}</View>}>
+      content={<View class="px-3 pt-1 pb-3 gap-[10px] border-t border-grid">{p.children}</View>}>
       <Button testID={p.testID} onPress={p.onToggle} accessibilityState={{ expanded: p.open }}
-        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: "transparent", ...MOTION }}
-        hoverStyle={{ backgroundColor: colors().hover }}
-        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: -2 }}>
+        class={`flex-row items-center justify-between gap-2 min-h-[36px] px-3 py-[7px] bg-transparent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${MOTION_CLASS}`}>
         <Row gap={7} style={{ flex: 1, minWidth: 0 }}>
           <Icon name={p.open ? "chevronDown" : "chevronRight"} size={13} color={colors().muted} />
-          <Text style={{ fontSize: 12, fontWeight: 600, color: colors().text, numberOfLines: 1 }}>{p.title}</Text>
+          <Text class="text-[12px] font-semibold text-text line-clamp-1">{p.title}</Text>
         </Row>
-        <If when={!!p.summary}><Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}>{p.summary}</Text></If>
+        <If when={!!p.summary}><Text class="text-[11px] text-faint truncate shrink">{p.summary}</Text></If>
       </Button>
     </NativeCollapsible>
   </View>;

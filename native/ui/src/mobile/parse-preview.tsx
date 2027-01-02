@@ -109,7 +109,7 @@ export function ParsePreviewPage() {
     }
   };
 
-  return <View testID="parse-preview-page" style={{ flex: 1, backgroundColor: colors().bg }}>
+  return <View testID="parse-preview-page" class="flex-1 bg-bg">
     <SubpageHeader
       title={tr("导入节点预览", "Import nodes preview")}
       subtitle={tr(`已选 ${selectedNodes().length} / ${parsedNodes().length} 个节点`, `${selectedNodes().length} / ${parsedNodes().length} selected`)}
@@ -117,7 +117,7 @@ export function ParsePreviewPage() {
       backDisabled={parsedImporting()}
       onBack={() => popSubpage()} />
 
-    <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
+    <Scroll class="flex-1" contentClass="p-4 pb-6 gap-[14px]">
       <Notice
         tone="info"
         text={profiles().length === 0
@@ -126,12 +126,12 @@ export function ParsePreviewPage() {
 
       <If when={parsedFailures().length > 0}>
         <Panel padding={12} gap={8}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <View class="flex-row items-center justify-between gap-2">
             <Label text={tr(`有 ${parsedFailures().length} 条链接解析失败（可继续导入有效节点）`, `${parsedFailures().length} lines failed to parse (valid nodes can still be imported)`)} color={colors().warn} bold size={12.5} />
             <Action size="compact" quiet label={parsedFailuresExpanded() ? tr("收起", "Hide") : tr("查看详情", "Details")} disabled={false} onPress={() => parsedFailuresExpanded.set(!parsedFailuresExpanded())} />
           </View>
           <If when={parsedFailuresExpanded()}>
-            <View style={{ gap: 4 }}>
+            <View class="gap-1">
               <Each of={parsedFailures()} key={(f) => `${f.line}-${f.raw}`}>{(f) => (
                 <Label text={tr(`第 ${f().line} 行：${f().reason}`, `Line ${f().line}: ${f().reason}`)} muted size={11.5} />
               )}</Each>
@@ -148,7 +148,7 @@ export function ParsePreviewPage() {
           each={parsedNodes()}
           keyExtractor={(n, i) => `${i}-${n.name}-${n.server}`}
           estimatedItemSize={56}
-          separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+          separator={<View class="h-[1px] bg-border" />}
         >
           {(n, idx) => {
             const checked = () => selectedIndexSet().has(idx());
@@ -180,10 +180,7 @@ export function ParsePreviewPage() {
       <If when={!!parsedError()}><Notice text={parsedError()} tone="danger" /></If>
     </Scroll>
 
-    <View style={{
-      paddingHorizontal: 16, paddingVertical: 12,
-      backgroundColor: colors().surface, borderTopWidth: 1, borderColor: colors().border,
-    }}>
+    <View class="px-4 py-3 bg-surface border-t border-border">
       <Action
         testID="parse-preview-confirm"
         primary

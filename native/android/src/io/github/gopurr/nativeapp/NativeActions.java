@@ -4,41 +4,30 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
-import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import com.longbridge.nsh.NshHostReply;
 import org.json.JSONObject;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /** System pickers and optional notification permission belong to the visible Activity. */
 final class NativeActions {
-    static final int PICK_FILE = 20_000;
     static final int NOTIFICATIONS = 20_001;
     static final int REQUEST_BATTERY = 20_002;
     static final int SAVE_FILE = 20_003;
-    private static final int MAX_PROFILE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_EXPORT_BYTES = 16 * 1024 * 1024;
     private final Activity activity;
-    private NshHostReply fileReply;
     private NshHostReply saveReply;
     private byte[] saveBytes;
     private String saveName;
@@ -72,17 +61,6 @@ final class NativeActions {
             window.setStatusBarContrastEnforced(false);
             window.setNavigationBarContrastEnforced(false);
         }
-    }
-
-    void pickFile(NshHostReply reply) {
-        if (fileReply != null) { reply.reject("A file chooser is already open."); return; }
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
-                        new String[]{"text/*", "application/yaml", "application/x-yaml", "application/octet-stream"})
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        fileReply = reply;
-        try { activity.startActivityForResult(picker, PICK_FILE); }
-        catch (RuntimeException error) { fileReply = null; reply.reject(SessionController.message(error)); }
     }
 
     void saveFile(JSONObject data, NshHostReply reply) {
@@ -147,47 +125,7 @@ final class NativeActions {
             });
             return true;
         }
-        if (request != PICK_FILE) return false;
-        NshHostReply reply = fileReply; fileReply = null;
-        if (reply == null) return true;
-        if (result != Activity.RESULT_OK || data == null || data.getData() == null) {
-            try { reply.resolve(new JSONObject().put("cancelled", true)); }
-            catch (Exception ignored) { reply.resolve(null); }
-            return true;
-        }
-        Uri uri = data.getData();
-        ContentResolver resolver = activity.getApplicationContext().getContentResolver();
-        NativeEngine.WORKER.execute(() -> {
-            try { reply.resolve(read(resolver, uri)); }
-            catch (Exception error) { reply.reject(SessionController.message(error)); }
-        });
-        return true;
-    }
-
-    private static JSONObject read(ContentResolver resolver, Uri uri) throws Exception {
-        String name = "configuration.yaml";
-        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (nameColumn >= 0 && !cursor.isNull(nameColumn)) name = cursor.getString(nameColumn);
-                int sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE);
-                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn) && cursor.getLong(sizeColumn) > MAX_PROFILE_BYTES) throw new IllegalArgumentException("The selected configuration exceeds 8 MiB.");
-            }
-        }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (InputStream input = resolver.openInputStream(uri)) {
-            if (input == null) throw new IllegalArgumentException("The selected file could not be opened.");
-            byte[] buffer = new byte[16 * 1024]; int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (output.size() + count > MAX_PROFILE_BYTES) throw new IllegalArgumentException("The selected configuration exceeds 8 MiB.");
-                output.write(buffer, 0, count);
-            }
-        }
-        String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(output.toByteArray())).toString();
-        if (text.startsWith("\uFEFF")) text = text.substring(1);
-        if (text.isEmpty()) throw new IllegalArgumentException("The selected file is empty.");
-        return new JSONObject().put("name", name).put("content", text).put("cancelled", false);
+        return false;
     }
 
     JSONObject notifications() {
@@ -220,44 +158,6 @@ final class NativeActions {
         if (channel != null) intent.putExtra(Settings.EXTRA_CHANNEL_ID, GopurrVpnService.CHANNEL);
         activity.startActivity(intent);
         return notifications();
-    }
-
-    JSONObject openURL(JSONObject value) throws Exception {
-        String raw = value.optString("url", "").trim();
-        String lower = raw.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            throw new IllegalArgumentException("Only http and https URLs are supported.");
-        }
-        Uri uri = Uri.parse(raw);
-        String scheme = uri.getScheme();
-        if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
-                || uri.getHost() == null || uri.getHost().isEmpty()) {
-            throw new IllegalArgumentException("URL must include a valid host.");
-        }
-        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-        try {
-            activity.startActivity(intent);
-        } catch (ActivityNotFoundException error) {
-            throw new IllegalStateException("No application can open this URL.", error);
-        }
-        return new JSONObject().put("opened", true);
-    }
-
-    JSONObject writeClipboard(JSONObject value) throws Exception {
-        Object raw = value.opt("text");
-        if (!(raw instanceof String)) {
-            throw new IllegalArgumentException("Clipboard text must be a string.");
-        }
-        String text = (String) raw;
-        if (text.isEmpty()) {
-            throw new IllegalArgumentException("Clipboard text must not be empty.");
-        }
-        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
-        if (clipboard == null) {
-            throw new IllegalStateException("Clipboard service is unavailable.");
-        }
-        clipboard.setPrimaryClip(ClipData.newPlainText("Gopurr", text));
-        return new JSONObject().put("written", true);
     }
 
     JSONObject clipboardPermissions() {
@@ -344,7 +244,6 @@ final class NativeActions {
     }
 
     void close() {
-        if (fileReply != null) { fileReply.reject("The file chooser was closed."); fileReply = null; }
         if (saveReply != null) { saveReply.reject("The file chooser was closed."); saveReply = null; saveBytes = null; saveName = null; }
         if (notificationReply != null) { notificationReply.reject("The notification prompt was closed."); notificationReply = null; }
         if (batteryReply != null) { batteryReply.reject("The background permission request was closed."); batteryReply = null; }

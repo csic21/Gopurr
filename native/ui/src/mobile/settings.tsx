@@ -4,7 +4,7 @@ import { language, setAppLanguage, tr } from "../i18n";
 import {
   action, appUpdate, awaitingMeshPermission, error, message, openSubpage, status, tasks,
 } from "./store";
-import { androidCall, androidHost, haptic } from "./platform";
+import { androidCall, androidHost, haptic, openExternalUrl } from "./platform";
 import type { AppUpdate, NotificationSettings } from "./platform";
 import {
   Action, BottomSheet, bytes, Group, GroupRow, Heading, Label, MarkdownText, Meter, Notice, Panel,
@@ -65,7 +65,7 @@ function NotificationSheet() {
     title={tr("状态栏通知", "Status notification")}
     subtitle={settings()?.enabled ? tr("已允许显示通知", "Notifications enabled") : tr("未允许显示通知", "Notifications disabled")}>
     <Label text={tr("VPN 连接时常驻，点击通知返回连接页，也可直接断开。", "Stays visible while VPN is connected. Tap to open Connect, or disconnect directly.")} muted size={12.5} />
-    <View style={{ gap: 6 }}>
+    <View class="gap-[6px]">
       <Label text={tr("通知内容", "Notification content")} bold size={12} muted />
       <Segmented
         value={settings()?.traffic === false ? "state" : "traffic"}
@@ -77,7 +77,7 @@ function NotificationSheet() {
         ]} />
     </View>
     <Label text={tr("亮屏时每 2 秒更新速率，省电模式下每 10 秒更新；熄屏暂停，亮屏后恢复。", "Rates update every 2 seconds, or 10 seconds in battery saver. Updates pause with the screen off and resume when it wakes.")} muted size={12} />
-    <View style={{ gap: 8 }}>
+    <View class="gap-2">
       <If when={!!settings()?.canRequest}>
         <Action testID="notification-permission" primary full label={tr("允许通知", "Allow notifications")} disabled={!!tasks().notification} onPress={permission} />
       </If>
@@ -104,7 +104,7 @@ function UpdateSheet() {
       <If when={!!value()?.notes && value()?.phase === "available"}>
         <Panel padding={12} gap={6}>
           <Label text={tr("版本说明", "Release notes")} muted size={11.5} bold />
-          <MarkdownText text={value()?.notes ?? ""} onLink={url => { if (/^https?:\/\//i.test(url)) void androidCall("android.url.open", { url }).catch(() => {}); }} />
+          <MarkdownText text={value()?.notes ?? ""} onLink={url => { if (/^https?:\/\//i.test(url)) void openExternalUrl(url).catch(() => {}); }} />
         </Panel>
       </If>
       <If when={value()?.phase === "checking" || value()?.phase === "downloading"}>
@@ -113,13 +113,13 @@ function UpdateSheet() {
           value={value()?.phase === "checking" ? 0 : Math.min(100, ((value()?.downloaded ?? 0) / Math.max(1, value()?.total ?? 0)) * 100)}
           indeterminate={value()?.phase === "checking"}
           accessibilityLabel={tr("更新进度", "Update progress")}
-          trackStyle={{ height: 6, borderRadius: 3, backgroundColor: colors().border, overflow: "hidden" }}
-          indicatorStyle={{ height: 6, borderRadius: 3, backgroundColor: colors().accent }} />
+          trackClass="h-[6px] rounded-[3px] bg-border overflow-hidden"
+          indicatorClass="h-[6px] rounded-[3px] bg-accent" />
       </If>
       <If when={value()?.phase === "downloading"}>
         <Label text={`${bytes(value()?.downloaded ?? 0)} / ${(value()?.total ?? 0) > 0 ? bytes(value()?.total ?? 0) : tr("大小待确认", "Size unknown")}`} muted size={12} tabular />
       </If>
-      <View style={{ gap: 8, paddingTop: 4 }}>
+      <View class="gap-2 pt-1">
         <If when={!value()?.supported}><Action full label={tr("仅正式版可用", "Release builds only")} disabled onPress={() => {}} /></If>
         <If when={!!value()?.supported && (value()?.phase === "idle" || value()?.phase === "current" || value()?.phase === "failed" || value()?.phase === "installed")}>
           <Action testID="update-check" full primary={value()?.phase !== "installed"} label={value()?.phase === "current" ? tr("重新检查", "Check again") : tr("检查更新", "Check for updates")} disabled={false} onPress={() => updateAction("check")} />
@@ -174,8 +174,8 @@ export function Settings() {
     return null;
   };
 
-  return <View style={{ flex: 1 }}>
-    <Scroll testID="settings-scroll" style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 14 }}>
+  return <View class="flex-1">
+    <Scroll testID="settings-scroll" class="flex-1" contentClass="p-4 gap-[14px]">
       <Heading title={tr("设置", "Settings")} />
 
       <SectionLabel title={tr("连接与网络", "Connection & network")} />
@@ -256,12 +256,12 @@ export function Settings() {
             chevron
             onPress={() => updateSheetOpen.set(true)}>
             <If when={appUpdate()?.phase === "downloading"}>
-              <View style={{ gap: 4 }}>
+              <View class="gap-1">
                 <Meter
                   value={Math.min(100, ((appUpdate()?.downloaded ?? 0) / Math.max(1, appUpdate()?.total ?? 0)) * 100)}
                   accessibilityLabel={tr("更新进度", "Update progress")}
-                  trackStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().border, overflow: "hidden" }}
-                  indicatorStyle={{ height: 5, borderRadius: 3, backgroundColor: colors().accent }} />
+                  trackClass="h-[5px] rounded-[3px] bg-border overflow-hidden"
+                  indicatorClass="h-[5px] rounded-[3px] bg-accent" />
                 <Label text={`${bytes(appUpdate()?.downloaded ?? 0)} / ${(appUpdate()?.total ?? 0) > 0 ? bytes(appUpdate()?.total ?? 0) : tr("大小待确认", "Size unknown")}`} muted size={11} tabular />
               </View>
             </If>

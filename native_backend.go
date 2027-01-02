@@ -69,7 +69,7 @@ func runNativeBackend(args []string) error {
 	mainloop.LockMainThread()
 	applyBackendMemoryLimit()
 	fs := flag.NewFlagSet("native-backend", flag.ContinueOnError)
-	stdio := fs.Bool("stdio", false, "Linux packaged desktop over inherited stdin/stdout")
+	stdio := fs.Bool("stdio", false, "packaged desktop over inherited stdin/stdout")
 	home := fs.String("home", "", "private application directory")
 	socket := fs.String("socket", "", "private native socket")
 	tokenFile := fs.String("token-file", "", "session authentication file")
@@ -85,27 +85,34 @@ func runNativeBackend(args []string) error {
 	var err error
 	out := os.Stdout
 	if *stdio {
-		if runtime.GOOS != "linux" || *waitForFrontend || *home != "" {
-			return errors.New("stdio requires the standalone Linux data directory")
+		if *waitForFrontend {
+			return errors.New("stdio does not support --wait-for-frontend-exit")
 		}
-		os.Stdout = os.Stderr
-		configDir, e := os.UserConfigDir()
-		if e != nil {
-			return e
+		var isProduction bool
+		*home, isProduction, err = resolveStdioHome(*home, *productionHome, os.UserConfigDir, os.Getenv)
+		if err != nil {
+			return err
 		}
-		*home = filepath.Join(configDir, "GopurrLab")
-		if *productionHome || standaloneProfile == "production" {
-			*productionHome = true
-			*home = filepath.Join(configDir, "Gopurr")
-		}
+		*productionHome = isProduction
 		*parent = os.Getppid()
 		if *parent <= 1 {
 			return errors.New("missing frontend process")
 		}
-		*frontend, err = os.Readlink(fmt.Sprintf("/proc/%d/exe", *parent))
+		if *frontend != "" {
+			if !filepath.IsAbs(*frontend) {
+				return errors.New("absolute frontend path is required")
+			}
+		} else {
+			*frontend, err = resolveStdioFrontend(*parent)
+			if err != nil {
+				return err
+			}
+		}
+		out, err = isolateStdioStdout()
 		if err != nil {
 			return err
 		}
+		defer out.Close()
 	} else {
 		if !filepath.IsAbs(*home) || !filepath.IsAbs(*socket) || !filepath.IsAbs(*tokenFile) || !filepath.IsAbs(*frontend) || *parent <= 1 {
 			return errors.New("absolute home, socket, token-file, frontend and parent are required")
@@ -118,7 +125,11 @@ func runNativeBackend(args []string) error {
 	// The staged updater opens the frontend with these arguments. Backend
 	// socket and authentication values describe this session only.
 	os.Args = []string{*frontend, "--gopurr-home", *home}
-	homeLock, err := nativehost.LockHome(*home)
+	var lockWait, lockStep time.Duration
+	if *stdio {
+		lockWait, lockStep = stdioLockRetryWindow, stdioLockRetryStep
+	}
+	homeLock, err := lockHomeWithRetry(*home, nativehost.LockHome, lockWait, lockStep)
 	if *stdio && errors.Is(err, nativehost.ErrHomeInUse) {
 		// Only hand off known URLs. Never pass backend or termination flags
 		// from the second frontend to the running desktop.
@@ -224,6 +235,14 @@ func runNativeBackend(args []string) error {
 	if err != nil {
 		return err
 	}
+	trayNotify := make(chan struct{}, 1)
+	notifyTray := func() {
+		select {
+		case trayNotify <- struct{}{}:
+		default:
+		}
+	}
+	trayWatchCtx, stopTrayWatch := context.WithCancel(context.Background())
 	var (
 		serverMu    sync.Mutex
 		server      *nativehost.Server
@@ -231,6 +250,7 @@ func runNativeBackend(args []string) error {
 	)
 	cleanupSession := func() {
 		cleanupOnce.Do(func() {
+			stopTrayWatch()
 			serverMu.Lock()
 			s := server
 			server = nil
@@ -247,6 +267,7 @@ func runNativeBackend(args []string) error {
 	a.SetPrefsHook(func(p app.Prefs) {
 		app.ConfigureLanguages(p)
 		events.Add("prefs", p)
+		notifyTray()
 	})
 	var quitOnce sync.Once
 	stopped := make(chan struct{})
@@ -349,6 +370,26 @@ func runNativeBackend(args []string) error {
 		}()
 	}
 	a.StartBackground()
+	if *stdio {
+		go runTraySignatureWatcher(trayWatchCtx, time.Second, trayNotify, func(ctx context.Context) (bool, error) {
+			if a.ShuttingDown() {
+				return false, nil
+			}
+			s := a.ReadTrayKernel()
+			if a.ShuttingDown() {
+				return false, nil
+			}
+			return trayMenu.ObserveSignature(ctx, func() (string, bool) {
+				if a.ShuttingDown() {
+					return "", false
+				}
+				_, sig := a.TrayMenuFor(s, show)
+				return sig, true
+			})
+		}, func() {
+			events.Add("tray", nil)
+		})
+	}
 	dispatch := func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		if a.ShuttingDown() && method != "host.ping" && method != "host.events" && method != "host.shutdown" {
 			return nil, errors.New("desktop application is shutting down")
@@ -365,9 +406,14 @@ func runNativeBackend(args []string) error {
 		case "host.tray.available":
 			return standaloneTrayAvailable != nil && standaloneTrayAvailable(), nil
 		case "host.startup":
-			startup := map[string]any{"showWindow": showWindowOnLaunch}
+			startup := map[string]any{
+				"showWindow":  showWindowOnLaunch,
+				"silentStart": a.Prefs().SilentStart,
+			}
 			if *stdio && *productionHome {
-				startup["legacySize"] = legacyWindowSize(*home)
+				if size := legacyWindowSize(*home); size != nil {
+					startup["legacySize"] = size
+				}
 			}
 			return startup, nil
 		case "host.tray.menu":
@@ -379,7 +425,11 @@ func runNativeBackend(args []string) error {
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
 			}
-			return trayMenu.Activate(ctx, p.Command)
+			res, err := trayMenu.Activate(ctx, p.Command)
+			if *stdio {
+				notifyTray()
+			}
+			return res, err
 		case "host.ping":
 			return map[string]any{"ready": true, "version": buildinfo.Version}, nil
 		case "host.importURL":
@@ -393,6 +443,9 @@ func runNativeBackend(args []string) error {
 			app.RunOnMain(func() { done <- importURL(p.URL) })
 			select {
 			case err := <-done:
+				if *stdio && err == nil {
+					notifyTray()
+				}
 				return nil, err
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -487,7 +540,11 @@ func runNativeBackend(args []string) error {
 			}
 			return true, shell.ShowItem(p.Path)
 		default:
-			return a.NativeCall(ctx, method, params)
+			res, err := a.NativeCall(ctx, method, params)
+			if *stdio && isTrayMutatingMethod(method) {
+				notifyTray()
+			}
+			return res, err
 		}
 	}
 	if *stdio {
@@ -650,8 +707,121 @@ func prepareNativeHome(home string) error {
 var standaloneTrayAvailable func() bool
 var standaloneApps func(context.Context) ([]applications.Application, error)
 
-// Set only in the production Linux package. Lab builds keep their private home.
+// Set only in the production package. Lab builds keep their private home.
 var standaloneProfile = "lab"
+
+func resolveStdioHome(flagHome string, flagProduction bool, userConfigDir func() (string, error), getenv func(string) string) (string, bool, error) {
+	isProduction := flagProduction || standaloneProfile == "production"
+	if flagHome != "" {
+		if !filepath.IsAbs(flagHome) {
+			return "", false, errors.New("absolute home path is required")
+		}
+		return filepath.Clean(flagHome), isProduction, nil
+	}
+	if env := getenv("GOPURR_HOME"); env != "" {
+		abs, err := filepath.Abs(env)
+		if err != nil {
+			return "", false, err
+		}
+		return abs, isProduction, nil
+	}
+	if env := getenv("GOPURR_NATIVE_HOME"); env != "" {
+		if !filepath.IsAbs(env) {
+			return "", false, errors.New("GOPURR_NATIVE_HOME must be an absolute path")
+		}
+		return filepath.Clean(env), isProduction, nil
+	}
+	configDir, err := userConfigDir()
+	if err != nil {
+		return "", false, err
+	}
+	name := "GopurrLab"
+	if isProduction {
+		name = "Gopurr"
+	}
+	return filepath.Join(configDir, name), isProduction, nil
+}
+
+func lockHomeWithRetry(home string, lock func(string) (io.Closer, error), wait, step time.Duration) (io.Closer, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		l, err := lock(home)
+		if err == nil || !errors.Is(err, nativehost.ErrHomeInUse) || wait <= 0 || !time.Now().Before(deadline) {
+			return l, err
+		}
+		time.Sleep(step)
+	}
+}
+
+func runTraySignatureWatcher(ctx context.Context, interval time.Duration, notify <-chan struct{}, check func(context.Context) (bool, error), onChange func()) {
+	if check == nil || onChange == nil {
+		return
+	}
+	if _, err := check(ctx); err != nil && ctx.Err() != nil {
+		return
+	}
+	if interval <= 0 {
+		interval = time.Second
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-notify:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		changed, err := check(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+		} else if changed {
+			onChange()
+		}
+		timer.Reset(interval)
+	}
+}
+
+func isTrayMutatingMethod(method string) bool {
+	switch method {
+	case "desktop.group.select",
+		"desktop.kernel.reload",
+		"desktop.kernel.toggle",
+		"desktop.library.save",
+		"desktop.mesh.action",
+		"desktop.mesh.block",
+		"desktop.mode.set",
+		"desktop.network.save",
+		"desktop.prefs.save",
+		"desktop.profiles.activate",
+		"desktop.profiles.aggregate",
+		"desktop.profiles.createLocal",
+		"desktop.profiles.delete",
+		"desktop.profiles.edit",
+		"desktop.profiles.import",
+		"desktop.profiles.update",
+		"desktop.profiles.updateAll",
+		"desktop.proxies.save",
+		"desktop.rules.save",
+		"desktop.runtime.local.save",
+		"desktop.service.install",
+		"desktop.systemProxy.set",
+		"desktop.tun.set":
+		return true
+	}
+	return false
+}
 
 // Save the composed YAML only after the native picker has confirmed a destination.
 func saveProfileExport(params json.RawMessage) (any, error) {

@@ -6,12 +6,7 @@ import { colors } from "../theme";
 import { tr } from "../i18n";
 import {
   accentFill,
-  cardBorder,
-  progressTrack,
   segmentedChrome,
-  switchOffBg,
-  switchOffBorder,
-  switchThumbBg,
   switchThumbShadow,
   switchTrackShadow,
   tint,
@@ -22,11 +17,7 @@ import { resolveIcon } from "./icons";
 
 export type Density = "desktop" | "mobile";
 
-const DESKTOP_MOTION = {
-  transitionProperty: "background-color, border-color, color, opacity, box-shadow",
-  transitionDuration: 140,
-  transitionTimingFunction: "ease-out",
-} as const;
+const DESKTOP_MOTION_CLASS = "transition-[background-color,border-color,color,opacity,box-shadow] duration-[140ms] ease-out";
 
 export function SharedIcon(p: {
   source?: ImageAsset;
@@ -41,10 +32,10 @@ export function SharedIcon(p: {
   return (
     <Image
       src={asset()}
+      class="object-contain"
       style={{
         width: p.size ?? (p.family === "desktop" ? 16 : 18),
         height: p.size ?? (p.family === "desktop" ? 16 : 18),
-        objectFit: "contain",
         tintColor: p.color ?? (p.selected ? colors().accent : colors().muted),
         transform: rotate(),
       }}
@@ -63,12 +54,12 @@ export function SharedStatusDot(p: {
   const dotColor = () => p.color ?? (p.tone ? toneColor(p.tone) : (p.on ? colors().success : colors().faint));
   return (
     <View
+      class="shrink-0"
       style={{
         width: size(),
         height: size(),
         borderRadius: size() / 2,
         backgroundColor: dotColor(),
-        flexShrink: 0,
         boxShadow: p.glow
           ? [{ x: 0, y: 0, blur: 0, spread: size() > 4 ? 2.5 : 1.5, color: tint(dotColor(), "22") }]
           : undefined,
@@ -90,26 +81,22 @@ export function SharedTag(p: {
   return (
     <View
       testID={p.testID}
-      style={{
-        height: isDesktop() ? 20 : 22,
-        paddingHorizontal: isDesktop() ? 7 : 8,
-        alignItems: isDesktop() ? undefined : "center",
-        justifyContent: "center",
-        borderRadius: 6,
-        backgroundColor: tone() === "muted" ? colors().hover : tint(fg(), dark() ? (isDesktop() ? "16" : "1a") : "12"),
-        borderWidth: tone() === "muted" ? 0 : 1,
-        borderColor: tone() === "muted" ? "transparent" : tint(fg(), dark() ? (isDesktop() ? "24" : "2c") : (isDesktop() ? "1e" : "22")),
-        flexShrink: isDesktop() ? undefined : 0,
-      }}
+      class={
+        (isDesktop() ? "h-[20px] px-[7px] justify-center rounded-[6px]" : "h-[22px] px-2 items-center justify-center rounded-[6px] shrink-0")
+        + (tone() === "muted" ? " bg-hover border-0" : " border")
+      }
+      style={
+        tone() === "muted"
+          ? undefined
+          : {
+              backgroundColor: tint(fg(), dark() ? (isDesktop() ? "16" : "1a") : "12"),
+              borderColor: tint(fg(), dark() ? (isDesktop() ? "24" : "2c") : (isDesktop() ? "1e" : "22")),
+            }
+      }
     >
       <Text
-        style={{
-          fontSize: isDesktop() ? 10.5 : 11,
-          fontWeight: isDesktop() ? "500" : "600",
-          letterSpacing: isDesktop() ? 0.1 : undefined,
-          color: fg(),
-          numberOfLines: 1,
-        }}
+        class={isDesktop() ? "text-[10.5px] font-medium tracking-[0.1px] line-clamp-1" : "text-[11px] font-semibold line-clamp-1"}
+        style={{ color: fg() }}
       >
         {p.text}
       </Text>
@@ -130,8 +117,10 @@ export function SharedProgress(p: {
       testID={p.testID}
       value={clamped()}
       accessibilityLabel={p.accessibilityLabel}
-      trackStyle={{ height: 4, borderRadius: 2, backgroundColor: p.trackBg ?? progressTrack(), overflow: "hidden" }}
-      indicatorStyle={{ height: 4, borderRadius: 2, backgroundColor: p.color }}
+      trackClass="h-1 rounded-[2px] bg-progress-track overflow-hidden"
+      trackStyle={p.trackBg ? { backgroundColor: p.trackBg } : undefined}
+      indicatorClass="h-1 rounded-[2px]"
+      indicatorStyle={{ backgroundColor: p.color }}
     />
   );
 }
@@ -158,18 +147,17 @@ export function SharedNotice(p: {
       <View
         testID={p.testID}
         role="alert"
+        class="pl-[14px] pr-[13px] py-[10px] rounded-[9px] border"
         style={{
-          paddingHorizontal: 13,
-          paddingVertical: 10,
-          borderRadius: 9,
           backgroundColor: tint(tone(), "10"),
-          borderWidth: 1,
           borderColor: tint(tone(), "26"),
-          borderLeftWidth: 3,
-          borderLeftColor: tone(),
         }}
       >
-        <Text style={{ fontSize: 12, lineHeight: 17, color: p.tone === "danger" ? colors().danger : colors().text }}>
+        <View
+          class="pointer-events-none absolute left-[4px] top-2 bottom-2 w-[3px] rounded-[2px]"
+          style={{ backgroundColor: tone() }}
+        />
+        <Text class={p.tone === "danger" ? "text-[12px] leading-[17px] text-danger" : "text-[12px] leading-[17px] text-text"}>
           {p.text}
         </Text>
       </View>
@@ -179,24 +167,17 @@ export function SharedNotice(p: {
     <View
       testID={p.testID}
       role={p.tone === "danger" ? "alert" : undefined}
+      class="flex-row items-center justify-between gap-[10px] px-3 py-[10px] rounded-[10px] border"
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 10,
         backgroundColor: tint(tone(), dark() ? "18" : "10"),
-        borderWidth: 1,
         borderColor: tint(tone(), dark() ? "30" : "26"),
       }}
     >
-      <View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 8, bottom: 8, width: 3, borderRadius: 2, backgroundColor: tone() }} />
-      <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: p.tone === "danger" ? colors().danger : colors().text }}>
+      <View class="pointer-events-none absolute left-[3px] top-2 bottom-2 w-[3px] rounded-[2px]" style={{ backgroundColor: tone() }} />
+      <Text class={p.tone === "danger" ? "flex-1 text-[12px] leading-[17px] text-danger" : "flex-1 text-[12px] leading-[17px] text-text"}>
         {p.text}
       </Text>
-      <If when={!!p.action}><View style={{ flexShrink: 0 }}>{p.action?.()}</View></If>
+      <If when={!!p.action}><View class="shrink-0">{p.action?.()}</View></If>
     </View>
   );
 }
@@ -216,7 +197,7 @@ export function SharedSwitch(p: {
 }) {
   const isDesktop = () => p.density === "desktop";
   const duration = () => reduceMotion() ? 0 : 240;
-  const checkedBg = () => accentFill().bg;
+  const checkedTrackClass = () => colorScheme() === "dark" ? "bg-primary-dark border-primary-dark" : "bg-accent border-accent";
   return (
     <Switch
       testID={p.testID}
@@ -228,36 +209,22 @@ export function SharedSwitch(p: {
         p.onToggle?.(checked);
         p.onChange(checked);
       }}
-      style={{
-        width: isDesktop() ? 36 : 44,
-        height: isDesktop() ? 20 : 26,
-        opacity: p.disabled ? (isDesktop() ? 0.38 : 0.4) : 1,
-      }}
+      class={isDesktop() ? "w-[36px] h-[20px] disabled:opacity-[0.38]" : "w-[44px] h-[26px] disabled:opacity-40"}
+      trackClass={
+        (isDesktop() ? "w-[36px] h-[20px] p-[2px] rounded-[10px] border transition-[background-color,border-color,box-shadow] ease-out " : "w-[44px] h-[26px] p-[3px] rounded-[13px] border transition-[background-color,border-color] ease-out ")
+        + (p.checked ? checkedTrackClass() : "bg-switch-off border-switch-off-border")
+      }
       trackStyle={{
-        width: isDesktop() ? 36 : 44,
-        height: isDesktop() ? 20 : 26,
-        padding: isDesktop() ? 2 : 3,
-        borderRadius: isDesktop() ? 10 : 13,
-        backgroundColor: p.checked ? checkedBg() : switchOffBg(),
-        borderWidth: 1,
-        borderColor: p.checked ? checkedBg() : switchOffBorder(),
         boxShadow: isDesktop() ? switchTrackShadow(p.checked) : undefined,
-        transitionProperty: isDesktop() ? "background-color, border-color, box-shadow" : "background-color, border-color",
         transitionDuration: duration(),
-        transitionTimingFunction: "ease-out",
       }}
+      thumbClass={isDesktop() ? "w-[14px] h-[14px] rounded-[7px] bg-switch-thumb transition-transform ease-out" : "w-[18px] h-[18px] rounded-[9px] bg-switch-thumb transition-transform ease-out"}
       thumbStyle={{
-        width: isDesktop() ? 14 : 18,
-        height: isDesktop() ? 14 : 18,
-        borderRadius: isDesktop() ? 7 : 9,
-        backgroundColor: switchThumbBg(),
         boxShadow: [{ x: 0, y: 1, blur: isDesktop() ? 2.5 : 2, color: switchThumbShadow() }],
         transform: isDesktop()
           ? switchThumbTransform(p.checked)
           : (p.checked ? [{ translateX: 18 }] : [{ translateX: 0 }]),
-        transitionProperty: "transform",
         transitionDuration: duration(),
-        transitionTimingFunction: "ease-out",
       }}
     />
   );
@@ -283,24 +250,17 @@ export function SharedSegmented(p: {
   const prefix = () => p.testIDPrefix ?? (isDesktop() ? "desktop-tab" : undefined);
   return (
     <NativeTabs
-      style={{
-        flexDirection: "row",
-        ...(isDesktop() && !p.fit ? { alignSelf: "flex-start" } : { width: "100%" }),
-        gap: 2,
-        padding: 3,
-        borderRadius: isDesktop() ? 10 : 12,
-        backgroundColor: segmentedChrome().track,
-        borderWidth: 1,
-        borderColor: segmentedChrome().trackBorder,
-        opacity: isDesktop() ? undefined : (p.disabled ? 0.5 : 1),
-      }}
+      class={
+        "flex-row gap-[2px] p-[3px] border bg-segmented-track border-segmented-track-border "
+        + (isDesktop()
+          ? (p.fit ? "w-full rounded-[10px]" : "self-start rounded-[10px]")
+          : ("w-full rounded-[12px]" + (p.disabled ? " opacity-50" : "")))
+      }
+      indicatorClass={
+        "top-[3px] bottom-[3px] border bg-segmented-indicator border-segmented-indicator-border "
+        + (isDesktop() ? "rounded-[7px]" : "rounded-[9px]")
+      }
       indicatorStyle={{
-        top: 3,
-        bottom: 3,
-        borderRadius: isDesktop() ? 7 : 9,
-        backgroundColor: segmentedChrome().indicator,
-        borderWidth: 1,
-        borderColor: segmentedChrome().indicatorBorder,
         boxShadow: segmentedChrome().indicatorShadow,
       }}
     >
@@ -314,39 +274,21 @@ export function SharedSegmented(p: {
               p.onSelect?.(item().id);
               p.onChange(item().id);
             }}
-            style={{
-              ...(isDesktop()
-                ? {
-                    ...(p.fit ? { flex: 1 } : { minWidth: 56 }),
-                    paddingHorizontal: 13,
-                    paddingVertical: 3,
-                    minHeight: 24,
-                    borderRadius: 7,
-                  }
-                : {
-                    flex: 1,
-                    minHeight: 42,
-                    paddingHorizontal: 8,
-                    paddingVertical: 6,
-                    borderRadius: 9,
-                  }),
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: "transparent",
-            }}
-            hoverStyle={{ backgroundColor: p.value === item().id ? "transparent" : colors().hover }}
-            focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+            class={
+              "items-center justify-center bg-transparent focus-visible:outline-2 focus-visible:outline-accent "
+              + (isDesktop()
+                ? (p.fit ? "flex-1 " : "min-w-[56px] ") + "px-[13px] py-[3px] min-h-[24px] rounded-[7px]"
+                : "flex-1 min-h-[42px] px-2 py-[6px] rounded-[9px]")
+              + (p.value === item().id ? "" : " hover:bg-hover")
+            }
           >
             <Text
-              style={{
-                fontSize: isDesktop() ? 12 : 13,
-                lineHeight: isDesktop() ? 16 : undefined,
-                fontWeight: p.value === item().id ? "600" : "500",
-                letterSpacing: isDesktop() ? (p.value === item().id ? -0.1 : 0) : undefined,
-                color: p.value === item().id ? colors().text : colors().muted,
-                numberOfLines: isDesktop() ? undefined : 1,
-                textOverflow: isDesktop() ? undefined : "ellipsis",
-              }}
+              class={
+                (isDesktop() ? "text-[12px] leading-4" : "text-[13px] truncate")
+                + (p.value === item().id
+                  ? " font-semibold text-text" + (isDesktop() ? " tracking-[-0.1px]" : "")
+                  : " font-medium text-muted" + (isDesktop() ? " tracking-normal" : ""))
+              }
             >
               {item().label}
             </Text>
@@ -370,23 +312,8 @@ export function SharedSearchField(p: {
   if (isDesktop()) {
     return (
       <View
-        style={[
-          {
-            height: 32,
-            minHeight: 32,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 7,
-            paddingLeft: 10,
-            paddingRight: 4,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: colors().border,
-            backgroundColor: colorScheme() === "dark" ? colors().bg : colors().surface,
-            ...DESKTOP_MOTION,
-          },
-          p.style,
-        ]}
+        class={`h-[32px] min-h-[32px] flex-row items-center gap-[7px] pl-[10px] pr-1 rounded-[8px] border border-border ${colorScheme() === "dark" ? "bg-bg" : "bg-surface"} ${DESKTOP_MOTION_CLASS}`}
+        style={p.style}
         focusWithinStyle={{
           borderColor: colors().accent,
           boxShadow: [{ x: 0, y: 0, blur: 0, spread: 3, color: tint(colors().accent, "1c") }],
@@ -402,27 +329,15 @@ export function SharedSearchField(p: {
           autoComplete="off"
           autoCorrect={false}
           autoCapitalize="none"
-          style={{
-            flex: 1,
-            minWidth: 0,
-            height: 30,
-            paddingHorizontal: 0,
-            paddingVertical: 0,
-            borderWidth: 0,
-            backgroundColor: "transparent",
-            color: colors().text,
-            placeholderColor: colors().faint,
-            fontSize: 12.5,
-          }}
+          class="flex-1 min-w-0 h-[30px] px-0 py-0 border-0 bg-transparent text-text text-[12.5px]"
+          style={{ placeholderColor: colors().faint }}
         />
         <If when={!!p.value}>
           <Button
             testID={p.testID ? `${p.testID}-clear` : undefined}
             accessibilityLabel={tr("清空搜索", "Clear search")}
             onPress={() => p.onChange("")}
-            style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, ...DESKTOP_MOTION }}
-            hoverStyle={{ backgroundColor: colors().hover }}
-            focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
+            class={`w-6 h-6 items-center justify-center rounded-[6px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${DESKTOP_MOTION_CLASS}`}
           >
             <SharedIcon name="x" family="desktop" size={13} />
           </Button>
@@ -432,22 +347,8 @@ export function SharedSearchField(p: {
   }
   return (
     <View
-      style={[
-        {
-          flexDirection: "row",
-          alignItems: "center",
-          minHeight: 48,
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: p.value ? 2 : 12,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: cardBorder(),
-          backgroundColor: colors().surface,
-        },
-        p.style,
-      ]}
-      focusWithinStyle={{ borderColor: colors().accent }}
+      class={`flex-row items-center min-h-[48px] gap-2 pl-3 rounded-[10px] border border-card-border bg-surface focus-within:border-accent ${p.value ? "pr-[2px]" : "pr-3"}`}
+      style={p.style}
     >
       <SharedIcon name="search" family="mobile" size={16} color={colors().faint} />
       <Input
@@ -459,27 +360,15 @@ export function SharedSearchField(p: {
         autoCorrect={false}
         autoCapitalize="none"
         autoComplete="off"
-        style={{
-          flex: 1,
-          minWidth: 0,
-          minHeight: 46,
-          paddingHorizontal: 0,
-          paddingVertical: 8,
-          borderWidth: 0,
-          backgroundColor: "transparent",
-          color: colors().text,
-          placeholderColor: colors().faint,
-          fontSize: 14,
-        }}
+        class="flex-1 min-w-0 min-h-[46px] px-0 py-2 border-0 bg-transparent text-text text-[14px]"
+        style={{ placeholderColor: colors().faint }}
       />
       <If when={!!p.value}>
         <Button
           testID={p.testID ? `${p.testID}-clear` : undefined}
           accessibilityLabel={tr("清空搜索", "Clear search")}
           onPress={() => p.onChange("")}
-          style={{ width: 44, height: 44, borderRadius: 8, alignItems: "center", justifyContent: "center" }}
-          hoverStyle={{ backgroundColor: colors().hover }}
-          activeStyle={{ opacity: 0.7 }}
+          class="w-11 h-11 rounded-[8px] items-center justify-center hover:bg-hover active:opacity-70"
         >
           <SharedIcon name="x" family="mobile" size={15} color={colors().muted} />
         </Button>
@@ -498,52 +387,42 @@ export function SharedEmpty(p: {
   const isDesktop = () => p.density === "desktop";
   return (
     <View
-      style={
+      class={
         isDesktop()
-          ? { flex: 1, minHeight: 190, padding: 26, gap: 10, alignItems: "center", justifyContent: "center" }
-          : { alignItems: "center", justifyContent: "center", paddingVertical: 32, paddingHorizontal: 20, gap: 10 }
+          ? "flex-1 min-h-[190px] p-[26px] gap-[10px] items-center justify-center"
+          : "items-center justify-center py-8 px-5 gap-[10px]"
       }
     >
       <View
-        style={{
-          width: 46,
-          height: 46,
-          borderRadius: isDesktop() ? 15 : 14,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: colors().hover,
-          borderWidth: 1,
-          borderColor: colors().border,
-        }}
+        class={
+          "w-[46px] h-[46px] items-center justify-center bg-hover border border-border "
+          + (isDesktop() ? "rounded-[15px]" : "rounded-[14px]")
+        }
       >
         <SharedIcon name={p.icon ?? "circle"} family={isDesktop() ? "desktop" : "mobile"} size={22} color={colors().faint} />
       </View>
       <Text
-        style={{
-          fontSize: isDesktop() ? 14 : 15,
-          fontWeight: "600",
-          letterSpacing: isDesktop() ? -0.1 : undefined,
-          color: colors().text,
-          textAlign: "center",
-        }}
+        class={
+          isDesktop()
+            ? "text-[14px] font-semibold tracking-[-0.1px] text-text text-center"
+            : "text-[15px] font-semibold text-text text-center"
+        }
       >
         {p.title}
       </Text>
       <If when={!!p.description}>
         <Text
-          style={{
-            fontSize: isDesktop() ? 12 : 12.5,
-            lineHeight: 18,
-            color: colors().muted,
-            maxWidth: isDesktop() ? 360 : 340,
-            textAlign: "center",
-          }}
+          class={
+            isDesktop()
+              ? "text-[12px] leading-[18px] text-muted max-w-[360px] text-center"
+              : "text-[12.5px] leading-[18px] text-muted max-w-[340px] text-center"
+          }
         >
           {p.description}
         </Text>
       </If>
       <If when={!!p.action}>
-        <View style={{ paddingTop: isDesktop() ? 6 : 4 }}>{p.action?.()}</View>
+        <View class={isDesktop() ? "pt-[6px]" : "pt-1"}>{p.action?.()}</View>
       </If>
     </View>
   );
@@ -567,19 +446,14 @@ export function SharedYamlEditor(p: {
   const isDesktop = () => p.density === "desktop";
   const editorFrame = () => (
     <View
+      class={
+        "border overflow-hidden "
+        + (isDesktop()
+          ? `min-h-[80px] rounded-[8px] border-border ${dark() ? "bg-bg" : "bg-surface"} ${p.readonly ? "opacity-[0.92]" : "opacity-100"}`
+          : `rounded-[10px] bg-input-bg ${p.error ? "border-danger" : "border-card-border"} ${p.disabled ? "opacity-50" : "opacity-100"}`)
+      }
       style={{
         height: p.height ?? (isDesktop() ? 180 : 120),
-        minHeight: isDesktop() ? 80 : undefined,
-        borderRadius: isDesktop() ? 8 : 10,
-        borderWidth: 1,
-        borderColor: isDesktop()
-          ? colors().border
-          : (p.error ? colors().danger : cardBorder()),
-        backgroundColor: isDesktop()
-          ? (dark() ? colors().bg : colors().surface)
-          : colors().inputBg,
-        overflow: "hidden",
-        opacity: isDesktop() ? (p.readonly ? 0.92 : 1) : (p.disabled ? 0.5 : 1),
       }}
     >
       <Editor
@@ -618,13 +492,13 @@ export function SharedYamlEditor(p: {
 
   if (isDesktop()) return editorFrame();
   return (
-    <View style={{ gap: 6 }}>
+    <View class="gap-[6px]">
       {editorFrame()}
       <If when={!!p.error}>
-        <Text style={{ color: colors().danger, fontSize: 11.5, lineHeight: Math.round(11.5 * 1.42) }}>{p.error ?? ""}</Text>
+        <Text class="text-danger text-[11.5px] leading-[16px]">{p.error ?? ""}</Text>
       </If>
       <If when={!p.error && !!p.helper}>
-        <Text style={{ color: colors().muted, fontSize: 11.5, lineHeight: Math.round(11.5 * 1.42) }}>{p.helper ?? ""}</Text>
+        <Text class="text-muted text-[11.5px] leading-[16px]">{p.helper ?? ""}</Text>
       </If>
     </View>
   );

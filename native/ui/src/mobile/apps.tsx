@@ -1,13 +1,12 @@
 import { cleanup, computed, List, signal, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { colors } from "../theme";
 import { tr } from "../i18n";
 import { connected, connecting, message, showToast, subpage, toggleEngine } from "./store";
 import { androidCall, androidHost, haptic } from "./platform";
 import type { AppScope, InstalledApp } from "./platform";
 import {
-  Action, cardBorder, CardFrame, confirmDialog, Empty, Icon, Label, Notice,
-  PressableRow, RADIUS, SearchField, Segmented, SubpageHeader,
+  Action, CardFrame, confirmDialog, Empty, Icon, Label, Notice,
+  PressableRow, SearchField, Segmented, SubpageHeader,
 } from "./ui";
 import { connectionDisabled } from "./overview";
 
@@ -98,9 +97,9 @@ export function AppsPage() {
       .finally(() => saving.set(false));
   };
 
-  return <View style={{ flex: 1 }}>
+  return <View class="flex-1">
     <SubpageHeader title={tr("应用范围", "App scope")} backTestID="apps-back" backDisabled={saving()} onBack={handleBack} />
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
+    <View class="flex-1 p-4 gap-3">
       <Label text={tr("决定哪些应用参与 VPN，不改变代理组；Gopurr 自身始终排除。", "Choose which apps use VPN without changing proxy groups. Gopurr itself is always excluded.")} muted size={12} />
       <If when={connected() || connecting()}>
         <Notice
@@ -129,7 +128,7 @@ export function AppsPage() {
           each={filtered()}
           keyExtractor={a => a.packageName}
           keyboardDismissMode="on-drag"
-          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
+          class="flex-1 rounded-2xl bg-surface border border-card-border overflow-hidden"
           empty={<Empty icon="search" title={tr("没有匹配的应用", "No matching apps")} description={tr("可选择系统可见且已安装的应用。", "Choose from installed apps visible to Gopurr.")} />}>
           {a => {
             const checked = () => selectedSet().has(a().packageName);
@@ -138,15 +137,9 @@ export function AppsPage() {
               selected={checked()}
               disabled={saving()}
               onPress={() => toggle(a().packageName)}
-              style={{
-                flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 60,
-                borderBottomWidth: 1, borderColor: cardBorder(),
-                backgroundColor: checked() ? colors().selected : colors().surface,
-              }}
-              hoverStyle={{ backgroundColor: colors().hover }}
-              activeStyle={{ opacity: 0.8 }}>
+              class={`flex-row items-center gap-3 px-[14px] py-[10px] min-h-[60px] border-b border-card-border hover:bg-hover active:opacity-80 ${checked() ? "bg-selected" : "bg-surface"}`}>
               <Icon name={checked() ? "circleCheck" : "circle"} selected={checked()} size={18} />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View class="flex-1 min-w-0 gap-[2px]">
                 <Label text={a().name} bold lines={1} />
                 <Label text={a().packageName} muted size={11.5} lines={1} />
               </View>
@@ -156,7 +149,7 @@ export function AppsPage() {
         </CardFrame>
       </If>
 
-      <If when={scope().mode === "all"}><View style={{ flex: 1 }} /></If>
+      <If when={scope().mode === "all"}><View class="flex-1" /></If>
 
       <Action
         testID="save-app-scope"

@@ -18,7 +18,7 @@ mkdir -p "$dir"
 CGO_ENABLED=1 go build -tags standalone,with_gvisor -ldflags="-s -w -X main.standaloneProfile=$profile" -o "$dir/gopurr-desktop" .
 cp -r native/ui/{src,assets,theme.json,Standalone.tsx} "$dir/"
 if [[ "$mode" == --release ]]; then
-  cp native/linux/{README.md,gopurr@.service} internal/brand/{icon,tray}.png "$dir/"
+  cp packaging/linux/{README.md,gopurr@.service} internal/brand/{icon,tray}.png "$dir/"
 fi
 python3 - "$dir" "$mode" <<'PY'
 import json,sys,pathlib

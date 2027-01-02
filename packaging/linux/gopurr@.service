@@ -1,0 +1,22 @@
+[Unit]
+Description=Gopurr network core for UID %i
+After=network.target
+ConditionPathExists=/dev/net/tun
+
+[Service]
+User=%i
+WorkingDirectory=~
+ExecStart=/usr/local/lib/gopurr/gopurr-desktop --core --config .config/Gopurr/runtime.yaml --home .config/Gopurr/mihomo --socket .config/Gopurr/core.sock --secret-file .config/Gopurr/core.secret --status .config/Gopurr/core.json
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

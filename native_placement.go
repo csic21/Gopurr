@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 )
 
-// The GTK host stored placement in its private NSH directory. Read only
-// the size, leaving mode and position to the compositor as before.
+// Legacy native hosts stored placement in their private NSH directory. Read only
+// the size, leaving mode and position to the window manager or compositor.
 type legacySize struct {
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`

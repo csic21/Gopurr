@@ -6,7 +6,7 @@ import { call } from "../client";
 import type { GroupEdit, Member, ParseResult, ProfileMutation, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
-import { androidCall, androidHost, haptic } from "./platform";
+import { androidHost, haptic, pickImportFile } from "./platform";
 import {
   acceptStatus, action, ALL_NODES_GROUP, busy, changeMode, flushLiveDelays, groupName, groups,
   groupsIncomplete, liveDelays, loadProxyEditor, message, mutationBusy, navigate,
@@ -26,9 +26,9 @@ import { openGroupsManager } from "./group-editor";
 import { openParsePreview, ParsePreviewPage } from "./parse-preview";
 export { openParsePreview, ParsePreviewPage };
 import {
-  Action, BottomSheet, cardBorder, CardFrame, confirmDialog, delayTone, elevation, Empty, Field, Group, GroupRow,
+  Action, BottomSheet, CardFrame, confirmDialog, delayTone, elevation, Empty, Field, Group, GroupRow,
   groupTypeLabel, Icon, IconButton, Label, MobileCheckbox, MoreButton, Notice,
-  Panel, RADIUS, SearchField, SectionLabel, Segmented, SubpageHeader, Tag, tint,
+  Panel, SearchField, Segmented, Tag, tint,
   wideMasterDetail,
 } from "./ui";
 
@@ -513,7 +513,7 @@ export function Proxies() {
       return;
     }
     await action("pick-node-file", async () => {
-      const file = await androidCall<{ name?: string; content?: string; cancelled?: boolean }>("android.file.pick");
+      const file = await pickImportFile();
       if (file.cancelled || !file.content) return;
       const result = await call<ParseResult>("proxies.parse", { text: file.content, mode: "nodes" });
       if (result.nodes && result.nodes.length > 0) {
@@ -567,12 +567,12 @@ export function Proxies() {
 
   const primaryTestIsFilled = () => !(wideMasterDetail() && inlineEditing());
 
-  const renderListColumn = () => <View style={{ flex: 1, minHeight: 0, gap: 10 }}>
+  const renderListColumn = () => <View class="flex-1 min-h-0 gap-[10px]">
     {/* Header: Nodes title + shared routing-mode Segmented + Policy Groups + Add Node */}
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
-        <Text role="header" style={{ fontSize: 22, fontWeight: "600", letterSpacing: -0.4, color: colors().text, numberOfLines: 1, flexShrink: 0 }}>{tr("节点", "Nodes")}</Text>
-        <View style={{ flex: 1, minWidth: 0, maxWidth: 214 }}>
+    <View class="flex-row items-center justify-between min-h-[44px] gap-2">
+      <View class="flex-row items-center gap-[10px] flex-1 min-w-0">
+        <Text role="header" class="text-[22px] font-semibold tracking-[-0.4px] text-text line-clamp-1 shrink-0">{tr("节点", "Nodes")}</Text>
+        <View class="flex-1 min-w-0 max-w-[214px]">
           <Segmented
             testIDPrefix="nodes-mode"
             value={status()?.mode ?? "rule"}
@@ -585,7 +585,7 @@ export function Proxies() {
             ]} />
         </View>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+      <View class="flex-row items-center gap-[2px] shrink-0">
         <IconButton
           testID="nodes-groups-btn"
           icon="layers"
@@ -623,7 +623,7 @@ export function Proxies() {
           icon="proxies"
           title={tr("尚未选择配置", "No profile selected")}
           description={tr("可直接新增自建节点（自动创建本地档案），或前往订阅页导入配置。", "Add a node directly to create a local profile, or import a subscription.")}
-          action={() => <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+          action={() => <View class="flex-row gap-[10px] flex-wrap justify-center">
             <Action testID="empty-add-node" primary icon="plus" label={tr("新增节点", "Add node")} disabled={mutationBusy()} onPress={() => addNodeSheetOpen.set(true)} />
             <Action label={tr("查看订阅", "Open profiles")} disabled={false} onPress={() => navigate("profiles")} />
           </View>} />
@@ -632,44 +632,26 @@ export function Proxies() {
 
     <If when={!!status()?.activeProfile}>
       {/* Group Pills + Virtual All Nodes + All Groups Trigger */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Scroll horizontal scrollbar={false} style={{ flex: 1, height: 44 }} contentStyle={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View class="flex-row items-center gap-2">
+        <Scroll horizontal scrollbar={false} class="flex-1 h-11" contentClass="flex-row items-center gap-2">
           <Each of={visibleGroups()} key={g => g.name}>{g => {
             const active = () => !isAllNodesView() && selectedGroup()?.name === g().name;
             return <PressableRow
               testID={`group-${g().name}`}
               selected={active()}
               onPress={() => { if (!active()) haptic("selection"); switchGroup(g().name); }}
-              style={{
-                minHeight: 40, paddingHorizontal: 14, borderRadius: RADIUS.pill,
-                alignItems: "center", justifyContent: "center",
-                backgroundColor: active() ? colors().selected : colors().surface,
-                borderWidth: 1,
-                borderColor: active() ? colors().selectedBorder : cardBorder(),
-              }}
-              hitSlop={{ top: 2, bottom: 2 }}
-              hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}
-              activeStyle={{ opacity: 0.78 }}
-              focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-              <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1 }}>{g().name}</Text>
+              class={`min-h-[40px] px-[14px] rounded-full items-center justify-center border active:opacity-[0.78] focus-visible:outline-2 focus-visible:outline-accent ${active() ? "bg-selected border-selected-border" : "bg-surface border-card-border hover:bg-hover"}`}
+              hitSlop={{ top: 2, bottom: 2 }}>
+              <Text class={`text-[13px] line-clamp-1 ${active() ? "font-semibold text-accent" : "font-medium text-text"}`}>{g().name}</Text>
             </PressableRow>;
           }}</Each>
           <PressableRow
             testID={`group-${ALL_NODES_GROUP}`}
             selected={isAllNodesView()}
             onPress={() => { if (!isAllNodesView()) haptic("selection"); switchGroup(ALL_NODES_GROUP); }}
-            style={{
-              minHeight: 40, paddingHorizontal: 14, borderRadius: RADIUS.pill,
-              alignItems: "center", justifyContent: "center",
-              backgroundColor: isAllNodesView() ? colors().selected : colors().surface,
-              borderWidth: 1,
-              borderColor: isAllNodesView() ? colors().selectedBorder : cardBorder(),
-            }}
-            hitSlop={{ top: 2, bottom: 2 }}
-            hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
-            activeStyle={{ opacity: 0.78 }}
-            focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-            <Text style={{ fontSize: 13, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>
+            class={`min-h-[40px] px-[14px] rounded-full items-center justify-center border active:opacity-[0.78] focus-visible:outline-2 focus-visible:outline-accent ${isAllNodesView() ? "bg-selected border-selected-border" : "bg-surface border-card-border hover:bg-hover"}`}
+            hitSlop={{ top: 2, bottom: 2 }}>
+            <Text class={`text-[13px] line-clamp-1 ${isAllNodesView() ? "font-semibold text-accent" : "font-medium text-text"}`}>
               {tr(`全部节点 (${allNodesList().length})`, `All nodes (${allNodesList().length})`)}
             </Text>
           </PressableRow>
@@ -678,23 +660,17 @@ export function Proxies() {
           <PressableRow
             testID="all-groups-trigger"
             onPress={() => groupPickerOpen.set(true)}
-            style={{
-              flexDirection: "row", alignItems: "center", gap: 4,
-              minHeight: 40, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-              backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(),
-            }}
-            hitSlop={{ top: 2, bottom: 2 }}
-            hoverStyle={{ backgroundColor: colors().hover }}
-            activeStyle={{ opacity: 0.78 }}>
-            <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().muted }}>{tr("全部", "All")}</Text>
+            class="flex-row items-center gap-1 min-h-[40px] px-3 rounded-full bg-surface border border-card-border hover:bg-hover active:opacity-[0.78]"
+            hitSlop={{ top: 2, bottom: 2 }}>
+            <Text class="text-[12.5px] font-medium text-muted">{tr("全部", "All")}</Text>
             <Icon name="chevronDown" size={14} color={colors().muted} />
           </PressableRow>
         </If>
       </View>
 
       {/* SearchField + Filter/Sort Button */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
+      <View class="flex-row items-center gap-2">
+        <View class="flex-1 min-w-0">
           <SearchField
             testID="node-search"
             value={query()}
@@ -711,9 +687,9 @@ export function Proxies() {
       </View>
 
       {/* Current summary + Sole Filled Primary Button [测试本组] */}
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ flexShrink: 1, fontSize: 12, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-1 min-w-0 flex-row items-center gap-[6px]">
+          <Text class="shrink text-[12px] text-muted truncate">
             {isAllNodesView()
               ? tr(`全部节点 · ${filteredNodes().length} 项`, `All nodes · ${filteredNodes().length}`)
               : tr(`当前: ${selectedGroup()?.now || "—"} · ${filteredNodes().length} 项`, `Now: ${selectedGroup()?.now || "—"} · ${filteredNodes().length}`)}
@@ -722,12 +698,13 @@ export function Proxies() {
             <PressableRow
               testID="nodes-clear-filter-chip"
               onPress={resetAllFilters}
-              style={{ paddingHorizontal: 8, minHeight: 26, borderRadius: RADIUS.pill, backgroundColor: tint(colors().accent, "16"), alignItems: "center", justifyContent: "center" }}>
-              <Text style={{ fontSize: 11, fontWeight: "600", color: colors().accent }}>{tr("清除筛选", "Clear")}</Text>
+              class="px-2 min-h-[26px] rounded-full items-center justify-center"
+              style={{ backgroundColor: tint(colors().accent, "16") }}>
+              <Text class="text-[11px] font-semibold text-accent">{tr("清除筛选", "Clear")}</Text>
             </PressableRow>
           </If>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <View class="flex-row items-center gap-[6px] shrink-0">
           <If when={batchSelectMode()}>
             <Action
               testID="nodes-batch-done"
@@ -771,13 +748,13 @@ export function Proxies() {
 
       {/* Virtualized 60px Node List in a card with a count footer */}
       <CardFrame style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden", boxShadow: elevation("surface") }}>
+      <View class="flex-1 min-h-0 rounded-2xl bg-surface border border-card-border overflow-hidden" style={{ boxShadow: elevation("surface") }}>
       <List
         testID="node-list"
         each={listNodes()}
         keyExtractor={item => item.name}
         keyboardDismissMode="on-drag"
-        style={{ flex: 1, backgroundColor: colors().surface }}
+        class="flex-1 bg-surface"
         empty={<Empty
           icon={query().trim() || hasActiveFilterOrSort() ? "search" : "proxies"}
           title={!query().trim() && !hasActiveFilterOrSort() && !status()?.running && groupsIncomplete() ? tr("节点等待加载", "Nodes not loaded yet") : tr("没有匹配的节点", "No matching nodes")}
@@ -795,13 +772,8 @@ export function Proxies() {
           const checked = () => batchSelectedSet().has(m().name);
           const canSelectRow = () => batchSelectMode() || wideMasterDetail() || (!!status()?.running && !isMutBusy() && isManualGroup());
 
-          return <View style={{
-            flexDirection: "row", minHeight: 60, alignItems: "center", gap: 2,
-            borderBottomWidth: 1, borderColor: cardBorder(),
-            backgroundColor: isSelected() ? colors().selected : isInspected() ? colors().hover : colors().surface,
-            paddingRight: 4,
-          }}>
-            <If when={isSelected() || isInspected()}><View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : colors().selectedBorder }} /></If>
+          return <View class={`flex-row min-h-[60px] items-center gap-[2px] border-b border-card-border pr-1 ${isSelected() ? "bg-selected" : isInspected() ? "bg-hover" : "bg-surface"}`}>
+            <If when={isSelected() || isInspected()}><View class={`pointer-events-none absolute left-[3px] top-[10px] bottom-[10px] w-[3px] rounded-[2px] ${isSelected() ? "bg-accent" : "bg-selected-border"}`} /></If>
             <PressableRow
               testID={`node-${m().name}`}
               selected={isSelected()}
@@ -819,19 +791,16 @@ export function Proxies() {
                   void action("select", async () => { await call("proxies.select", { group: selectedGroup()?.name, member: m().name }); });
                 }
               }}
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, paddingLeft: 15, paddingRight: 6, paddingVertical: 8 }}
-              hoverStyle={{ backgroundColor: colors().hover }}
-              focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-              disabledStyle={{ opacity: status()?.running ? 0.85 : 1 }}>
+              class={`flex-1 min-w-0 flex-row items-center gap-[10px] min-h-[60px] pl-[15px] pr-[6px] py-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${status()?.running ? "disabled:opacity-[0.85]" : "disabled:opacity-100"}`}>
               <If when={batchSelectMode()}>
                 <MobileCheckbox checked={checked()} onChange={() => toggleBatchSelectItem(m().name)} />
               </If>
               <If when={!batchSelectMode() && !isAllNodesView()}>
                 <If when={isSelected()}><Icon name="circleCheck" selected size={19} /></If>
-                <If when={!isSelected()}><View style={{ width: 19, height: 19, borderRadius: 10, borderWidth: 1.5, borderColor: colors().faint, flexShrink: 0 }} /></If>
+                <If when={!isSelected()}><View class="w-[19px] h-[19px] rounded-[10px] border-[1.5px] border-faint shrink-0" /></If>
               </If>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ fontSize: 13.5, color: colors().text, fontWeight: isSelected() ? "600" : "500", numberOfLines: 2 }}>{m().name}</Text>
+              <View class="flex-1 min-w-0 gap-[2px]">
+                <Text class={`text-[13.5px] text-text line-clamp-2 ${isSelected() ? "font-semibold" : "font-medium"}`}>{m().name}</Text>
                 <Label text={rowSubtitle(m(), isSelected())} muted size={11.5} lines={1} />
               </View>
             </PressableRow>
@@ -843,19 +812,15 @@ export function Proxies() {
                 accessibilityLabel={tr(`测速 ${m().name}`, `Test ${m().name}`)}
                 disabled={!status()?.running || (!batchProgress() && !!busy())}
                 onPress={() => { haptic("selection"); void testNodeDelay(m().name); }}
-                style={{ minWidth: 56, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
-                hoverStyle={{ backgroundColor: colors().hover }}
-                activeStyle={{ backgroundColor: colors().selected, opacity: 0.78 }}
-                focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-                disabledStyle={{ opacity: 0.4 }}>
+                class="min-w-[56px] min-h-[44px] px-2 rounded-[8px] items-center justify-center bg-transparent hover:bg-hover active:bg-selected active:opacity-[0.78] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40">
                 <If when={testing()}>
-                  <Text style={{ fontSize: 11.5, color: colors().muted }}>{tr("测速中…", "Testing…")}</Text>
+                  <Text class="text-[11.5px] text-muted">{tr("测速中…", "Testing…")}</Text>
                 </If>
                 <If when={!testing() && hasDelay()}>
                   <Tag text={nodeDelay()! > 0 ? `${nodeDelay()} ms` : tr("超时", "Timeout")} tone={delayTone(nodeDelay()!)} />
                 </If>
                 <If when={!testing() && !hasDelay()}>
-                  <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted }}>{tr("测速", "Test")}</Text>
+                  <Text class="text-[12px] font-medium text-muted">{tr("测速", "Test")}</Text>
                 </If>
               </PressableRow>
             </If>
@@ -871,8 +836,8 @@ export function Proxies() {
         }}
       </List>
       <If when={filteredNodes().length > 0}>
-        <View style={{ height: 30, paddingHorizontal: 14, borderTopWidth: 1, borderColor: cardBorder(), justifyContent: "center", backgroundColor: colors().surface }}>
-          <Text style={{ fontSize: 11, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{tr(`显示 ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length} 项`, `Showing ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length}`)}</Text>
+        <View class="h-[30px] px-[14px] border-t border-card-border justify-center bg-surface">
+          <Text class="text-[11px] text-faint tabular-nums line-clamp-1">{tr(`显示 ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length} 项`, `Showing ${filteredNodes().length} / ${isAllNodesView() ? allNodesList().length : selectedGroup()?.members.length ?? filteredNodes().length}`)}</Text>
         </View>
       </If>
       </View>
@@ -880,13 +845,9 @@ export function Proxies() {
 
       {/* Batch Select Bottom Action Bar */}
       <If when={batchSelectMode()}>
-        <View testID="nodes-batch-bar" style={{
-          flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8,
-          paddingHorizontal: 12, paddingVertical: 10, borderRadius: RADIUS.control,
-          backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(),
-        }}>
+        <View testID="nodes-batch-bar" class="flex-row items-center justify-between gap-2 px-3 py-[10px] rounded-[10px] bg-surface border border-card-border">
           <Label text={tr(`已选 ${batchSelectedNames().length}`, `${batchSelectedNames().length} selected`)} bold size={12.5} tabular />
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View class="flex-row items-center gap-[6px]">
             <Action
               size="compact"
               label={tr("加入组", "Add to group")}
@@ -912,17 +873,10 @@ export function Proxies() {
 
   // Right pane for wide >=904px Master-Detail (1060x720)
   const renderDetailPane = () => <CardFrame style={{ flex: 1, minWidth: 348, minHeight: 0 }}>
-  <View testID="nodes-detail-pane" style={{
-    flex: 1, minHeight: 0,
-    borderRadius: RADIUS.surface, backgroundColor: colors().surface,
-    borderWidth: 1, borderColor: cardBorder(), overflow: "hidden",
-  }}>
+  <View testID="nodes-detail-pane" class="flex-1 min-h-0 rounded-2xl bg-surface border border-card-border overflow-hidden">
     <If when={inlineEditing()}>
-      <View style={{ flex: 1, minHeight: 0 }}>
-        <View style={{
-          flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-          paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderColor: colors().border,
-        }}>
+      <View class="flex-1 min-h-0">
+        <View class="flex-row items-center justify-between px-4 py-3 border-b border-border">
           <Label text={tr("节点编辑", "Node editor")} bold size={15} />
           <IconButton icon="x" label={tr("关闭编辑", "Close editor")} onPress={() => inlineEditing.set(false)} />
         </View>
@@ -930,7 +884,7 @@ export function Proxies() {
       </View>
     </If>
     <If when={!inlineEditing()}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 20, gap: 14 }}>
+      <Scroll class="flex-1" contentClass="p-5 gap-[14px]">
         <If when={!inspectedNode()}>
           <Empty
             icon="server"
@@ -944,10 +898,10 @@ export function Proxies() {
               const live = liveDelays()[item().name];
               return live !== undefined ? live : item().delay;
             };
-            return <View style={{ gap: 14 }}>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <Text style={{ fontSize: 18, fontWeight: "600", color: colors().text, numberOfLines: 2 }}>{item().name}</Text>
+            return <View class="gap-[14px]">
+              <View class="flex-row items-start justify-between gap-[10px]">
+                <View class="flex-1 min-w-0 gap-1">
+                  <Text class="text-[18px] font-semibold text-text line-clamp-2">{item().name}</Text>
                   <Label text={rowSubtitle(item(), false)} muted size={12.5} />
                 </View>
                 <If when={item().isLocal}><Tag text={tr("自建", "Local")} tone="accent" /></If>
@@ -965,7 +919,7 @@ export function Proxies() {
                     valueTone={detailDelay() !== undefined ? delayTone(detailDelay()!) : "muted"} />
                 </If>
               </Group>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <View class="flex-row flex-wrap gap-2">
                 <If when={!item().isBuiltin && !item().isGroup && !item().isProvider}>
                   <Action icon="pencil" label={tr("编辑节点", "Edit node")} disabled={isMutBusy()} onPress={() => void handleEditNode(item())} />
                 </If>
@@ -987,12 +941,12 @@ export function Proxies() {
   </View>
   </CardFrame>;
 
-  return <View style={{ flex: 1, minHeight: 0 }}>
-    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12 }}>
+  return <View class="flex-1 min-h-0">
+    <View class="flex-1 min-h-0 px-4 py-3">
       <If when={!wideMasterDetail()}>{renderListColumn()}</If>
       <If when={wideMasterDetail()}>
-        <View style={{ flex: 1, minHeight: 0, flexDirection: "row", gap: 16 }}>
-          <View style={{ width: 360, minHeight: 0, flexShrink: 0 }}>{renderListColumn()}</View>
+        <View class="flex-1 min-h-0 flex-row gap-4">
+          <View class="w-[360px] min-h-0 shrink-0">{renderListColumn()}</View>
           {renderDetailPane()}
         </View>
       </If>
@@ -1058,17 +1012,17 @@ export function Proxies() {
       onClose={() => filterSheetOpen.set(false)}
       title={tr("筛选与排序", "Filter & sort")}
       scrollable
-      footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}>
+      footer={() => <View class="flex-row gap-[10px]">
+        <View class="flex-1">
           <Action testID="filter-reset-btn" full label={tr("重置", "Reset")} disabled={!hasActiveFilterOrSort()} onPress={resetAllFilters} />
         </View>
-        <View style={{ flex: 1 }}>
+        <View class="flex-1">
           <Action testID="filter-done-btn" primary full label={tr("完成", "Done")} disabled={false} onPress={() => filterSheetOpen.set(false)} />
         </View>
       </View>}>
       <If when={filterSheetOpen()}>
         <>
-          <View style={{ gap: 8 }}>
+          <View class="gap-2">
             <Label text={tr("排序方式", "Sort by")} bold size={12} muted />
             <Segmented
               testIDPrefix="nodes-sort"
@@ -1095,21 +1049,16 @@ export function Proxies() {
               onPress={() => nodeFilterLocalOnly.set(!nodeFilterLocalOnly())} />
           </Group>
           <If when={availableProtocols().length > 2}>
-            <View style={{ gap: 8 }}>
+            <View class="gap-2">
               <Label text={tr("协议筛选", "Protocol")} bold size={12} muted />
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <View class="flex-row flex-wrap gap-2">
                 <Each of={availableProtocols()} key={p => p}>{p => {
                   const active = () => filterProtocol() === p();
                   return <PressableRow
                     testID={`filter-proto-${p()}`}
                     onPress={() => { haptic("selection"); filterProtocol.set(p()); }}
-                    style={{
-                      minHeight: 38, paddingHorizontal: 14, borderRadius: RADIUS.pill,
-                      alignItems: "center", justifyContent: "center",
-                      backgroundColor: active() ? colors().selected : colors().bg,
-                      borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                    }}>
-                    <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text }}>
+                    class={`min-h-[38px] px-[14px] rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-bg border-border"}`}>
+                    <Text class={`text-[12.5px] ${active() ? "font-semibold text-accent" : "font-medium text-text"}`}>
                       {p() === "all" ? tr("全部协议", "All") : protocolLabel(p())}
                     </Text>
                   </PressableRow>;
@@ -1189,9 +1138,9 @@ export function Proxies() {
       title={tr("所属策略组", "Policy groups")}
       subtitle={tr("自建节点将通过追加方式加入订阅策略组，更新订阅不会删除。", "Local nodes append safely without breaking subscription refreshes.")}
       scrollable
-      footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={isMutBusy()} onPress={() => assignSheetOpen.set(false)} /></View>
-        <View style={{ flex: 1 }}><Action testID="assign-groups-save" primary full label={tr("保存", "Save")} disabled={isMutBusy()} onPress={() => void saveAssignGroups()} /></View>
+      footer={() => <View class="flex-row gap-[10px]">
+        <View class="flex-1"><Action full label={tr("取消", "Cancel")} disabled={isMutBusy()} onPress={() => assignSheetOpen.set(false)} /></View>
+        <View class="flex-1"><Action testID="assign-groups-save" primary full label={tr("保存", "Save")} disabled={isMutBusy()} onPress={() => void saveAssignGroups()} /></View>
       </View>}>
       <If when={assignSheetOpen()}>
         <Group>
@@ -1262,9 +1211,9 @@ export function Proxies() {
       subtitle={tr("可一次粘贴多行节点链接、Base64 订阅内容或 Clash YAML 片段。", "Paste one or more proxy URIs, Base64 text, or Clash YAML.")}
       scrollable
       error={pasteError()}
-      footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={pasteParsing()} onPress={() => pasteSheetOpen.set(false)} /></View>
-        <View style={{ flex: 1 }}><Action testID="paste-links-parse" primary full label={pasteParsing() ? tr("正在解析…", "Parsing…") : tr("解析预览", "Parse & preview")} disabled={pasteParsing() || !pasteText().trim()} onPress={() => void parseAndOpenPreview(pasteText())} /></View>
+      footer={() => <View class="flex-row gap-[10px]">
+        <View class="flex-1"><Action full label={tr("取消", "Cancel")} disabled={pasteParsing()} onPress={() => pasteSheetOpen.set(false)} /></View>
+        <View class="flex-1"><Action testID="paste-links-parse" primary full label={pasteParsing() ? tr("正在解析…", "Parsing…") : tr("解析预览", "Parse & preview")} disabled={pasteParsing() || !pasteText().trim()} onPress={() => void parseAndOpenPreview(pasteText())} /></View>
       </View>}>
       <If when={pasteSheetOpen()}>
         <Field

@@ -30,6 +30,10 @@ BrandingText " "
 ; NSH's private singleton requests a complete proxy/core shutdown first.
 !macro CloseApp PREFIX
 Function ${PREFIX}CloseApp
+  IfFileExists "$INSTDIR\nsh\assets\gopurr-desktop.exe" 0 legacy_quit
+  ExecWait '"$INSTDIR\nsh\assets\gopurr-desktop.exe" --native-activate --native-quit'
+  Goto check
+  legacy_quit:
   IfFileExists "$INSTDIR\native-build.json" 0 check
   ExecWait '"$INSTDIR\Gopurr.exe" --native-quit'
   check:

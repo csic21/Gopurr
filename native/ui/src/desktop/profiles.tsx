@@ -6,7 +6,7 @@ import { tr } from "../i18n";
 import { nativeCall, pendingImport, pendingProxiesFilter } from "./client";
 import {
   Action, CheckRow, Collapsible, Empty, Feedback, Field, Group, GroupRow, Heading, Icon,
-  IconButton, Label, Modal, QuotaBar, RADIUS, Row, Section, Select, Tabs, Tag, Toggle,
+  IconButton, Label, Modal, QuotaBar, Row, Section, Select, Tabs, Tag, Toggle,
   confirmDialog, elevation, fmtBytes, tint, YamlEditor,
 } from "./ui";
 import { watchDesktopDraft } from "./drafts";
@@ -121,9 +121,9 @@ export function ProfilesPage(p: PageProps) {
 
   const compact = () => windowSize().height < 660;
   const narrow = () => windowSize().width < 960;
-  const padX = () => compact() || narrow() ? 16 : 24;
-  const padY = () => compact() ? 12 : 20;
-  const gap = () => compact() ? 12 : 16;
+  const padXClass = () => compact() || narrow() ? "px-4" : "px-6";
+  const padYClass = () => compact() ? "py-3" : "py-5";
+  const gapClass = () => compact() ? "gap-3" : "gap-4";
   const dark = () => colorScheme() === "dark";
 
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -540,11 +540,11 @@ export function ProfilesPage(p: PageProps) {
     return <PressableRow
       testID={`overlay-pill-${item.id}`}
       onPress={() => openOverlayJump(item)}
-      style={{ height: 22, paddingHorizontal: 8, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: tint(colors().accent, dark() ? "18" : "10"), borderWidth: 1, borderColor: tint(colors().accent, dark() ? "30" : "22") }}
+      class="h-[22px] px-2 rounded-[6px] flex-row items-center gap-1 border focus-visible:outline-2 focus-visible:outline-accent"
+      style={{ backgroundColor: tint(colors().accent, dark() ? "18" : "10"), borderColor: tint(colors().accent, dark() ? "30" : "22") }}
       hoverStyle={{ backgroundColor: tint(colors().accent, dark() ? "26" : "1c") }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
     >
-      <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors().accent, numberOfLines: 1 }}>{parts.join(" · ")}</Text>
+      <Text class="text-[10.5px] font-semibold text-accent line-clamp-1">{parts.join(" · ")}</Text>
     </PressableRow>;
   };
 
@@ -566,14 +566,14 @@ export function ProfilesPage(p: PageProps) {
     const pct = Math.min(100, Math.round(ratio * 100));
     const expiry = fmtExpiryCountdown(item.info.expire);
     const tone: "accent" | "warn" | "danger" = ratio >= 0.98 || expiry?.expired ? "danger" : ratio >= 0.85 || expiry?.soon ? "warn" : "accent";
-    return <View style={{ gap: 5 }}>
+    return <View class="gap-[5px]">
       <QuotaBar testID={`quota-bar-${item.id}`} ratio={ratio} tone={tone} label={tr("流量使用率", "Traffic quota")} />
       <Row justify="space-between" gap={8}>
-        <Text style={{ fontSize: 11, color: tone === "danger" ? colors().danger : colors().muted, fontVariant: "tabular-nums", numberOfLines: 1 }}>
+        <Text class={`text-[11px] tabular-nums line-clamp-1 ${tone === "danger" ? "text-danger" : "text-muted"}`}>
           {`${fmtBytes(used)} / ${fmtBytes(total)} (${pct}%)`}
         </Text>
         <If when={!!expiry}>
-          <Text style={{ fontSize: 11, color: expiry?.expired ? colors().danger : expiry?.soon ? colors().warn : colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>
+          <Text class={`text-[11px] tabular-nums line-clamp-1 ${expiry?.expired ? "text-danger" : expiry?.soon ? "text-warn" : "text-faint"}`}>
             {expiry?.text ?? ""}
           </Text>
         </If>
@@ -585,9 +585,9 @@ export function ProfilesPage(p: PageProps) {
     const errText = cardErrors()[item.id] || item.lastError || "";
     if (!errText) return null;
     const expanded = !!expandedCardErrors()[item.id];
-    return <View testID={`profile-error-${item.id}`} style={{ paddingHorizontal: 11, paddingVertical: 8, borderRadius: 8, backgroundColor: tint(colors().danger, "10"), borderWidth: 1, borderColor: tint(colors().danger, "28"), gap: 6 }}>
+    return <View testID={`profile-error-${item.id}`} class="px-[11px] py-2 rounded-[8px] border gap-[6px]" style={{ backgroundColor: tint(colors().danger, "10"), borderColor: tint(colors().danger, "28") }}>
       <Row justify="space-between" gap={8}>
-        <Text style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: colors().danger, numberOfLines: expanded ? 6 : 1, textOverflow: "ellipsis" }}>{errText}</Text>
+        <Text class={`flex-1 min-w-0 text-[11.5px] text-danger ${expanded ? "line-clamp-6" : "truncate"}`}>{errText}</Text>
         <Row gap={4} style={{ flexShrink: 0 }}>
           <Action size="small" quiet label={tr("重试", "Retry")} disabled={!!p.busy()} onPress={() => void updateSingleProfile(item, false)} />
           <If when={item.kind === "url"}>
@@ -600,7 +600,7 @@ export function ProfilesPage(p: PageProps) {
   };
 
   const iconTile = (icon: string, size: number, active = false) => (
-    <View style={{ width: size, height: size, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: active ? tint(colors().accent, dark() ? "18" : "12") : (dark() ? tint(colors().text, "08") : colors().hover), borderWidth: active ? 0 : 1, borderColor: colors().border, flexShrink: 0 }}>
+    <View class={`${size > 28 ? "w-[32px] h-[32px]" : "w-[30px] h-[30px]"} rounded-[9px] items-center justify-center shrink-0 ${active ? "" : (dark() ? "border border-border" : "bg-hover border border-border")}`} style={active ? { backgroundColor: tint(colors().accent, dark() ? "18" : "12") } : dark() ? { backgroundColor: tint(colors().text, "08") } : undefined}>
       <Icon name={icon} size={size > 28 ? 16 : 15} color={active ? colors().accent : colors().muted} />
     </View>
   );
@@ -629,27 +629,27 @@ export function ProfilesPage(p: PageProps) {
     </Row>}
   />;
 
-  const currentCard = (item: any) => <View style={{ borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: tint(colors().accent, dark() ? "45" : "4d"), boxShadow: elevation("surface"), overflow: "hidden", flexDirection: "row" }}>
-    <View style={{ width: 3.5, backgroundColor: colors().accent }} />
-    <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 18, paddingVertical: 15, gap: 10 }}>
+  const currentCard = (item: any) => <View class="rounded-2xl bg-surface border overflow-hidden flex-row" style={{ borderColor: tint(colors().accent, dark() ? "45" : "4d"), boxShadow: elevation("surface") }}>
+    <View class="w-[3.5px] bg-accent" />
+    <View class="flex-1 min-w-0 px-[18px] py-[15px] gap-[10px]">
       <Row gap={12} style={{ minWidth: 0 }}>
         {iconTile(profileIcon(item), 32, true)}
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View class="flex-1 min-w-0 gap-[3px]">
           <Row gap={7} style={{ minWidth: 0 }}>
-            <Text style={{ fontSize: 16, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={item.name} />}>{item.name}</Text>
+            <Text class="text-[16px] font-semibold tracking-[-0.2px] text-text truncate shrink min-w-0" tooltip={<TooltipBubble text={item.name} />}>{item.name}</Text>
             <Tag text={tr("使用中", "Active")} tone="accent" />
             {overlayPill(item)}
           </Row>
-          <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={metaLine(item)} />}>{metaLine(item)}</Text>
+          <Text class="text-[11.5px] text-muted truncate" tooltip={<TooltipBubble text={metaLine(item)} />}>{metaLine(item)}</Text>
         </View>
         {rowActions(item)}
       </Row>
-      <If when={item.kind === "url" && !!item.info?.total}><View style={{ paddingLeft: 44 }}>{quotaSection(item)}</View></If>
-      <If when={!!(cardErrors()[item.id] || item.lastError)}><View style={{ paddingLeft: 44 }}>{cardErrorBox(item)}</View></If>
+      <If when={item.kind === "url" && !!item.info?.total}><View class="pl-[44px]">{quotaSection(item)}</View></If>
+      <If when={!!(cardErrors()[item.id] || item.lastError)}><View class="pl-[44px]">{cardErrorBox(item)}</View></If>
     </View>
   </View>;
 
-  const emptyState = () => <View style={{ flex: 1, minHeight: 240, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface") }}>
+  const emptyState = () => <View class="flex-1 min-h-[240px] rounded-2xl bg-surface border border-border" style={{ boxShadow: elevation("surface") }}>
     <Empty
       icon="subs"
       title={tr("添加第一个订阅或自建节点", "Add your first profile or VPS nodes")}
@@ -689,55 +689,55 @@ export function ProfilesPage(p: PageProps) {
     return true;
   };
 
-  return <View testID="desktop-profiles" style={{ flex: 1 }}>
+  return <View testID="desktop-profiles" class="flex-1">
     <If when={!rows().length}>
-      <View style={{ flex: 1, paddingHorizontal: padX(), paddingTop: padY(), paddingBottom: padY(), gap: gap() }}>
+      <View class={`flex-1 ${padXClass()} ${padYClass()} ${gapClass()}`}>
         {heading()}
         {emptyState()}
       </View>
     </If>
 
     <If when={!!rows().length}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: padX(), paddingTop: padY(), paddingBottom: padY(), gap: gap() }}>
+      <Scroll class="flex-1" contentClass={`${padXClass()} ${padYClass()} ${gapClass()}`}>
         {heading()}
 
         <If when={!!queuedDeepLink()}>
-          <Row justify="space-between" gap={10} style={{ paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: tint(colors().accent, "12"), borderWidth: 1, borderColor: tint(colors().accent, "2c") }}>
+          <View class="flex-row items-center justify-between gap-[10px] px-[13px] py-[9px] rounded-[10px] border" style={{ backgroundColor: tint(colors().accent, "12"), borderColor: tint(colors().accent, "2c") }}>
             <Label text={tr(`收到外部导入链接：${queuedDeepLink()?.url ?? ""}`, `Queued import link: ${queuedDeepLink()?.url ?? ""}`)} size={12} lines={1} />
             <Row gap={6} style={{ flexShrink: 0 }}>
               <Action size="small" label={tr("打开导入", "Open import")} onPress={() => { const q = queuedDeepLink(); queuedDeepLink.set(null); if (q) openAdd(q); }} />
               <Action size="small" quiet label={tr("忽略", "Dismiss")} onPress={() => queuedDeepLink.set(null)} />
             </Row>
-          </Row>
+          </View>
         </If>
 
         <If when={!!activeRows().length}>
-          <View style={{ gap: 8 }}>
+          <View class="gap-2">
             <Section title={tr("当前配置", "Current profile")} />
             <Each of={activeRows()} key={(item: any) => item.id}>{(item) => <View>{currentCard(item())}</View>}</Each>
           </View>
         </If>
 
         <If when={!!otherRows().length}>
-          <View style={{ gap: 8 }}>
+          <View class="gap-2">
             <Section title={tr("其他配置", "Other profiles")} />
             <Group>
-              <Each of={otherRows()} key={(item: any) => item.id}>{(item) => <View style={{ backgroundColor: colors().surface, paddingHorizontal: 18, paddingVertical: 12, gap: 8 }} hoverStyle={{ backgroundColor: colors().hover }}>
+              <Each of={otherRows()} key={(item: any) => item.id}>{(item) => <View class="bg-surface hover:bg-hover px-[18px] py-3 gap-2">
                 <Row gap={12} style={{ minWidth: 0 }}>
                   {iconTile(profileIcon(item()), 30)}
-                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View class="flex-1 min-w-0 gap-[3px]">
                     <Row gap={7} style={{ minWidth: 0 }}>
-                      <Text style={{ fontSize: 13.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
+                      <Text class="text-[13.5px] font-medium text-text truncate shrink min-w-0" tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
                       <If when={item().kind === "aggregate"}><Tag text={tr("聚合", "Aggregate")} tone="muted" /></If>
                       <If when={!!item().isPureLocal}><Tag text={tr("纯本地", "Local")} tone="muted" /></If>
                       {overlayPill(item())}
                     </Row>
-                    <Text style={{ fontSize: 11.5, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={metaLine(item())} />}>{metaLine(item())}</Text>
+                    <Text class="text-[11.5px] text-faint truncate" tooltip={<TooltipBubble text={metaLine(item())} />}>{metaLine(item())}</Text>
                   </View>
                   {rowActions(item())}
                 </Row>
-                <If when={item().kind === "url" && !!item().info?.total}><View style={{ paddingLeft: 42 }}>{quotaSection(item())}</View></If>
-                <If when={!!(cardErrors()[item().id] || item().lastError)}><View style={{ paddingLeft: 42 }}>{cardErrorBox(item())}</View></If>
+                <If when={item().kind === "url" && !!item().info?.total}><View class="pl-[42px]">{quotaSection(item())}</View></If>
+                <If when={!!(cardErrors()[item().id] || item().lastError)}><View class="pl-[42px]">{cardErrorBox(item())}</View></If>
               </View>}</Each>
             </Group>
           </View>
@@ -803,7 +803,7 @@ export function ProfilesPage(p: PageProps) {
       {/* Node URIs preview + destination choice */}
       <If when={detectedKind() === "nodes" && parsedImportNodes().length > 0}>
         <If when={!!activeProfile()}>
-          <View style={{ gap: 6 }}>
+          <View class="gap-[6px]">
             <Label text={tr("导入目标", "Destination")} muted size={12} weight={600} />
             <Tabs
               testIDPrefix="import-nodes-dest"
@@ -820,13 +820,13 @@ export function ProfilesPage(p: PageProps) {
           </View>
         </If>
 
-        <View style={{ height: Math.min(150, parsedImportNodes().length * 52), borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
+        <View class="rounded-[10px] border border-border bg-surface overflow-hidden" style={{ height: Math.min(150, parsedImportNodes().length * 52) }}>
           <List
             each={parsedImportNodes()}
             keyExtractor={(node: any, idx: number) => `${idx}-${node.name ?? ""}-${node.server ?? ""}`}
             estimatedItemSize={52}
-            style={{ flex: 1 }}
-            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+            class="flex-1"
+            separator={<View class="h-[1px] bg-grid" />}
           >
             {(node, idx) => <CheckRow
               checked={parseSelected().has(idx())}
@@ -862,7 +862,7 @@ export function ProfilesPage(p: PageProps) {
           onToggle={() => importFetchOptsOpen.set(!importFetchOptsOpen())}
         >
           <Row justify="space-between">
-            <View style={{ flex: 1, gap: 2 }}>
+            <View class="flex-1 gap-[2px]">
               <Label text={tr("通过当前代理下载", "Download through proxy")} weight={500} size={12.5} />
               <Label text={tr("首次拉取与后续更新均通过本地代理发送请求", "Used on both initial download and future refreshes")} faint size={11} />
             </View>
@@ -877,7 +877,7 @@ export function ProfilesPage(p: PageProps) {
 
       <If when={detectedKind() !== "nodes" || importDest() === "local"}>
         <Row justify="space-between">
-          <View style={{ flex: 1, gap: 2 }}>
+          <View class="flex-1 gap-[2px]">
             <Label text={tr("导入后立即启用", "Activate immediately after import")} weight={500} size={12.5} />
             <Label text={rows().length === 0 ? tr("首个配置默认立即启用", "First profile activates automatically by default") : tr("保持当前活跃配置不变，稍后手动切换", "Keep your current active profile unchanged until you switch")} faint size={11} />
           </View>
@@ -920,16 +920,16 @@ export function ProfilesPage(p: PageProps) {
       {/* Clear Auto-Update Selector + UseProxy + User-Agent for URL profiles */}
       <If when={draft().kind === "url"}>
         <Row gap={12} style={{ alignItems: "flex-end" }}>
-          <View style={{ flex: 1, gap: 6 }}>
+          <View class="flex-1 gap-[6px]">
             <Label text={tr("自动更新", "Auto-update")} muted size={12} weight={600} />
             <Select testID="profile-auto-update" label={tr("自动更新", "Auto-update")} value={autoUpdatePreset()} onChange={setAutoUpdatePreset} items={autoUpdateItems()} />
           </View>
           <If when={autoUpdatePreset() === "custom"}>
-            <View style={{ width: 100 }}>
+            <View class="w-[100px]">
               <Field label={tr("小时", "Hours")} value={customHours()} onChange={(v) => { customHours.set(v); changeDraft("updateHours", Math.max(1, Number(v) || 1)); }} placeholder="12" />
             </View>
           </If>
-          <View style={{ height: 32, justifyContent: "center" }}>
+          <View class="h-8 justify-center">
             <Toggle label={tr("通过代理下载", "Use proxy")} checked={!!draft().useProxy} onChange={(v) => changeDraft("useProxy", v)} />
           </View>
         </Row>
@@ -937,7 +937,7 @@ export function ProfilesPage(p: PageProps) {
       </If>
 
       {/* Overlay Summary Card */}
-      <View style={{ padding: 13, borderRadius: 12, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 9 }}>
+      <View class="p-[13px] rounded-[12px] border border-border gap-[9px]" style={{ backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80") }}>
         <Row justify="space-between" gap={8}>
           <Label text={tr("本地叠加层摘要", "Local overlay summary")} weight={600} size={12.5} />
           <Row gap={6}>
@@ -962,7 +962,7 @@ export function ProfilesPage(p: PageProps) {
 
       {/* On-demand preview of exactly what Export downloads (hidden by default) */}
       <If when={showConfigYaml()}>
-        <View style={{ gap: 6 }}>
+        <View class="gap-[6px]">
           <Label text={tr("导出文件预览（含本地节点与修改，只读）", "Export preview (with local nodes & edits, read-only)")} muted size={12} weight={600} />
           <YamlEditor readonly height={150} value={exportPreviewYaml()} onChange={() => {}} accessibilityLabel={tr("导出文件预览","Export preview")} />
         </View>
@@ -992,16 +992,16 @@ export function ProfilesPage(p: PageProps) {
       <Field testID="aggregate-name" label={tr("名称", "Name")} value={name()} onChange={(v) => name.set(v)} placeholder={tr("例如：全节点精选", "For example: Combined Nodes")} />
 
       {/* Section 1: Sources & Priority Order */}
-      <View style={{ gap: 6 }}>
+      <View class="gap-[6px]">
         <Label text={tr("1. 来源与优先级顺序（仅使用本地缓存）", "1. Sources & priority order (local cache only)")} muted size={12} weight={600} />
         <Group>
           <Each of={sourceOrder().map((id) => nonAggregateRows().find((r: any) => r.id === id)).filter(Boolean)} key={(item: any) => item.id}>{(item, idx) => <GroupRow gap={8} style={{ paddingHorizontal: 12, paddingVertical: 8, minHeight: 48 }}>
             <Toggle testID={`agg-source-${item().id}`} showLabel={false} label={item().name} checked={!!sources()[item().id]} onChange={(v) => sources.set({ ...sources(), [item().id]: v })} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
-              <If when={item().nodeCount > 0}><Text style={{ fontSize: 10.5, color: colors().faint }}>{tr(`${item().nodeCount} 节点`, `${item().nodeCount} proxies`)}</Text></If>
+            <View class="flex-1 min-w-0">
+              <Text class="text-[12.5px] font-medium text-text truncate" tooltip={<TooltipBubble text={item().name} />}>{item().name}</Text>
+              <If when={item().nodeCount > 0}><Text class="text-[10.5px] text-faint">{tr(`${item().nodeCount} 节点`, `${item().nodeCount} proxies`)}</Text></If>
             </View>
-            <View style={{ width: 132, flexShrink: 0 }}>
+            <View class="w-[132px] shrink-0">
               <Field value={prefixes()[item().id] ?? ""} placeholder={tr("前缀（可选）", "Prefix")} onChange={(v) => prefixes.set({ ...prefixes(), [item().id]: v })} />
             </View>
             <Row gap={2} style={{ flexShrink: 0 }}>
@@ -1013,26 +1013,26 @@ export function ProfilesPage(p: PageProps) {
       </View>
 
       {/* Section 2: Filters, Quick Chips & Dedupe */}
-      <View style={{ gap: 8 }}>
+      <View class="gap-2">
         <Label text={tr("2. 筛选与去重", "2. Filter & deduplicate")} muted size={12} weight={600} />
         <Row gap={6} wrap>
           <Each of={REGION_PRESETS}>{(chip) => <Action size="small" label={tr(chip().labelZh, chip().labelEn)} onPress={() => toggleRegionChip(chip().token)} />}</Each>
           <Action size="small" label={tr("排除信息节点", "Exclude info nodes")} onPress={toggleExcludeInfoChip} />
         </Row>
         <Row gap={10}>
-          <View style={{ flex: 1 }}><Field testID="aggregate-include" label={tr("包含（正则表达式）", "Include (regex)")} value={include()} onChange={(v) => include.set(v)} placeholder="香港|日本|SG" /></View>
-          <View style={{ flex: 1 }}><Field testID="aggregate-exclude" label={tr("排除（正则表达式）", "Exclude (regex)")} value={exclude()} onChange={(v) => exclude.set(v)} placeholder="过期|流量" /></View>
+          <View class="flex-1"><Field testID="aggregate-include" label={tr("包含（正则表达式）", "Include (regex)")} value={include()} onChange={(v) => include.set(v)} placeholder="香港|日本|SG" /></View>
+          <View class="flex-1"><Field testID="aggregate-exclude" label={tr("排除（正则表达式）", "Exclude (regex)")} value={exclude()} onChange={(v) => exclude.set(v)} placeholder="过期|流量" /></View>
         </Row>
         <Toggle label={tr("合并重复节点（按服务器/端口/协议去重）", "Deduplicate identical proxies")} checked={dedupe()} onChange={(v) => dedupe.set(v)} />
       </View>
 
       {/* Section 3: Lightweight Live Preview (includeYaml: false) */}
-      <View testID="aggregate-preview-panel" style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 8 }}>
+      <View testID="aggregate-preview-panel" class="p-3 rounded-[10px] border border-border gap-2" style={{ backgroundColor: dark() ? tint(colors().text, "04") : tint(colors().bg, "80") }}>
         <Row justify="space-between" gap={8}>
           <Label text={tr("3. 实时结果预览", "3. Live result preview")} weight={600} size={12} />
           <If when={aggPreviewLoading()}><Label text={tr("计算中…", "Calculating…")} faint size={11} /></If>
           <If when={!aggPreviewLoading() && !!aggPreview()}>
-            <Text testID="aggregate-preview-stats" style={{ fontSize: 11.5, fontWeight: "600", fontVariant: "tabular-nums", color: colors().accent }}>
+            <Text testID="aggregate-preview-stats" class="text-[11.5px] font-semibold tabular-nums text-accent">
               {tr(
                 `原始 ${aggPreview()!.stats.input} → 筛选 ${aggPreview()!.stats.matched} → 去重保留 ${aggPreview()!.stats.output}`,
                 `Input ${aggPreview()!.stats.input} → Matched ${aggPreview()!.stats.matched} → Kept ${aggPreview()!.stats.output}`,
@@ -1045,14 +1045,14 @@ export function ProfilesPage(p: PageProps) {
           <Label text={tr("勾选至少一个来源即可实时预览合并结果。", "Select at least one source to preview matched nodes live.")} faint size={11.5} />
         </If>
         <If when={!!aggPreview() && aggPreview()!.names.length > 0}>
-          <View style={{ height: Math.min(116, aggPreview()!.names.length * 22 + 12), borderRadius: 8, borderWidth: 1, borderColor: colors().grid, backgroundColor: colors().surface, overflow: "hidden" }}>
+          <View class="rounded-[8px] border border-grid bg-surface overflow-hidden" style={{ height: Math.min(116, aggPreview()!.names.length * 22 + 12) }}>
             <List
               each={aggPreview()!.names}
               keyExtractor={(n: string, idx: number) => `${idx}-${n}`}
               estimatedItemSize={22}
-              style={{ flex: 1 }}
+              class="flex-1"
             >
-              {(n) => <View style={{ paddingHorizontal: 10, minHeight: 22, justifyContent: "center" }}><Label text={n()} size={11.5} lines={1} tooltip={n()} /></View>}
+              {(n) => <View class="px-[10px] min-h-[22px] justify-center"><Label text={n()} size={11.5} lines={1} tooltip={n()} /></View>}
             </List>
           </View>
           <If when={aggPreview()!.truncated}><Label text={tr("仅展示前 200 条预览…", "Showing first 200 preview items…")} faint size={11} /></If>

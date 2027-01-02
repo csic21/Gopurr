@@ -1,6 +1,5 @@
 import { cleanup, colorScheme, createAnimatedValue, effect, host, Image, reduceMotion, setColorScheme, Storage, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { colors } from "./theme";
 import { setAppLanguage, tr } from "./i18n";
 import {
   error, message, navigate, page, popSubpage, refresh, startMobileStore, subpage,
@@ -27,20 +26,10 @@ const nav: { id: "overview" | "proxies" | "profiles" | "settings"; zh: string; e
 ];
 
 function Navigation() {
-  return <View role="navigation" style={{
-    width: compact() ? "100%" : 184,
-    flexDirection: compact() ? "row" : "column",
-    paddingHorizontal: compact() ? 8 : 10,
-    paddingVertical: compact() ? 6 : 10,
-    gap: 4,
-    backgroundColor: colors().side,
-    borderColor: colors().border,
-    borderRightWidth: compact() ? 0 : 1,
-    borderTopWidth: compact() ? 1 : 0,
-  }}>
+  return <View role="navigation" class={`gap-1 bg-side border-border ${compact() ? "w-full flex-row px-2 py-[6px] border-t border-r-0" : "w-[184px] flex-col p-[10px] border-r border-t-0"}`}>
     <If when={!compact()}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 20 }}>
-        <Image src={logo} style={{ width: 30, height: 30, objectFit: "contain" }} />
+      <View class="flex-row items-center gap-[10px] px-[10px] pt-[6px] pb-5">
+        <Image src={logo} class="w-[30px] h-[30px] object-contain" />
         <Label text="Gopurr" size={16} bold />
       </View>
     </If>
@@ -50,31 +39,17 @@ function Navigation() {
         testID={`nav-${item().id}`}
         selected={active()}
         onPress={() => { if (page() !== item().id) haptic("selection"); navigate(item().id); }}
-        style={{
-          flex: compact() ? 1 : undefined,
-          minHeight: compact() ? 52 : 48,
-          flexDirection: compact() ? "column" : "row",
-          alignItems: "center",
-          justifyContent: compact() ? "center" : "flex-start",
-          gap: compact() ? 3 : 10,
-          paddingHorizontal: compact() ? 4 : 12,
-          borderRadius: 10,
-          backgroundColor: active() ? colors().selected : colors().side,
-          transitionProperty: "background-color",
-          transitionDuration: reduceMotion() ? 0 : 140,
-        }}
-        hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}
-        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-        activeStyle={{ opacity: 0.72 }}>
+        class={`items-center rounded-[10px] transition-[background-color] focus-visible:outline-2 focus-visible:outline-accent active:opacity-[0.72] ${compact() ? "flex-1 min-h-[52px] flex-col justify-center gap-[3px] px-1" : "min-h-[48px] flex-row justify-start gap-[10px] px-3"} ${active() ? "bg-selected" : "bg-side hover:bg-hover"}`}
+        style={{ transitionDuration: reduceMotion() ? 0 : 140 }}>
         <Icon name={item().icon} selected={active()} size={20} />
-        <Text style={{ color: active() ? colors().accent : colors().muted, fontSize: compact() ? 11 : 13.5, fontWeight: active() ? "600" : "500", numberOfLines: 1 }}>{tr(item().zh, item().en)}</Text>
+        <Text class={`line-clamp-1 ${active() ? "text-accent font-semibold" : "text-muted font-medium"} ${compact() ? "text-[11px]" : "text-[13.5px]"}`}>{tr(item().zh, item().en)}</Text>
       </PressableRow>;
     }}</Each>
   </View>;
 }
 
 function MobilePageStack() {
-  return <View style={{ flex: 1, minHeight: 0 }}>
+  return <View class="flex-1 min-h-0">
     <If when={!subpage() && page() === "overview"}><Overview /></If>
     <If when={!subpage() && page() === "profiles"}><Profiles /></If>
     <If when={!subpage() && page() === "proxies"}><Proxies /></If>
@@ -136,34 +111,31 @@ export function GopurrApp(props: { preview?: boolean } = {}) {
     return false;
   }));
 
-  return <View style={{
-    flex: 1,
-    backgroundColor: colors().bg,
+  return <View class={`flex-1 bg-bg ${compact() ? "flex-col" : "flex-row"}`} style={{
     paddingTop: "env(safe-area-inset-top)",
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",
     paddingBottom: "env(safe-area-inset-bottom)",
-    flexDirection: compact() ? "column" : "row",
   }}>
     <If when={!compact()}><Navigation /></If>
-    <View style={{ flex: 1, minHeight: 0 }}>
+    <View class="flex-1 min-h-0">
       <If when={!!props.preview}>
-        <View style={{ paddingHorizontal: 16, paddingVertical: 6, backgroundColor: colors().selected }}>
-          <Text style={{ fontSize: 11, color: colors().accent }}>{tr("界面预览 · 演示数据，不连接真实代理", "UI preview · Fixture data, no live proxy")}</Text>
+        <View class="px-4 py-[6px] bg-selected">
+          <Text class="text-[11px] text-accent">{tr("界面预览 · 演示数据，不连接真实代理", "UI preview · Fixture data, no live proxy")}</Text>
         </View>
       </If>
       <If when={!!error()}>
-        <View testID="error-banner" role="alert" style={{ margin: 16, marginBottom: 0 }}>
+        <View testID="error-banner" role="alert" class="m-4 mb-0">
           <Notice
             text={error()}
             tone="danger"
-            action={() => <View style={{ flexDirection: "row", gap: 4 }}>
+            action={() => <View class="flex-row gap-1">
               <Action size="compact" quiet label={tr("重试", "Retry")} disabled={false} onPress={() => void refresh()} />
               <Action size="compact" quiet label={tr("关闭", "Dismiss")} disabled={false} onPress={() => error.set("")} />
             </View>} />
         </View>
       </If>
-      <View style={{ flex: 1, minHeight: 0, opacity: pageProgress, transform: [{ translateY: pageProgress.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }) }] }}>
+      <View class="flex-1 min-h-0" style={{ opacity: pageProgress, transform: [{ translateY: pageProgress.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }) }] }}>
         <If when={colorScheme() === "light"}><MobilePageStack /></If>
         <If when={colorScheme() === "dark"}><MobilePageStack /></If>
       </View>

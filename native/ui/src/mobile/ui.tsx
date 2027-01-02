@@ -2,7 +2,7 @@ import { colorScheme, computed, effect, Overlay, reduceMotion, Scroll, signal, T
 import type { BoxShadowLayer, ImageAsset, JSX, KeyboardType, StyleProp, ViewStyle } from "nsh";
 import { Button, Checkbox, Dialog, Input, Sheet, Toast, ToastStack } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
-import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, liftedBorder, liftedSurface, liftedSurfaceHover, primaryShadow, scrimColor, toastChrome, toneColor, type Tone } from "../ui/foundation";
+import { accentFill, bytes as foundationBytes, cardBorder, tint, confirmDialog as foundationConfirmDialog, elevation as foundationElevation, formatRateParts, groupTypeLabel, primaryShadow, scrimColor, toastChrome, toneColor, type Tone } from "../ui/foundation";
 import { MarkdownText, Meter, PressableRow, SharedEmpty, SharedIcon, SharedNotice, SharedProgress, SharedSearchField, SharedSegmented, SharedStatusDot, SharedSwitch, SharedTag, SharedYamlEditor, TextInput } from "../ui/primitives";
 import { delayTone, fmtExpiryCountdown, fmtRelativeTime, hasQuotaInfo, quotaPercent } from "../shared/proxy-common";
 
@@ -52,16 +52,16 @@ export function Icon(props: { source?: ImageAsset; name?: MobileIconName; select
 
 export function Label(props: { text: string; muted?: boolean; faint?: boolean; size?: number; bold?: boolean; weight?: number | `${number}`; color?: string; mono?: boolean; lines?: number; tabular?: boolean }) {
   const size = props.size ?? 13;
-  return <Text style={{
-    color: props.color ?? (props.faint ? colors().faint : props.muted ? colors().muted : colors().text),
-    fontSize: size,
-    fontWeight: props.weight ?? (props.bold ? "600" : "400"),
-    lineHeight: Math.round(size * 1.42),
-    fontFamily: props.mono ? "monospace" : undefined,
-    numberOfLines: props.lines,
-    textOverflow: props.lines === 1 ? "ellipsis" : undefined,
-    fontVariant: props.tabular ? "tabular-nums" : undefined,
-  }}>{props.text}</Text>;
+  const toneClass = props.color ? "" : (props.faint ? " text-faint" : props.muted ? " text-muted" : " text-text");
+  return <Text
+    class={`${props.mono ? "font-mono" : ""}${props.tabular ? " tabular-nums" : ""}${props.lines === 1 ? " truncate" : ""}${toneClass}`}
+    style={{
+      color: props.color,
+      fontSize: size,
+      fontWeight: props.weight ?? (props.bold ? "600" : "400"),
+      lineHeight: Math.round(size * 1.42),
+      numberOfLines: props.lines !== 1 ? props.lines : undefined,
+    }}>{props.text}</Text>;
 }
 
 export function StatusDot(props: { on?: boolean; tone?: Tone; size?: number }) {
@@ -72,16 +72,14 @@ export function StatusPill(props: { label: string; tone?: Tone; testID?: string 
   const dark = () => colorScheme() === "dark";
   const tone = () => props.tone ?? "muted";
   const fg = () => tone() === "muted" ? colors().muted : toneColor(tone());
-  return <View testID={props.testID} style={{
-    flexDirection: "row", alignItems: "center", gap: 6, height: 26, paddingHorizontal: 10,
-    borderRadius: RADIUS.pill,
-    backgroundColor: tone() === "muted" ? colors().hover : tint(fg(), dark() ? "1a" : "12"),
-    borderWidth: 1,
-    borderColor: tone() === "muted" ? colors().border : tint(fg(), dark() ? "30" : "24"),
-    flexShrink: 0,
-  }}>
+  return <View testID={props.testID}
+    class={`flex-row items-center gap-[6px] h-[26px] px-[10px] rounded-full border shrink-0 ${tone() === "muted" ? "bg-hover border-border" : ""}`}
+    style={tone() === "muted" ? undefined : {
+      backgroundColor: tint(fg(), dark() ? "1a" : "12"),
+      borderColor: tint(fg(), dark() ? "30" : "24"),
+    }}>
     <StatusDot tone={tone()} size={6} />
-    <Text style={{ fontSize: 11.5, fontWeight: "600", color: tone() === "muted" ? colors().text : fg(), numberOfLines: 1 }}>{props.label}</Text>
+    <Text class={`text-[11.5px] font-semibold line-clamp-1 ${tone() === "muted" ? "text-text" : ""}`} style={tone() === "muted" ? undefined : { color: fg() }}>{props.label}</Text>
   </View>;
 }
 
@@ -117,7 +115,10 @@ export function MobileCheckbox(props: {
   disabled?: boolean;
   testID?: string;
 }) {
-  const fill = () => accentFill();
+  const dark = () => colorScheme() === "dark";
+  const indicatorClass = () => props.checked
+    ? (dark() ? "bg-primary-dark border-primary-dark" : "bg-accent border-accent")
+    : "bg-bg border-border";
   return <Checkbox
     testID={props.testID}
     checked={props.checked}
@@ -125,15 +126,9 @@ export function MobileCheckbox(props: {
     accessibilityLabel={props.label}
     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
     onChange={({ checked }) => { haptic("selection"); props.onChange(checked); }}
-    style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24, opacity: props.disabled ? 0.45 : 1 }}
-    indicatorStyle={{
-      width: 22, height: 22, borderRadius: 6,
-      alignItems: "center", justifyContent: "center",
-      backgroundColor: props.checked ? fill().bg : colors().bg,
-      borderWidth: 1.5,
-      borderColor: props.checked ? fill().bg : colors().border,
-    }}
-    indicator={props.checked ? <Icon name="check" size={14} color={fill().fg} /> : undefined}>
+    class="flex-row items-center gap-2 min-h-[24px] disabled:opacity-[0.45]"
+    indicatorClass={`w-[22px] h-[22px] rounded-[6px] items-center justify-center border-[1.5px] ${indicatorClass()}`}
+    indicator={props.checked ? <Icon name="check" size={14} color={accentFill().fg} /> : undefined}>
     <If when={!!props.label}><Label text={props.label ?? ""} size={13} /></If>
   </Checkbox>;
 }
@@ -157,37 +152,39 @@ export function Action(props: {
   const filled = () => !!props.primary;
   const plain = () => !filled() && !!props.quiet;
   const dark = () => colorScheme() === "dark";
-  const fill = () => accentFill();
-  const fg = () => filled() ? fill().fg : props.danger ? colors().danger : colors().text;
-  const minHeight = props.size === "large" ? 50 : props.size === "compact" ? 40 : 48;
+  const fg = () => filled() ? accentFill().fg : props.danger ? colors().danger : colors().text;
+  const sizeClass = props.size === "large"
+    ? "min-h-[50px] py-2 "
+    : props.size === "compact"
+      ? "min-h-[40px] py-[6px] "
+      : "min-h-[48px] py-2 ";
+  const padXClass = () => plain() ? "px-[10px]" : props.size === "large" ? "px-[18px]" : "px-[14px]";
+  const surfaceClass = () => {
+    if (filled()) {
+      return dark()
+        ? "border-0 bg-primary-dark hover:bg-primary-dark-hover active:bg-primary-dark-pressed active:opacity-100 disabled:opacity-[0.55]"
+        : "border-0 bg-accent hover:bg-accent-hover active:bg-accent-pressed active:opacity-100 disabled:opacity-[0.55]";
+    }
+    if (plain()) {
+      return "border-0 bg-transparent hover:bg-hover active:bg-selected active:opacity-[0.88] disabled:opacity-[0.42] transition-opacity";
+    }
+    return `border ${dark() ? "border-lifted-border" : "border-card-border"} bg-lifted-surface hover:bg-lifted-surface-hover active:bg-selected active:opacity-[0.88] disabled:opacity-[0.42] transition-[background-color,opacity]`;
+  };
+  const labelColorClass = () => filled() ? (dark() ? "text-primary-dark-foreground" : "text-accent-foreground") : (props.danger ? "text-danger" : "text-text");
   const hitSlop = props.size === "compact" ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined;
   return <Button
     testID={props.testID}
     onPress={props.onPress}
     disabled={props.disabled ?? mutationBusy()}
     hitSlop={hitSlop}
+    class={`items-center justify-center rounded-[10px] focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 ${sizeClass}${padXClass()} ${props.full ? "w-full " : ""}${surfaceClass()}${filled() ? " transition-[background-color,opacity]" : ""}`}
     style={{
-      minHeight,
-      width: props.full ? "100%" : undefined,
-      paddingHorizontal: plain() ? 10 : props.size === "large" ? 18 : 14,
-      paddingVertical: props.size === "compact" ? 6 : 8,
-      borderRadius: RADIUS.control,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: filled() ? fill().bg : plain() ? "transparent" : liftedSurface(),
-      borderWidth: filled() || plain() ? 0 : 1,
-      borderColor: dark() ? liftedBorder() : cardBorder(),
       boxShadow: filled() ? primaryShadow("mobile") : undefined,
-      transitionProperty: plain() ? "opacity" : "background-color, opacity",
       transitionDuration: reduceMotion() ? 0 : 140,
-    }}
-    hoverStyle={{ backgroundColor: filled() ? fill().hover : plain() ? colors().hover : liftedSurfaceHover() }}
-    activeStyle={{ backgroundColor: filled() ? fill().pressed : colors().selected, opacity: filled() ? 1 : 0.88 }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent, outlineOffset: 2 }}
-    disabledStyle={{ opacity: filled() ? 0.55 : 0.42 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+    }}>
+    <View class="flex-row items-center justify-center gap-[6px]">
       <If when={!!props.icon}><Icon name={props.icon} size={props.size === "large" ? 16 : 15} color={fg()} /></If>
-      <Text style={{ color: fg(), fontSize: props.size === "large" ? 15 : 13.5, fontWeight: filled() || props.size === "large" ? "600" : "500", numberOfLines: 1 }}>{props.label}</Text>
+      <Text class={`${props.size === "large" ? "text-[15px]" : "text-[13.5px]"} ${filled() || props.size === "large" ? "font-semibold" : "font-medium"} line-clamp-1 ${labelColorClass()}`}>{props.label}</Text>
     </View>
   </Button>;
 }
@@ -207,26 +204,12 @@ export function IconButton(props: {
     accessibilityLabel={props.label}
     disabled={props.disabled}
     onPress={props.onPress}
-    style={{
-      width: 48, height: 48, borderRadius: RADIUS.control,
-      alignItems: "center", justifyContent: "center",
-      backgroundColor: "transparent",
-      transitionProperty: "opacity",
-      transitionDuration: reduceMotion() ? 0 : 140,
-    }}
-    hoverStyle={{ backgroundColor: colors().hover }}
-    activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-    disabledStyle={{ opacity: 0.38 }}>
-    <View style={{ alignItems: "center", justifyContent: "center" }}>
+    class="w-12 h-12 rounded-[10px] items-center justify-center bg-transparent transition-opacity hover:bg-hover active:bg-selected active:opacity-80 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-[0.38]"
+    style={{ transitionDuration: reduceMotion() ? 0 : 140 }}>
+    <View class="items-center justify-center">
       <Icon name={props.icon} size={props.size ?? 19} color={props.color ?? colors().muted} />
       <If when={!!props.dot}>
-        <View style={{
-          position: "absolute", top: -2, right: -3,
-          width: 7, height: 7, borderRadius: 3.5,
-          backgroundColor: colors().accent,
-          borderWidth: 1.5, borderColor: colors().bg,
-        }} />
+        <View class="absolute top-[-2px] right-[-3px] w-[7px] h-[7px] rounded-[3.5px] bg-accent border-[1.5px] border-bg" />
       </If>
     </View>
   </Button>;
@@ -238,15 +221,7 @@ export function MoreButton(props: { label: string; onPress: () => void; disabled
     accessibilityLabel={props.label}
     disabled={props.disabled}
     onPress={props.onPress}
-    style={{
-      width: 48, height: 48, borderRadius: RADIUS.control,
-      alignItems: "center", justifyContent: "center",
-      backgroundColor: "transparent",
-    }}
-    hoverStyle={{ backgroundColor: colors().hover }}
-    activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-    disabledStyle={{ opacity: 0.38 }}>
+    class="w-12 h-12 rounded-[10px] items-center justify-center bg-transparent hover:bg-hover active:bg-selected active:opacity-80 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-[0.38]">
     <Icon name="ellipsisVertical" size={18} color={colors().muted} />
   </Button>;
 }
@@ -280,23 +255,21 @@ export function Segmented(props: { items: SegmentedItem[]; value: string; onChan
 }
 
 export function Panel(props: { children?: JSX.Element; padding?: number; gap?: number; style?: StyleProp<ViewStyle>; accentLeft?: boolean; accentColor?: string; testID?: string }) {
-  return <View testID={props.testID} style={[{
-    padding: props.padding ?? 16,
-    gap: props.gap ?? 12,
-    borderRadius: RADIUS.surface,
-    backgroundColor: colors().surface,
-    borderWidth: 1,
-    borderColor: cardBorder(),
-    boxShadow: elevation("surface"),
-  }, props.style]}>
-    <If when={!!props.accentLeft}><View style={{ pointerEvents: "none", position: "absolute", left: 3, top: 12, bottom: 12, width: 3, borderRadius: 2, backgroundColor: props.accentColor ?? colors().accent }} /></If>
+  return <View testID={props.testID}
+    class="p-4 gap-3 rounded-2xl bg-surface border border-card-border"
+    style={[{
+      ...(props.padding !== undefined ? { padding: props.padding } : null),
+      ...(props.gap !== undefined ? { gap: props.gap } : null),
+      boxShadow: elevation("surface"),
+    }, props.style]}>
+    <If when={!!props.accentLeft}><View class="pointer-events-none absolute left-[3px] top-3 bottom-3 w-[3px] rounded-[2px]" style={{ backgroundColor: props.accentColor ?? colors().accent }} /></If>
     {props.children}
   </View>;
 }
 
 export function SectionLabel(props: { title: string; trailing?: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4, paddingTop: 4, gap: 8 }}>
-    <Text style={{ fontSize: 12, fontWeight: "600", color: colors().muted, letterSpacing: 0.2 }}>{props.title}</Text>
+  return <View class="flex-row items-center justify-between px-1 pt-1 gap-2">
+    <Text class="text-[12px] font-semibold text-muted tracking-[0.2px]">{props.title}</Text>
     <If when={!!props.trailing}><Label text={props.trailing ?? ""} faint size={11} tabular /></If>
   </View>;
 }
@@ -315,25 +288,13 @@ export function SectionLabel(props: { title: string; trailing?: string }) {
 export function CardFrame(props: { children?: JSX.Element; style?: StyleProp<ViewStyle>; radius?: number }) {
   return <View style={props.style}>
     {props.children}
-    <View style={{
-      pointerEvents: "none",
-      position: "absolute", left: 0, top: 0, width: "100%", height: "100%",
-      borderRadius: props.radius ?? RADIUS.surface, borderWidth: 1, borderColor: cardBorder(),
-    }} />
+    <View class="pointer-events-none absolute left-0 top-0 w-full h-full border border-card-border" style={{ borderRadius: props.radius ?? RADIUS.surface }} />
   </View>;
 }
 
 export function Group(props: { children?: JSX.Element; style?: StyleProp<ViewStyle> }) {
   return <CardFrame style={props.style}>
-    <View style={{
-      borderRadius: RADIUS.surface,
-      backgroundColor: cardBorder(),
-      borderWidth: 1,
-      borderColor: cardBorder(),
-      overflow: "hidden",
-      gap: 1,
-      boxShadow: elevation("surface"),
-    }}>{props.children}</View>
+    <View class="rounded-2xl bg-card-border border border-card-border overflow-hidden gap-[1px]" style={{ boxShadow: elevation("surface") }}>{props.children}</View>
   </CardFrame>;
 }
 
@@ -353,76 +314,59 @@ export function GroupRow(props: {
   testID?: string;
 }) {
   const hasSide = () => !!props.value || !!props.trailing;
-  const content = () => <View android={props.onPress ? { ripple: { color: tint(colors().accent, "1a") } } : undefined} style={{
-    paddingHorizontal: 16, paddingVertical: 12, minHeight: 54, gap: props.children ? 10 : 0,
-    backgroundColor: colors().surface, justifyContent: "center",
-  }}>
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+  const content = () => <View android={props.onPress ? { ripple: { color: tint(colors().accent, "1a") } } : undefined}
+    class={`px-4 py-3 min-h-[54px] bg-surface justify-center ${props.children ? "gap-[10px]" : "gap-0"}`}>
+    <View class="flex-row items-start gap-3">
       <If when={!!props.icon}>
-        <View style={{
-          width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1,
-          backgroundColor: liftedSurfaceHover(),
-        }}>
+        <View class="w-8 h-8 rounded-[8px] items-center justify-center shrink-0 mt-[1px] bg-lifted-surface-hover">
           <Icon name={props.icon} size={17} color={props.iconColor ?? (props.danger ? colors().danger : colors().muted)} />
         </View>
       </If>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: "500", color: props.danger ? colors().danger : colors().text, numberOfLines: 2 }}>{props.title}</Text>
-          <If when={!!props.value}><Text style={{ fontSize: 12.5, fontWeight: "500", color: toneColor(props.valueTone ?? "muted"), numberOfLines: 1, maxWidth: 140, textOverflow: "ellipsis", flexShrink: 0 }}>{props.value ?? ""}</Text></If>
-          <If when={!!props.trailing}><View style={{ flexShrink: 0 }}>{props.trailing?.()}</View></If>
+      <View class="flex-1 min-w-0 gap-[2px]">
+        <View class="flex-row items-center gap-2">
+          <Text class={`flex-1 min-w-0 text-[14px] font-medium line-clamp-2 ${props.danger ? "text-danger" : "text-text"}`}>{props.title}</Text>
+          <If when={!!props.value}><Text class="text-[12.5px] font-medium max-w-[140px] truncate shrink-0" style={{ color: toneColor(props.valueTone ?? "muted") }}>{props.value ?? ""}</Text></If>
+          <If when={!!props.trailing}><View class="shrink-0">{props.trailing?.()}</View></If>
           <If when={!!props.chevron}><Icon name="chevronRight" size={16} color={colors().faint} /></If>
         </View>
-        <If when={!!props.subtitle}><Text style={{ fontSize: 12, lineHeight: 17, color: colors().muted, numberOfLines: hasSide() ? 1 : 2, textOverflow: hasSide() ? "ellipsis" : undefined }}>{props.subtitle ?? ""}</Text></If>
+        <If when={!!props.subtitle}><Text class={`text-[12px] leading-[17px] text-muted ${hasSide() ? "truncate" : "line-clamp-2"}`}>{props.subtitle ?? ""}</Text></If>
       </View>
     </View>
     <If when={!!props.children}><View>{props.children}</View></If>
   </View>;
   if (!props.onPress) return content();
   return <Button testID={props.testID} disabled={props.disabled} onPress={props.onPress}
-    style={{ width: "100%", backgroundColor: colors().surface }}
-    hoverStyle={{ opacity: 0.96 }}
-    activeStyle={{ opacity: 0.82 }}
-    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-    disabledStyle={{ opacity: 0.45 }}>
+    class="w-full bg-surface hover:opacity-[0.96] active:opacity-[0.82] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-[0.45]">
     {content()}
   </Button>;
 }
 
 export function Heading(props: { title: string; description?: string; action?: () => JSX.Element }) {
-  return <View style={{ gap: 4 }}>
-    <View style={{ flexDirection: "row", gap: 12, alignItems: "center", justifyContent: "space-between", minHeight: 44 }}>
-      <Text role="header" style={{ fontSize: 22, fontWeight: "600", letterSpacing: -0.4, color: colors().text, flexShrink: 1 }}>{props.title}</Text>
-      <If when={!!props.action}><View style={{ flexShrink: 0 }}>{props.action?.()}</View></If>
+  return <View class="gap-1">
+    <View class="flex-row gap-3 items-center justify-between min-h-[44px]">
+      <Text role="header" class="text-[22px] font-semibold tracking-[-0.4px] text-text shrink">{props.title}</Text>
+      <If when={!!props.action}><View class="shrink-0">{props.action?.()}</View></If>
     </View>
     <If when={!!props.description}><Label text={props.description ?? ""} muted size={12.5} /></If>
   </View>;
 }
 
 export function SubpageHeader(props: { title: string; subtitle?: string; onBack: () => void; backDisabled?: boolean; backTestID?: string; action?: () => JSX.Element }) {
-  return <View style={{
-    flexDirection: "row", alignItems: "center", gap: 6, minHeight: 52,
-    paddingHorizontal: 8, paddingVertical: 4,
-    backgroundColor: colors().bg, borderBottomWidth: 1, borderColor: colors().border,
-  }}>
+  return <View class="flex-row items-center gap-[6px] min-h-[52px] px-2 py-1 bg-bg border-b border-border">
     <Button
       testID={props.backTestID}
       accessibilityLabel={tr("返回", "Back")}
       disabled={props.backDisabled}
       onPress={props.onBack}
-      style={{ flexDirection: "row", alignItems: "center", gap: 2, minWidth: 48, minHeight: 48, paddingHorizontal: 8, borderRadius: RADIUS.control }}
-      hoverStyle={{ backgroundColor: colors().hover }}
-      activeStyle={{ backgroundColor: colors().selected, opacity: 0.8 }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-      disabledStyle={{ opacity: 0.4 }}>
+      class="flex-row items-center gap-[2px] min-w-[48px] min-h-[48px] px-2 rounded-[10px] hover:bg-hover active:bg-selected active:opacity-80 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40">
       <Icon name="chevronLeft" size={20} color={colors().text} />
-      <Text style={{ fontSize: 14, fontWeight: "500", color: colors().text }}>{tr("返回", "Back")}</Text>
+      <Text class="text-[14px] font-medium text-text">{tr("返回", "Back")}</Text>
     </Button>
-    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-      <Text role="header" style={{ fontSize: 17, fontWeight: "600", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{props.title}</Text>
-      <If when={!!props.subtitle}><Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{props.subtitle ?? ""}</Text></If>
+    <View class="flex-1 min-w-0 gap-[1px]">
+      <Text role="header" class="text-[17px] font-semibold text-text truncate">{props.title}</Text>
+      <If when={!!props.subtitle}><Text class="text-[11.5px] text-muted truncate">{props.subtitle ?? ""}</Text></If>
     </View>
-    <If when={!!props.action}><View style={{ flexShrink: 0, paddingRight: 4 }}>{props.action?.()}</View></If>
+    <If when={!!props.action}><View class="shrink-0 pr-1">{props.action?.()}</View></If>
   </View>;
 }
 
@@ -449,7 +393,7 @@ export function Field(props: {
   const revealed = signal(false);
   const hasFrameAddon = () => !!props.secret || !!props.trailing;
 
-  return <View style={{ gap: 6 }}>
+  return <View class="gap-[6px]">
     <If when={!!props.label}><Label text={props.label ?? ""} bold size={12} muted /></If>
     <If when={!hasFrameAddon()}>
       <Input
@@ -464,28 +408,15 @@ export function Field(props: {
         autoCorrect={false}
         autoComplete="off"
         readonly={props.disabled}
+        class={`min-h-[48px] px-3 py-[10px] border rounded-[10px] text-text bg-input-bg ${props.error ? "border-danger focus:border-danger" : "border-card-border focus:border-accent"} ${props.multiline ? "text-[12px] font-mono" : "text-[14px]"}`}
         style={{
-          minHeight: 48,
           height: props.multiline ? (props.height ?? 150) : undefined,
-          paddingHorizontal: 12, paddingVertical: 10,
-          borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
-          color: colors().text,
-          fontSize: props.multiline ? 12 : 14,
-          fontFamily: props.multiline ? "monospace" : undefined,
-          backgroundColor: colors().inputBg,
           placeholderColor: colors().faint,
-        }}
-        focusStyle={{ borderColor: props.error ? colors().danger : colors().accent }} />
+        }} />
     </If>
     <If when={hasFrameAddon()}>
       <View
-        style={{
-          flexDirection: "row", alignItems: "center", minHeight: 48,
-          paddingLeft: 12, paddingRight: 2,
-          borderWidth: 1, borderColor: props.error ? colors().danger : cardBorder(), borderRadius: RADIUS.control,
-          backgroundColor: colors().inputBg,
-        }}
-        focusWithinStyle={{ borderColor: props.error ? colors().danger : colors().accent }}>
+        class={`flex-row items-center min-h-[48px] pl-3 pr-[2px] border rounded-[10px] bg-input-bg ${props.error ? "border-danger focus-within:border-danger" : "border-card-border focus-within:border-accent"}`}>
         <Input
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
@@ -498,14 +429,8 @@ export function Field(props: {
           autoCorrect={false}
           autoComplete="off"
           readonly={props.disabled}
-          style={{
-            flex: 1, minWidth: 0, minHeight: 42,
-            paddingHorizontal: 0, paddingVertical: 8,
-            borderWidth: 0, backgroundColor: "transparent",
-            color: colors().text,
-            fontSize: 14,
-            placeholderColor: colors().faint,
-          }} />
+          class="flex-1 min-w-0 min-h-[42px] px-0 py-2 border-0 bg-transparent text-text text-[14px]"
+          style={{ placeholderColor: colors().faint }} />
         <If when={!!props.secret}>
           <IconButton
             testID={props.testID ? `${props.testID}-reveal` : undefined}
@@ -514,7 +439,7 @@ export function Field(props: {
             label={revealed() ? tr("隐藏敏感内容", "Hide secret") : tr("显示敏感内容", "Reveal secret")}
             onPress={() => { haptic("selection"); revealed.set(!revealed()); }} />
         </If>
-        <If when={!!props.trailing}><View style={{ flexShrink: 0 }}>{props.trailing?.()}</View></If>
+        <If when={!!props.trailing}><View class="shrink-0">{props.trailing?.()}</View></If>
       </View>
     </If>
     <If when={!!props.error}><Label text={props.error ?? ""} color={colors().danger} size={11.5} /></If>
@@ -582,32 +507,32 @@ export function BottomSheet(props: {
     }
   });
   const backdrop = () => ({ backgroundColor: scrimColor() });
-  const innerContent = (showHandle: boolean) => <View style={{ paddingBottom: showHandle ? "env(safe-area-inset-bottom)" : 0, maxHeight: "100%" }}>
+  const innerContent = (showHandle: boolean) => <View class="max-h-full" style={{ paddingBottom: showHandle ? "env(safe-area-inset-bottom)" : 0 }}>
     <If when={showHandle}>
-      <View style={{ alignItems: "center", paddingTop: 10, paddingBottom: 4 }}>
-        <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors().border }} />
+      <View class="items-center pt-[10px] pb-1">
+        <View class="w-9 h-1 rounded-[2px] bg-border" />
       </View>
     </If>
     <If when={!!props.title}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingLeft: 20, paddingRight: 8, paddingTop: showHandle ? 0 : 12, paddingBottom: 8 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text style={{ fontSize: 17, fontWeight: "600", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{props.title ?? ""}</Text>
+      <View class={`flex-row items-center justify-between gap-3 pl-5 pr-2 pb-2 ${showHandle ? "pt-0" : "pt-3"}`}>
+        <View class="flex-1 min-w-0 gap-[2px]">
+          <Text class="text-[17px] font-semibold text-text truncate">{props.title ?? ""}</Text>
           <If when={!!props.subtitle}><Label text={props.subtitle ?? ""} muted size={12} lines={2} /></If>
         </View>
         <IconButton testID={props.closeTestID} icon="x" label={tr("关闭", "Close")} onPress={props.onClose} />
       </View>
     </If>
     <If when={!!props.scrollable}>
-      <Scroll keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ maxHeight: Math.max(200, Math.floor(windowSize().height * (showHandle ? 0.62 : 0.66))) }} contentStyle={{ paddingHorizontal: 20, paddingBottom: 16, gap: 14 }}>
+      <Scroll keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ maxHeight: Math.max(200, Math.floor(windowSize().height * (showHandle ? 0.62 : 0.66))) }} contentClass="px-5 pb-4 gap-[14px]">
         {props.children}
       </Scroll>
     </If>
     <If when={!props.scrollable}>
-      <View style={{ paddingHorizontal: 20, paddingBottom: 16, gap: 14 }}>{props.children}</View>
+      <View class="px-5 pb-4 gap-[14px]">{props.children}</View>
     </If>
-    <If when={!!props.error}><View style={{ paddingHorizontal: 20, paddingBottom: 12 }}><Notice text={props.error ?? ""} tone="danger" /></View></If>
+    <If when={!!props.error}><View class="px-5 pb-3"><Notice text={props.error ?? ""} tone="danger" /></View></If>
     <If when={!!props.footer}>
-      <View style={{ paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderColor: colors().border }}>
+      <View class="px-5 py-3 border-t border-border">
         {props.footer?.()}
       </View>
     </If>
@@ -625,15 +550,8 @@ export function BottomSheet(props: {
         onOpenChange={({ open: next }) => { if (!next && props.open) props.onClose(); }}
         onCancel={props.onCancel}
         backdropStyle={backdrop()}
+        popupClass="w-full max-h-[88%] bg-surface rounded-t-[20px] border border-b-0 border-border"
         popupStyle={{
-          width: "100%",
-          maxHeight: "88%",
-          backgroundColor: colors().surface,
-          borderTopLeftRadius: RADIUS.sheet,
-          borderTopRightRadius: RADIUS.sheet,
-          borderWidth: 1,
-          borderBottomWidth: 0,
-          borderColor: colors().border,
           paddingBottom: "env(keyboard-inset-height)",
           boxShadow: elevation("popover"),
         }}>
@@ -650,17 +568,10 @@ export function BottomSheet(props: {
         onCancel={props.onCancel}
         animation="fade"
         backdropStyle={backdrop()}
+        class="mx-auto my-auto p-0 gap-0 bg-surface rounded-2xl border border-border"
         style={{
-          marginHorizontal: "auto",
-          marginVertical: "auto",
           width: Math.min(520, windowSize().width - 48),
           maxHeight: windowSize().height - 48,
-          padding: 0,
-          gap: 0,
-          backgroundColor: colors().surface,
-          borderRadius: RADIUS.surface,
-          borderWidth: 1,
-          borderColor: colors().border,
           boxShadow: elevation("popover"),
         }}>
         {innerContent(false)}
@@ -680,10 +591,11 @@ export async function confirmDialog(options: {
 }
 
 export function ToastHost() {
-  return <Overlay style={{ position: "fixed", left: 16, right: 16, bottom: compact() ? 78 : 24, marginBottom: "env(safe-area-inset-bottom)", alignItems: "center", pointerEvents: "box-none" }}>
+  return <Overlay class={`fixed left-4 right-4 items-center pointer-events-none ${compact() ? "bottom-[78px]" : "bottom-6"}`} style={{ marginBottom: "env(safe-area-inset-bottom)", pointerEvents: "box-none" }}>
     <ToastStack
       placement="bottomCenter"
-      style={{ width: "100%", maxWidth: 420, pointerEvents: "box-none" }}
+      class="w-full max-w-[420px]"
+      style={{ pointerEvents: "box-none" }}
       onExpandedChange={({ expanded }) => setToastExpanded(expanded)}
       onCancel={() => {
         const current = [...toastEntries()].reverse().find((entry) => entry.status !== "ending");
@@ -697,23 +609,15 @@ export function ToastHost() {
           accessibilityLabel={String(entry().value)}
           swipeDirection="down"
           onDismissRequest={() => dismissToast(entry().id)}
-          class="transition-all duration-200 ease-out"
+          class="max-w-[420px] px-4 py-[10px] rounded-full bg-toast-bg border border-toast-border pointer-events-none transition-all duration-200 ease-out"
           startingClass="opacity-0 translate-y-3"
           endingClass="opacity-0 translate-y-2"
           swipingClass="transition-none"
           style={{
-            maxWidth: 420,
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-            borderRadius: RADIUS.pill,
-            backgroundColor: toastChrome().bg,
-            borderWidth: 1,
-            borderColor: toastChrome().border,
             boxShadow: elevation("popover"),
-            pointerEvents: "none",
           }}
         >
-          <Text style={{ fontSize: 13, fontWeight: "500", color: toastChrome().fg, textAlign: "center" }}>{String(entry().value)}</Text>
+          <Text class="text-[13px] font-medium text-toast-fg text-center">{String(entry().value)}</Text>
         </Toast>}
       </Each>
     </ToastStack>

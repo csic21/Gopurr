@@ -18,7 +18,7 @@ import {
 import { GROUP_TYPES } from "../shared/node-form";
 import { openNodeEditor } from "./node-editor";
 import {
-  Action, BottomSheet, cardBorder, CardFrame, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
+  Action, BottomSheet, CardFrame, confirmDialog, Empty, Field, Group, GroupRow, groupTypeLabel,
   Icon, IconButton, Label, MobileCheckbox, Notice, RADIUS, SearchField, SectionLabel,
   Segmented, SubpageHeader, Tag,
 } from "./ui";
@@ -145,7 +145,7 @@ export function GroupsManagerPage() {
     ? (editor()?.profileName || tr("配置节点与策略组", "Profile nodes & groups"))
     : tr("策略组管理", "Policy groups");
 
-  return <View testID="groups-manager-page" style={{ flex: 1, backgroundColor: colors().bg }}>
+  return <View testID="groups-manager-page" class="flex-1 bg-bg">
     <SubpageHeader
       title={headerTitle()}
       subtitle={isInactiveProfile() ? tr("正在编辑非活跃配置（不影响当前连接）", "Editing inactive profile (active VPN unaffected)") : editor()?.profileName}
@@ -166,7 +166,7 @@ export function GroupsManagerPage() {
           }
         }} />} />
 
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
+    <View class="flex-1 p-4 gap-3">
       <If when={isInactiveProfile()}>
         <Segmented
           testIDPrefix="manager-tab"
@@ -185,7 +185,7 @@ export function GroupsManagerPage() {
         placeholder={managerTab() === "groups" ? tr("搜索策略组", "Search policy groups") : tr("搜索节点", "Search nodes")} />
 
       <If when={managerTab() === "groups"}>
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12, paddingBottom: 16 }}>
+        <Scroll class="flex-1" contentClass="gap-3 pb-4">
           <If when={!filteredGroups().length}>
             <Empty
               icon="layers"
@@ -211,7 +211,7 @@ export function GroupsManagerPage() {
                   icon="layers"
                   title={g().name}
                   subtitle={subParts()}
-                  trailing={() => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  trailing={() => <View class="flex-row items-center gap-[6px]">
                     <If when={!!sourceTag()}><Tag text={sourceTag()} tone={!g().source ? "accent" : "warn"} /></If>
                     <Tag text={groupTypeLabel(g().type)} tone="muted" />
                   </View>}
@@ -229,7 +229,7 @@ export function GroupsManagerPage() {
           testID="manager-nodes-list"
           each={filteredNodes()}
           keyExtractor={(n: ProxyEditorNode) => n.localId || n.source || n.name}
-          style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
+          class="flex-1 rounded-2xl bg-surface border border-card-border overflow-hidden"
           empty={<Empty icon="server" title={tr("暂无节点", "No nodes")} description={tr("点击右上角「新增节点」添加。", "Tap Add node to create one.")} />}>
           {n => {
             const badge = () => !n().source
@@ -471,11 +471,8 @@ export function GroupEditorPage() {
     }
   };
 
-  const renderMemberRow = (m: () => string, idx: () => number, listLen: () => number) => <View style={{
-    flexDirection: "row", alignItems: "center", gap: 6, minHeight: 50,
-    paddingLeft: 14, paddingRight: 4, backgroundColor: colors().surface,
-  }}>
-    <Text style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{m()}</Text>
+  const renderMemberRow = (m: () => string, idx: () => number, listLen: () => number) => <View class="flex-row items-center gap-[6px] min-h-[50px] pl-[14px] pr-1 bg-surface">
+    <Text class="flex-1 min-w-0 text-[13.5px] font-medium text-text truncate">{m()}</Text>
     <IconButton
       icon="arrowMoveUp"
       size={16}
@@ -497,7 +494,7 @@ export function GroupEditorPage() {
       onPress={() => removeItem(m())} />
   </View>;
 
-  return <View testID="group-editor-page" style={{ flex: 1, backgroundColor: colors().bg }}>
+  return <View testID="group-editor-page" class="flex-1 bg-bg">
     <SubpageHeader
       title={isNew() ? tr("新建策略组", "New policy group") : tr("编辑策略组", "Edit policy group")}
       subtitle={group()?.name || editor()?.profileName || ""}
@@ -508,8 +505,8 @@ export function GroupEditorPage() {
     <Scroll
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      style={{ flex: 1 }}
-      contentStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
+      class="flex-1"
+      contentClass="p-4 pb-6 gap-[14px]">
 
       <Field
         testID="group-editor-name"
@@ -519,7 +516,7 @@ export function GroupEditorPage() {
         placeholder={tr("例如：自建精选", "e.g. Custom Select")}
         disabled={gSaving()} />
 
-      <View style={{ gap: 6 }}>
+      <View class="gap-[6px]">
         <Label text={tr("调度类型", "Type")} bold size={12} muted />
         <Segmented
           testIDPrefix="group-type"
@@ -547,9 +544,9 @@ export function GroupEditorPage() {
             trailing={() => <Icon name={inheritedExpanded() ? "chevronDown" : "chevronRight"} size={16} color={colors().muted} />}
             onPress={() => { haptic("selection"); inheritedExpanded.set(!inheritedExpanded()); }} />
           <If when={inheritedExpanded()}>
-            <View style={{ backgroundColor: colors().surface, paddingHorizontal: 16, paddingVertical: 10, gap: 6 }}>
+            <View class="bg-surface px-4 py-[10px] gap-[6px]">
               <Each of={gInherited()} key={m => m}>{m => (
-                <Text style={{ fontSize: 12.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{`· ${m()}`}</Text>
+                <Text class="text-[12.5px] text-muted truncate">{`· ${m()}`}</Text>
               )}</Each>
             </View>
           </If>
@@ -565,11 +562,11 @@ export function GroupEditorPage() {
           <Notice tone="info" text={tr("暂无本地追加成员，点击下方按钮追加自建或其他节点。", "No locally appended members yet. Tap below to append nodes.")} />
         </If>
 
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ flex: 1 }}>
+        <View class="flex-row gap-[10px]">
+          <View class="flex-1">
             <Action testID="group-append-member" full icon="plus" label={tr("追加成员", "Append members")} disabled={gSaving()} onPress={() => memberPickerOpen.set(true)} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View class="flex-1">
             <Action testID="group-switch-explicit" full quiet label={tr("转为自定义完整列表", "Switch to custom list")} disabled={gSaving()} onPress={switchToExplicit} />
           </View>
         </View>
@@ -588,12 +585,12 @@ export function GroupEditorPage() {
         <If when={gMembers().length === 0}>
           <Notice tone="warn" text={tr("成员列表为空，请至少添加一个节点或内置策略。", "Member list is empty. Add at least one node or built-in policy.")} />
         </If>
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ flex: 1 }}>
+        <View class="flex-row gap-[10px]">
+          <View class="flex-1">
             <Action testID="group-add-member" full icon="plus" label={tr("添加成员…", "Add members…")} disabled={gSaving()} onPress={() => memberPickerOpen.set(true)} />
           </View>
           <If when={isSubGroup()}>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Action testID="group-switch-append" full quiet label={tr("恢复跟随订阅新增", "Follow subscription")} disabled={gSaving()} onPress={switchToAppendMode} />
             </View>
           </If>
@@ -603,14 +600,14 @@ export function GroupEditorPage() {
       <If when={!!gError()}><Notice testID="group-editor-error" text={gError()} tone="danger" /></If>
 
       <If when={canReset() || canDelete()}>
-        <View style={{ flexDirection: "row", gap: 10, paddingTop: 4 }}>
+        <View class="flex-row gap-[10px] pt-1">
           <If when={canReset()}>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Action testID="group-editor-reset" full icon="rotateCcw" label={tr("恢复订阅原值", "Reset to sub")} disabled={gSaving()} onPress={() => void handleReset()} />
             </View>
           </If>
           <If when={canDelete()}>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Action testID="group-editor-delete" full danger icon="trash" label={tr("删除策略组", "Delete group")} disabled={gSaving()} onPress={() => void handleDelete()} />
             </View>
           </If>
@@ -618,12 +615,7 @@ export function GroupEditorPage() {
       </If>
     </Scroll>
 
-    <View style={{
-      paddingHorizontal: 16, paddingVertical: 12,
-      marginBottom: "env(keyboard-inset-height)",
-      backgroundColor: colors().surface,
-      borderTopWidth: 1, borderColor: cardBorder(),
-    }}>
+    <View class="px-4 py-3 bg-surface border-t border-card-border" style={{ marginBottom: "env(keyboard-inset-height)" }}>
       <Action
         testID="group-editor-save"
         primary
@@ -641,25 +633,20 @@ export function GroupEditorPage() {
       title={gExplicitMode() ? tr("添加策略组成员", "Select members") : tr("追加成员到策略组", "Append members")}
       subtitle={tr(`已选 ${currentList().length} 项 · 自动阻止循环引用`, `${currentList().length} selected · circular references prevented`)}
       footer={() => <Action primary full label={tr("完成", "Done")} disabled={false} onPress={() => memberPickerOpen.set(false)} />}>
-      <View style={{ gap: 10 }}>
+      <View class="gap-[10px]">
         <SearchField
           testID="member-picker-search"
           value={memberPickerSearch()}
           onChange={v => memberPickerSearch.set(v)}
           placeholder={tr("搜索节点或策略组", "Search nodes or groups")} />
         <If when={pickerProtocols().length > 2}>
-          <Scroll horizontal scrollbar={false} style={{ height: 36 }} contentStyle={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+          <Scroll horizontal scrollbar={false} class="h-9" contentClass="flex-row gap-[6px] items-center">
             <Each of={pickerProtocols()} key={p => p}>{p => {
               const active = () => memberPickerProto() === p();
               return <PressableRow
                 onPress={() => { haptic("selection"); memberPickerProto.set(p()); }}
-                style={{
-                  minHeight: 32, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: active() ? colors().selected : colors().bg,
-                  borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                }}>
-                <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>
+                class={`min-h-[32px] px-3 rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-bg border-border"}`}>
+                <Text class={`text-[12px] ${active() ? "font-semibold text-accent" : "font-medium text-muted"}`}>
                   {p() === "all" ? tr("全部", "All") : p().toUpperCase()}
                 </Text>
               </PressableRow>;
@@ -671,7 +658,7 @@ export function GroupEditorPage() {
           testID="member-picker-list"
           each={filteredCandidates()}
           keyExtractor={item => item.name}
-          style={{ height: 300, borderRadius: RADIUS.control, backgroundColor: colors().bg, borderWidth: 1, borderColor: cardBorder(), overflow: "hidden" }}
+          class="h-[300px] rounded-[10px] bg-bg border border-card-border overflow-hidden"
           empty={<Empty icon="search" title={tr("没有可选成员", "No available members")} description={tr("调整筛选或清除搜索。", "Adjust filter or clear search.")} />}>
           {item => {
             const checked = () => currentList().includes(item().name);
@@ -679,16 +666,10 @@ export function GroupEditorPage() {
               testID={`member-pick-${item().name}`}
               disabled={item().disabled}
               onPress={() => toggleCandidate(item().name)}
-              style={{
-                flexDirection: "row", alignItems: "center", gap: 10, minHeight: 50,
-                paddingHorizontal: 12, paddingVertical: 8,
-                borderBottomWidth: 1, borderColor: cardBorder(),
-                backgroundColor: checked() ? colors().selected : colors().surface,
-              }}
-              disabledStyle={{ opacity: 0.45 }}>
+              class={`flex-row items-center gap-[10px] min-h-[50px] px-3 py-2 border-b border-card-border disabled:opacity-[0.45] ${checked() ? "bg-selected" : "bg-surface"}`}>
               <MobileCheckbox checked={checked()} disabled={item().disabled} onChange={() => toggleCandidate(item().name)} />
-              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Text style={{ fontSize: 13.5, fontWeight: checked() ? "600" : "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{item().name}</Text>
+              <View class="flex-1 min-w-0 gap-[1px]">
+                <Text class={`text-[13.5px] text-text truncate ${checked() ? "font-semibold" : "font-medium"}`}>{item().name}</Text>
                 <Label text={item().reason ?? item().kind} muted size={11.5} lines={1} />
               </View>
             </PressableRow>;

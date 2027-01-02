@@ -15,7 +15,7 @@ import {
   type MeshSnapshot,
   type PendingClipboardFile,
 } from "../../shared/mesh";
-import { androidCall, androidHost, haptic } from "../platform";
+import { androidCall, androidHost, copyText, haptic, openExternalUrl } from "../platform";
 import {
   awaitingMeshPermission,
   connected,
@@ -253,7 +253,7 @@ export function createMeshController(onBack: () => void) {
     if (!/^https?:\/\//i.test(url)) throw new Error(tr("登录链接格式无效。", "Invalid sign-in URL."));
     if (androidHost()) {
       try {
-        await androidCall("android.url.open", { url });
+        if (!(await openExternalUrl(url))) throw new Error("URL could not be opened.");
         if (!disposed) {
           fallbackAuthNotice.set("");
           showToast(tr("已打开浏览器授权页，完成登录后自动更新。", "Opened browser for sign-in. Status refreshes automatically."), 4000);
@@ -452,13 +452,14 @@ export function createMeshController(onBack: () => void) {
     }
   }
 
-  async function copyText(text: string, copiedMsg: string, fallbackMsg: string) {
+  async function copyMeshText(text: string, copiedMsg: string, fallbackMsg: string) {
     if (!text) return;
     if (androidHost()) {
       try {
-        await androidCall("android.clipboard.write", { text });
-        if (!disposed) { haptic("confirm"); showToast(copiedMsg, 3200); }
-        return;
+        if (await copyText(text)) {
+          if (!disposed) { haptic("confirm"); showToast(copiedMsg, 3200); }
+          return;
+        }
       } catch {
         // Fall through to showing text directly when clipboard bridge is unavailable.
       }
@@ -467,14 +468,14 @@ export function createMeshController(onBack: () => void) {
   }
 
   const copyIP = (ip: string) =>
-    copyText(ip, tr(`已复制组网 IP：${ip}`, `Copied mesh IP: ${ip}`), tr(`组网 IP：${ip}`, `Mesh IP: ${ip}`));
+    copyMeshText(ip, tr(`已复制组网 IP：${ip}`, `Copied mesh IP: ${ip}`), tr(`组网 IP：${ip}`, `Mesh IP: ${ip}`));
   const copyAddress = (ip: string, port: string) => {
     const addr = `${ip}:${port}`;
-    return copyText(addr, tr(`已复制地址：${addr}`, `Copied address: ${addr}`), tr(`连接地址：${addr}`, `Address: ${addr}`));
+    return copyMeshText(addr, tr(`已复制地址：${addr}`, `Copied address: ${addr}`), tr(`连接地址：${addr}`, `Address: ${addr}`));
   };
   const copyAuthURL = () => {
     const url = status()?.authURL ?? "";
-    return copyText(url, tr("已复制登录链接", "Copied sign-in URL"), tr(`登录链接：${url}`, `Sign-in URL: ${url}`));
+    return copyMeshText(url, tr("已复制登录链接", "Copied sign-in URL"), tr(`登录链接：${url}`, `Sign-in URL: ${url}`));
   };
 
   function openDeviceSheet(device: MeshDevice) {

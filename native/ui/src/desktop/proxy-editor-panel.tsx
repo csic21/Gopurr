@@ -181,16 +181,16 @@ export function NodeEditorFields(p: {
   const supportsTransport = () => ["vless", "vmess", "trojan", "ss"].includes(type());
   const manualGroups = () => (p.groups ?? []).filter((g: any) => !g.deleted);
 
-  return <View style={{ gap: 11 }}>
+  return <View class="gap-[11px]">
     <If when={!!p.showSubscriptionHint}>
-      <View style={{ paddingHorizontal: 11, paddingVertical: 8, borderRadius: 8, backgroundColor: tint(colors().accent, colorScheme() === "dark" ? "14" : "0d"), borderWidth: 1, borderColor: tint(colors().accent, colorScheme() === "dark" ? "28" : "20") }}>
-        <Text style={{ fontSize: 11.5, lineHeight: 16, color: colors().text }}>
+      <View class="px-[11px] py-2 rounded-[8px] border" style={{ backgroundColor: tint(colors().accent, colorScheme() === "dark" ? "14" : "0d"), borderColor: tint(colors().accent, colorScheme() === "dark" ? "28" : "20") }}>
+        <Text class="text-[11.5px] leading-4 text-text">
           {tr("自建节点与修改保存在本地叠加层，更新订阅时保留，不会覆盖订阅规则。", "Local nodes and edits stay in a local overlay and survive subscription updates without overwriting subscription rules.")}
         </Text>
       </View>
     </If>
 
-    <View style={{ gap: 6 }}>
+    <View class="gap-[6px]">
       <Label text={tr("协议", "Protocol")} muted size={12} weight={600} />
       <Select testID={`${prefix}-protocol`} label={tr("协议", "Protocol")} value={type()} onChange={(v) => update("type", v)} items={protocolItems()} />
     </View>
@@ -198,10 +198,10 @@ export function NodeEditorFields(p: {
     <Field testID={`${prefix}-name`} label={tr("名称", "Name")} value={p.form().name} onChange={(v) => update("name", v)} placeholder={tr("留空自动按协议和地址命名", "Auto-generated if blank")} />
 
     <Row gap={10}>
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View class="flex-1 min-w-0">
         <Field testID={`${prefix}-server`} label={tr("服务器", "Server")} value={p.form().server} onChange={(v) => update("server", v)} placeholder="example.com" />
       </View>
-      <View style={{ width: 92, flexShrink: 0 }}>
+      <View class="w-[92px] shrink-0">
         <Field testID={`${prefix}-port`} label={tr("端口", "Port")} value={p.form().port} onChange={(v) => update("port", v)} placeholder="443" />
       </View>
     </Row>
@@ -215,11 +215,11 @@ export function NodeEditorFields(p: {
     <If when={type() === "vmess"}>
       <SecretField testID={`${prefix}-uuid`} label="UUID" value={p.form().uuid} onChange={(v) => update("uuid", v)} />
       <Row gap={10}>
-        <View style={{ flex: 1, gap: 6 }}>
+        <View class="flex-1 gap-[6px]">
           <Label text={tr("加密方式", "Cipher")} muted size={12} weight={600} />
           <Select label={tr("加密方式", "Cipher")} value={p.form().cipher || "auto"} onChange={(v) => update("cipher", v)} items={VMESS_CIPHERS.map((c) => ({ value: c, title: c }))} />
         </View>
-        <View style={{ width: 92 }}>
+        <View class="w-[92px]">
           <Field label="AlterId" value={p.form().alterId} onChange={(v) => update("alterId", v)} placeholder="0" />
         </View>
       </Row>
@@ -230,7 +230,7 @@ export function NodeEditorFields(p: {
     </If>
 
     <If when={type() === "ss"}>
-      <View style={{ gap: 6 }}>
+      <View class="gap-[6px]">
         <Label text={tr("加密方式", "Cipher")} muted size={12} weight={600} />
         <Select label={tr("加密方式", "Cipher")} value={p.form().cipher || "aes-128-gcm"} onChange={(v) => update("cipher", v)} items={[...new Set([...SS_CIPHERS, p.form().cipher].filter(Boolean))].map((c) => ({ value: c, title: c }))} />
       </View>
@@ -255,8 +255,8 @@ export function NodeEditorFields(p: {
       <SecretField testID={`${prefix}-privkey`} label={tr("私钥 (Private key)", "Private key")} value={p.form().privateKey} onChange={(v) => update("privateKey", v)} />
       <Field label={tr("对端公钥 (Public key)", "Peer public key")} value={p.form().publicKey} onChange={(v) => update("publicKey", v)} />
       <Row gap={10}>
-        <View style={{ flex: 1 }}><Field label="IP" value={p.form().ip} onChange={(v) => update("ip", v)} placeholder="10.0.0.2/32" /></View>
-        <View style={{ flex: 1 }}><Field label="IPv6" value={p.form().ipv6} onChange={(v) => update("ipv6", v)} placeholder="可选 / Optional" /></View>
+        <View class="flex-1"><Field label="IP" value={p.form().ip} onChange={(v) => update("ip", v)} placeholder="10.0.0.2/32" /></View>
+        <View class="flex-1"><Field label="IPv6" value={p.form().ipv6} onChange={(v) => update("ipv6", v)} placeholder="可选 / Optional" /></View>
       </Row>
     </If>
 
@@ -278,11 +278,11 @@ export function NodeEditorFields(p: {
         <If when={implicitTls() || p.form().tls}>
           <Field label={tr("SNI / 服务器名", "SNI / Server name")} value={p.form().sni} onChange={(v) => update("sni", v)} placeholder="example.com" />
           <Row gap={10}>
-            <View style={{ flex: 1, gap: 6 }}>
+            <View class="flex-1 gap-[6px]">
               <Label text={tr("客户端指纹", "Fingerprint")} muted size={12} weight={600} />
               <Select label={tr("客户端指纹", "Fingerprint")} value={p.form().fingerprint} onChange={(v) => update("fingerprint", v)} items={FINGERPRINTS} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Field label="ALPN" value={p.form().alpn} onChange={(v) => update("alpn", v)} placeholder="h2, http/1.1" />
             </View>
           </Row>
@@ -291,7 +291,7 @@ export function NodeEditorFields(p: {
             <Field testID={`${prefix}-reality-pubkey`} label={tr("Reality 公钥 (Public key)", "Reality public key")} value={p.form().realityPublicKey} onChange={(v) => update("realityPublicKey", v)} placeholder={tr("仅 Reality 节点填写", "Reality only")} />
             <Field testID={`${prefix}-reality-shortid`} label="Reality Short ID" value={p.form().realityShortId} onChange={(v) => update("realityShortId", v)} placeholder={tr("可选", "Optional")} />
             <Row justify="space-between" gap={8}>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View class="flex-1 min-w-0 gap-[2px]">
                 <Label text={tr("ML-KEM-768 后量子密钥交换", "ML-KEM-768 post-quantum")} weight={500} size={12.5} />
                 <Label text="support-x25519mlkem768" faint size={11} />
               </View>
@@ -300,7 +300,7 @@ export function NodeEditorFields(p: {
           </If>
         </If>
         <If when={supportsTransport()}>
-          <View style={{ gap: 6 }}>
+          <View class="gap-[6px]">
             <Label text={tr("传输协议", "Transport")} muted size={12} weight={600} />
             <Select label={tr("传输协议", "Transport")} value={p.form().network || "tcp"} onChange={(v) => update("network", v)} items={TRANSPORTS} />
           </View>
@@ -322,7 +322,7 @@ export function NodeEditorFields(p: {
     {/* Policy Groups checklist */}
     <If when={!!p.onToggleGroup && manualGroups().length > 0}>
       <Collapsible testID={`${prefix}-groups-toggle`} title={tr("所属策略组", "Policy groups")} summary={tr(`${p.selectedGroups?.().size ?? 0} 个已选`, `${p.selectedGroups?.().size ?? 0} selected`)} open={groupsOpen()} onToggle={() => groupsOpen.set(!groupsOpen())}>
-        <View style={{ gap: 2 }}>
+        <View class="gap-[2px]">
           <Each of={manualGroups()} key={(g: any) => g.name}>{(g) => <CheckRow
             checked={!!p.selectedGroups?.().has(g().name)}
             onChange={(checked) => p.onToggleGroup?.(g().name, checked)}
@@ -369,18 +369,18 @@ export function MemberPickerList(p: {
     });
   };
 
-  return <View style={{ gap: 8 }}>
+  return <View class="gap-2">
     <Row gap={8}>
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View class="flex-1 min-w-0">
         <SearchField testID="member-picker-search" value={query()} onChange={(v) => query.set(v)} placeholder={tr("搜索可选节点或策略组", "Search available proxies or groups")} />
       </View>
       <If when={protocols().length > 1}>
         <Select label={tr("协议筛选", "Protocol filter")} value={proto()} onChange={(v) => proto.set(v)} items={[{ value: "", title: tr("全部协议", "All protocols") }, ...protocols().map((x) => ({ value: x, title: x.toUpperCase() }))]} />
       </If>
     </Row>
-    <View style={{ height: p.height ?? 260, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
-      <List each={candidates()} keyExtractor={(it: any) => it.name} style={{ flex: 1 }} empty={<Empty icon="search" title={tr("没有可添加的成员", "No matching members")} description={tr("调整搜索关键词或协议筛选。", "Try adjusting your search or protocol filter.")} />}>
-        {(item) => <View style={{ borderBottomWidth: 1, borderColor: colors().grid }}>
+    <View class="rounded-[10px] border border-border bg-surface overflow-hidden" style={{ height: p.height ?? 260 }}>
+      <List each={candidates()} keyExtractor={(it: any) => it.name} class="flex-1" empty={<Empty icon="search" title={tr("没有可添加的成员", "No matching members")} description={tr("调整搜索关键词或协议筛选。", "Try adjusting your search or protocol filter.")} />}>
+        {(item) => <View class="border-b border-grid">
           <CheckRow
             testID={`pick-member-${item().name}`}
             checked={p.selected().has(item().name)}
@@ -453,8 +453,8 @@ export function GroupEditorFields(p: {
   };
 
   const reorderRow = (member: () => string, idx: () => number, listLen: () => number) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 4, minHeight: 36, backgroundColor: colors().surface }}>
-      <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={member()} />}>{member()}</Text>
+    <View class="flex-row items-center gap-[6px] pl-[10px] pr-1 min-h-[36px] bg-surface">
+      <Text class="flex-1 min-w-0 text-[12.5px] text-text truncate" tooltip={<TooltipBubble text={member()} />}>{member()}</Text>
       <IconButton size={26} icon="arrowUp" label={tr("上移", "Move up")} disabled={idx() === 0} onPress={() => setActiveList(move(activeList(), idx(), -1))} />
       <IconButton size={26} icon="arrowDown" label={tr("下移", "Move down")} disabled={idx() >= listLen() - 1} onPress={() => setActiveList(move(activeList(), idx(), 1))} />
       <IconButton size={26} icon="x" label={tr("移除", "Remove")} onPress={() => setActiveList(activeList().filter((_, i) => i !== idx()))} />
@@ -466,9 +466,9 @@ export function GroupEditorFields(p: {
     else p.onRequestModalPicker?.();
   };
 
-  return <View style={{ gap: 11 }}>
+  return <View class="gap-[11px]">
     <Field testID="group-edit-name" label={tr("名称", "Name")} value={p.form().name} onChange={(v) => p.setForm({ ...p.form(), name: v })} />
-    <View style={{ gap: 6 }}>
+    <View class="gap-[6px]">
       <Label text={tr("类型", "Type")} muted size={12} weight={600} />
       <Select testID="group-edit-type" label={tr("类型", "Type")} value={p.form().type} onChange={(v) => p.setForm({ ...p.form(), type: v })} items={[
         { value: "select", title: tr("手动选择 (select)", "Manual (select)") },
@@ -483,7 +483,7 @@ export function GroupEditorFields(p: {
 
     {/* Mode banner & switch */}
     <If when={isSubscriptionGroup()}>
-      <View style={{ padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().text, "04") : tint(colors().bg, "80"), gap: 6 }}>
+      <View class="p-[10px] rounded-[10px] border border-border gap-[6px]" style={{ backgroundColor: colorScheme() === "dark" ? tint(colors().text, "04") : tint(colors().bg, "80") }}>
         <Row justify="space-between" gap={8}>
           <Row gap={6} style={{ flex: 1, minWidth: 0 }}>
             <Tag text={p.form().explicitMembers ? tr("自定义完整列表", "Custom full list") : tr("跟随订阅新增", "Follow subscription")} tone={p.form().explicitMembers ? "warn" : "accent"} />
@@ -532,9 +532,9 @@ export function GroupEditorFields(p: {
                 each={p.form().inheritedMembers}
                 keyExtractor={(m: string, idx: number) => `${idx}-${m}`}
                 estimatedItemSize={22}
-                style={{ flex: 1 }}
+                class="flex-1"
               >
-                {(m) => <View style={{ minHeight: 22, justifyContent: "center" }}><Label text={m()} muted size={12} lines={1} tooltip={m()} /></View>}
+                {(m) => <View class="min-h-[22px] justify-center"><Label text={m()} muted size={12} lines={1} tooltip={m()} /></View>}
               </List>
             </View>
           </If>
@@ -554,28 +554,25 @@ export function GroupEditorFields(p: {
       </Row>
 
       <If when={activeList().length > 0}>
-        <View style={{
-          height: Math.min(p.inModal ? (windowSize().height < 640 ? 200 : 250) : (windowSize().height < 640 ? 210 : 280), activeList().length * 37),
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: colors().border,
-          backgroundColor: colors().surface,
-          overflow: "hidden",
-        }}>
+        <View
+          class="rounded-[10px] border border-border bg-surface overflow-hidden"
+          style={{
+            height: Math.min(p.inModal ? (windowSize().height < 640 ? 200 : 250) : (windowSize().height < 640 ? 210 : 280), activeList().length * 37),
+          }}>
           <List
             testID="group-editor-members-list"
             each={activeList()}
             keyExtractor={(m: string, idx: number) => `${idx}-${m}`}
             estimatedItemSize={37}
-            style={{ flex: 1 }}
-            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+            class="flex-1"
+            separator={<View class="h-[1px] bg-grid" />}
           >
             {(m, i) => reorderRow(m, i, () => activeList().length)}
           </List>
         </View>
       </If>
       <If when={activeList().length === 0}>
-        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden", padding: 14, alignItems: "center" }}>
+        <View class="rounded-[10px] border border-border bg-surface overflow-hidden p-[14px] items-center">
           <Label
             text={p.form().explicitMembers ? tr("请至少添加一个成员", "Add at least one member") : tr("尚未追加本地节点，点击上方按钮添加", "No local members appended yet")}
             faint size={11.5}
@@ -768,11 +765,11 @@ export function QuickAddNodeModal(p: {
       <If when={parsing()}><Label text={tr("正在解析…", "Parsing…")} muted size={11.5} /></If>
 
       <If when={!!parseRes()?.ambiguousHttp}>
-        <Row gap={8} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: tint(colors().warn, "14"), borderWidth: 1, borderColor: tint(colors().warn, "30") }}>
+        <View class="flex-row items-center gap-2 px-[10px] py-[7px] rounded-[8px] border" style={{ backgroundColor: tint(colors().warn, "14"), borderColor: tint(colors().warn, "30") }}>
           <Label text={parseMode() === "nodes" ? tr("按 HTTP 代理节点解析", "Parsed as HTTP proxy node") : tr("识别为订阅链接，如需导入为 HTTP 节点请切换", "Detected as subscription URL")} size={11.5} />
-          <View style={{ flex: 1 }} />
+          <View class="flex-1" />
           <Action size="small" label={parseMode() === "nodes" ? tr("改为订阅链接", "Treat as URL") : tr("按 HTTP 节点导入", "Parse as HTTP node")} onPress={() => { const next = parseMode() === "nodes" ? "url" : "nodes"; parseMode.set(next); runParse(rawText(), next); }} />
-        </Row>
+        </View>
       </If>
 
       <If when={parseRes()?.kind === "url" && !parsedNodes().length}>
@@ -787,13 +784,13 @@ export function QuickAddNodeModal(p: {
             <Action size="small" quiet label={tr("清空", "None")} onPress={() => selectedIndexes.set(new Set())} />
           </Row>
         </Row>
-        <View style={{ height: Math.min(168, parsedNodes().length * 48), borderRadius: 10, borderWidth: 1, borderColor: colors().border, backgroundColor: colors().surface, overflow: "hidden" }}>
+        <View class="rounded-[10px] border border-border bg-surface overflow-hidden" style={{ height: Math.min(168, parsedNodes().length * 48) }}>
           <List
             each={parsedNodes()}
             keyExtractor={(node: any, idx: number) => `${idx}-${node.name ?? ""}-${node.server ?? ""}`}
             estimatedItemSize={48}
-            style={{ flex: 1 }}
-            separator={<View style={{ height: 1, backgroundColor: colors().grid }} />}
+            class="flex-1"
+            separator={<View class="h-[1px] bg-grid" />}
           >
             {(node, idx) => <CheckRow
               checked={selectedIndexes().has(idx())}
@@ -807,14 +804,14 @@ export function QuickAddNodeModal(p: {
 
       <If when={failures().length > 0}>
         <Collapsible title={tr(`${failures().length} 条解析失败（其余有效节点仍可导入）`, `${failures().length} failed lines (valid proxies can still be imported)`)} open={errorsOpen()} onToggle={() => errorsOpen.set(!errorsOpen())}>
-          <View style={{ gap: 4 }}>
+          <View class="gap-1">
             <Each of={failures()}>{(f) => <Label text={tr(`第 ${f().line} 行：${f().reason}`, `Line ${f().line}: ${f().reason}`)} color={colors().danger} size={11} lines={2} />}</Each>
           </View>
         </Collapsible>
       </If>
 
       <If when={!!p.activeProfileId && manualGroups().length > 0}>
-        <View style={{ gap: 6 }}>
+        <View class="gap-[6px]">
           <Label text={tr("追加到策略组（更新订阅后保留）", "Append to policy group (survives refresh)")} muted size={12} weight={600} />
           <Select label={tr("目标策略组", "Target policy group")} value={targetGroup()} onChange={(v) => targetGroup.set(v)} items={[{ value: "", title: tr("仅保存节点，暂不加入策略组", "Save node only (no group)") }, ...manualGroups().map((g: any) => ({ value: g.name, title: `${g.name} (${groupTypeLabel(g.type ?? "")})` }))]} />
         </View>
@@ -829,7 +826,7 @@ export function QuickAddNodeModal(p: {
         testIDPrefix="quick-manual"
       />
       <If when={!!p.activeProfileId && manualGroups().length > 0}>
-        <View style={{ gap: 6 }}>
+        <View class="gap-[6px]">
           <Label text={tr("追加到策略组", "Append to policy group")} muted size={12} weight={600} />
           <Select label={tr("目标策略组", "Target policy group")} value={targetGroup()} onChange={(v) => targetGroup.set(v)} items={[{ value: "", title: tr("暂不加入策略组", "None") }, ...manualGroups().map((g: any) => ({ value: g.name, title: g.name }))]} />
         </View>
@@ -1038,7 +1035,7 @@ export function ProfileProxyManagerModal(p: {
       <If when={inDetail()}>
         <Action quiet label={tr("← 返回列表", "← Back to list")} onPress={() => { editingNode.set(null); editingGroup.set(null); err.set(""); }} />
       </If>
-      <If when={!inDetail()}><View style={{ flex: 1 }} /></If>
+      <If when={!inDetail()}><View class="flex-1" /></If>
       <Row gap={8}>
         <Action label={tr("关闭", "Close")} onPress={() => void handleClose()} />
         <If when={inDetail()}>
@@ -1066,12 +1063,12 @@ export function ProfileProxyManagerModal(p: {
             each={filteredNodes()}
             keyExtractor={(n: any) => n.localId || n.source || n.name}
             estimatedItemSize={54}
-            style={{ flex: 1 }}
-            separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+            class="flex-1"
+            separator={<View class="h-[1px] bg-border" />}
             empty={<Empty icon="search" title={query().trim() ? tr("没有匹配的节点", "No matching proxies") : tr("暂无节点", "No proxies")} description={query().trim() ? tr("试试调整搜索关键词。", "Try another search query.") : tr("点击右上角“新增本地节点”添加。", "Tap Add local proxy to create one.")} />}
           >
             {(n) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View class="flex-1 min-w-0 gap-[2px]">
                 <Row gap={6}>
                   <Label text={n().name} weight={500} lines={1} tooltip={n().name} />
                   <If when={!n().source}><Tag text={tr("自建", "Local")} tone="accent" /></If>
@@ -1095,12 +1092,12 @@ export function ProfileProxyManagerModal(p: {
             each={managerGroups()}
             keyExtractor={(g: any) => g.source || g.name}
             estimatedItemSize={54}
-            style={{ flex: 1 }}
-            separator={<View style={{ height: 1, backgroundColor: colors().border }} />}
+            class="flex-1"
+            separator={<View class="h-[1px] bg-border" />}
             empty={<Empty icon="proxies" title={tr("暂无策略组", "No policy groups")} description={tr("此配置暂无可编辑策略组。", "This profile has no editable groups.")} />}
           >
             {(g) => <GroupRow hover gap={10} style={{ paddingHorizontal: 12, minHeight: 46 }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View class="flex-1 min-w-0 gap-[2px]">
                 <Row gap={6}>
                   <Label text={g().name} weight={500} lines={1} />
                   <If when={!!g().edited}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>

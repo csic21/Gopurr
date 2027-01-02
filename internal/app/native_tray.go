@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 )
 
 // NativeTrayMenu keeps the existing desktop menu's behavior in the model,
@@ -12,6 +13,9 @@ type NativeTrayMenu struct {
 	build    func() *Menu
 	serial   uint64
 	commands map[string]*MenuItem
+	mu       sync.Mutex
+	lastSig  string
+	hasSig   bool
 }
 
 type NativeTrayItem struct {
@@ -51,8 +55,38 @@ func (m *NativeTrayMenu) Snapshot(ctx context.Context) (any, error) {
 			}
 			return out
 		}
-		return walk(m.build().Items(), false), nil
+		items := m.build().Items()
+		sig := trayMenuSignature(items)
+		m.mu.Lock()
+		m.lastSig = sig
+		m.hasSig = true
+		m.mu.Unlock()
+		return walk(items, false), nil
 	})
+}
+
+// ObserveSignature evaluates fn on the main thread and reports whether the
+// tray menu signature changed since the last observation or snapshot. Returning
+// ok=false skips updating the stored signature. The first valid observation
+// records the baseline and returns changed=false.
+func (m *NativeTrayMenu) ObserveSignature(ctx context.Context, fn func() (string, bool)) (bool, error) {
+	val, err := nativeMain(ctx, func() (any, error) {
+		sig, ok := fn()
+		if !ok {
+			return false, nil
+		}
+		m.mu.Lock()
+		prev, had := m.lastSig, m.hasSig
+		m.lastSig = sig
+		m.hasSig = true
+		m.mu.Unlock()
+		return had && sig != prev, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	changed, _ := val.(bool)
+	return changed, nil
 }
 
 func (m *NativeTrayMenu) Activate(ctx context.Context, command string) (any, error) {

@@ -36,6 +36,9 @@ func Discover(ctx context.Context) ([]Application, error) {
 	if runtime.GOOS == "windows" {
 		return discoverWindows(ctx)
 	}
+	if runtime.GOOS == "linux" {
+		return DiscoverLinux(ctx)
+	}
 	if runtime.GOOS != "darwin" {
 		return nil, nil
 	}

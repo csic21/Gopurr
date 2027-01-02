@@ -1,7 +1,7 @@
 import { CheckboxControl } from "./ui";
 import { colorScheme, effect, Image, List, Scroll, signal, Text, View, windowSize } from 'nsh';
 import type { PageProps } from './types';
-import { Action, Empty, Feedback, Field, Group, GroupRow, Heading, Icon, Label, Modal, Row, SearchField, StatusDot, Tabs, Toggle, elevation, fmtTime, tint, RADIUS } from './ui';
+import { Action, Empty, Feedback, Field, Group, GroupRow, Heading, Icon, Label, Modal, Row, SearchField, StatusDot, Tabs, Toggle, elevation, fmtTime, tint } from './ui';
 import { Select } from './select';
 import { TooltipBubble } from './tooltip';
 import { colors } from '../theme';
@@ -30,35 +30,34 @@ const tab=signal('devices'),query=signal(''),error=signal(''),notice=signal(''),
 const quickNotice=signal('');
 
 // Shared motion: colour only, matching the rest of the desktop shell.
-const MOTION={transitionProperty:"background-color, border-color, color, opacity",transitionDuration:140,transitionTimingFunction:"ease-out"} as const;
+const MOTION_CLASS="transition-[background-color,border-color,color,opacity] duration-[140ms] ease-out";
 const compact=()=>windowSize().width<960||windowSize().height<660;
-const pagePad=()=>compact()?16:24;
-const pageBottom=()=>compact()?12:20;
-const ipWidth=()=>compact()?112:128;
-const stateWidth=()=>60;
-const actionsWidth=()=>compact()?192:200;
-const labelWidth=()=>compact()?148:156;
+const pagePadClass=()=>compact()?"px-4":"px-6";
+const pageBottomClass=()=>compact()?"pb-3":"pb-5";
+const ipWidthClass=()=>compact()?"w-[112px]":"w-[128px]";
+const actionsWidthClass=()=>compact()?"w-[192px]":"w-[200px]";
+const labelWidthClass=()=>compact()?"w-[148px]":"w-[156px]";
 
 function Chip(p:{name:string;active?:boolean;tone?:"success"|"accent"}) {
   const dark=()=>colorScheme()==="dark";
   const color=()=>p.tone==="success"?colors().success:colors().accent;
-  return <View style={{width:28,height:28,flexShrink:0,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:p.active?tint(color(),dark()?"16":"12"):(dark()?tint(colors().text,"08"):colors().hover),borderWidth:p.active?0:1,borderColor:colors().border,...MOTION}}><Icon name={p.name} size={14} color={p.active?color():colors().muted}/></View>;
+  return <View class={`w-7 h-7 shrink-0 rounded-[9px] items-center justify-center ${MOTION_CLASS} ${p.active?"":(dark()?"border border-border":"bg-hover border border-border")}`} style={p.active?{backgroundColor:tint(color(),dark()?"16":"12")}:dark()?{backgroundColor:tint(colors().text,"08")}:undefined}><Icon name={p.name} size={14} color={p.active?color():colors().muted}/></View>;
 }
 
 /** A grouped setting line: title and explanation on the left, controls on the right. */
 function InfoRow(p:{title:string;description?:string;icon?:string;active?:boolean;tone?:"success"|"accent";children?:any}) {
   return <GroupRow gap={14}>
     <If when={!!p.icon}><Chip name={p.icon??"circle"} active={p.active} tone={p.tone}/></If>
-    <View style={{flex:1,minWidth:0,gap:2}}>
+    <View class="flex-1 min-w-0 gap-[2px]">
       <Label text={p.title} weight={500} size={13} lines={2} tooltip={p.title}/>
       <If when={!!p.description}><Label text={p.description??''} muted size={11.5} lines={2} tooltip={p.description}/></If>
     </View>
-    <Row gap={8} style={{flexShrink:0}}>{p.children}</Row>
+    <View class="flex-row items-center gap-2 shrink-0">{p.children}</View>
   </GroupRow>;
 }
 
 function FieldLabel(p:{title:string;description?:string}) {
-  return <View style={{flex:1,minWidth:0,gap:2}}><Label text={p.title} weight={500} size={13} lines={2} tooltip={p.title}/><If when={!!p.description}><Label text={p.description??''} muted size={11.5} lines={2} tooltip={p.description}/></If></View>;
+  return <View class="flex-1 min-w-0 gap-[2px]"><Label text={p.title} weight={500} size={13} lines={2} tooltip={p.title}/><If when={!!p.description}><Label text={p.description??''} muted size={11.5} lines={2} tooltip={p.description}/></If></View>;
 }
 
 export function MeshPage(p:PageProps){
@@ -106,33 +105,33 @@ export function MeshPage(p:PageProps){
     return <Empty icon="search" title={tr('没有匹配的设备','No matching devices')} description={tr('没有设备匹配当前搜索。','No devices match the current search.')} action={()=><Action label={tr('清空搜索','Clear search')} onPress={()=>query.set('')}/>}/>;
   };
 
-  return <View style={{flex:1}}>
-    <View style={{paddingHorizontal:pagePad(),paddingTop:compact()?10:20,paddingBottom:compact()?8:12,gap:compact()?10:16}}>
+  return <View class="flex-1">
+    <View class={`${pagePadClass()} ${compact()?"pt-[10px] pb-2 gap-[10px]":"pt-5 pb-3 gap-4"}`}>
       <Heading title={tr('组网','Mesh')} description={tr('通过 Tailscale 连接自己的电脑、手机和服务器','Connect your computers, phones and servers through Tailscale')} action={()=><Row gap={6}><Action label={tr('邀请成员','Invite members')} onPress={()=>openURL('https://console.tailscale.com/admin/users')}/><Action label={tr('连接设置','Connection setup')} onPress={()=>guide.set(true)}/><Action label={tr('刷新组网','Refresh')} disabled={busy()} onPress={()=>action('refresh')}/></Row>}/>
 
       {/* Connection card: identity, one primary action, and the inbound access switch. */}
-      <View style={{borderRadius:RADIUS.surface,backgroundColor:colors().surface,backgroundImage:s().running||m().busy?"radial-gradient(ellipse farthest-side at 0% 0%, "+tint(railColor(),colorScheme()==="dark"?"14":"0f")+", transparent 70%)":undefined,borderWidth:1,borderColor:colors().border,boxShadow:elevation("surface"),overflow:"hidden"}}>
-        <View style={{flexDirection:"row",alignItems:"center",paddingHorizontal:16,paddingVertical:compact()?11:14,gap:14}}>
-          <View style={{flex:1,minWidth:0,gap:5}}>
-            <View style={{alignSelf:"flex-start",maxWidth:"100%",flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:6,height:24,paddingHorizontal:9,borderRadius:999,backgroundColor:s().running?tint(colors().success,colorScheme()==="dark"?"16":"12"):m().busy?tint(colors().accent,colorScheme()==="dark"?"16":"12"):colors().hover,borderWidth:1,borderColor:s().running?tint(colors().success,colorScheme()==="dark"?"26":"20"):m().busy?tint(colors().accent,colorScheme()==="dark"?"26":"20"):colors().border}}>
+      <View class="rounded-2xl bg-surface border border-border overflow-hidden" style={{backgroundImage:s().running||m().busy?"radial-gradient(ellipse farthest-side at 0% 0%, "+tint(railColor(),colorScheme()==="dark"?"14":"0f")+", transparent 70%)":undefined,boxShadow:elevation("surface")}}>
+        <View class={`flex-row items-center px-4 gap-[14px] ${compact()?"py-[11px]":"py-[14px]"}`}>
+          <View class="flex-1 min-w-0 gap-[5px]">
+            <View class={`self-start max-w-full shrink min-w-0 flex-row items-center gap-[6px] h-6 px-[9px] rounded-full border ${s().running||m().busy?"":"bg-hover border-border"}`} style={s().running?{backgroundColor:tint(colors().success,colorScheme()==="dark"?"16":"12"),borderColor:tint(colors().success,colorScheme()==="dark"?"26":"20")}:m().busy?{backgroundColor:tint(colors().accent,colorScheme()==="dark"?"16":"12"),borderColor:tint(colors().accent,colorScheme()==="dark"?"26":"20")}:undefined}>
               <StatusDot on={!!s().running} size={6} color={statusColor()} glow={!!s().running}/>
-              <Text style={{flexShrink:1,minWidth:0,fontSize:11.5,fontWeight:"600",letterSpacing:0.1,color:statusColor(),numberOfLines:1,textOverflow:"ellipsis"}}>{statusText()}</Text>
+              <Text class={`shrink min-w-0 text-[11.5px] font-semibold tracking-[0.1px] truncate ${s().running?"text-success":m().busy?"text-accent":"text-muted"}`}>{statusText()}</Text>
             </View>
-            <Row gap={8} style={{minWidth:0,alignItems:"baseline"}}>
-              <If when={!!identity()}><Text tooltip={<TooltipBubble text={identity()} />} style={{fontSize:compact()?14:15,fontWeight:"600",letterSpacing:-0.2,color:colors().text,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0}}>{identity()}</Text></If>
-              <Text tooltip={<TooltipBubble text={identityMeta()} />} style={{fontSize:11.5,color:colors().muted,numberOfLines:1,textOverflow:"ellipsis",flexShrink:1,minWidth:0,fontVariant:"tabular-nums"}}>{identityMeta()}</Text>
-            </Row>
+            <View class="flex-row items-baseline gap-2 min-w-0">
+              <If when={!!identity()}><Text tooltip={<TooltipBubble text={identity()} />} class={`${compact()?"text-[14px]":"text-[15px]"} font-semibold tracking-[-0.2px] text-text truncate shrink min-w-0`}>{identity()}</Text></If>
+              <Text tooltip={<TooltipBubble text={identityMeta()} />} class="text-[11.5px] text-muted truncate shrink min-w-0 tabular-nums">{identityMeta()}</Text>
+            </View>
           </View>
-          <Row gap={6} style={{flexShrink:0}}>
+          <View class="flex-row items-center gap-[6px] shrink-0">
             <If when={s().running&&!accessReady()}><Action label={tr('准备访问','Prepare access')} disabled={busy()} onPress={()=>prepare.set(true)}/></If>
             <Action label={s().running||s().authURL||m().busy?tr('断开组网','Disconnect'):tr('连接组网','Connect')} primary={!s().running} disabled={!(s().running||s().authURL||m().busy)&&working()} onPress={()=>s().running||s().authURL||m().busy?action('disconnect'):guide.set(true)}/>
-          </Row>
+          </View>
         </View>
-        <View style={{height:1,backgroundColor:colors().grid}}/>
-        <View style={{flexDirection:"row",alignItems:"center",paddingHorizontal:16,minHeight:compact()?46:50,gap:14}}>
+        <View class="h-[1px] bg-grid"/>
+        <View class={`flex-row items-center px-4 gap-[14px] ${compact()?"min-h-[46px]":"min-h-[50px]"}`}>
           <Chip name="shield" active={!!allowed()} tone="success"/>
-          <View style={{width:labelWidth(),flexShrink:0}}><Label text={tr('允许组网设备访问本机','Allow mesh devices to access this machine')} weight={500} size={13} lines={2} tooltip={tr('允许组网设备访问本机','Allow mesh devices to access this machine')}/></View>
-          <View style={{flex:1,minWidth:0}}><Label text={inboundDescription()} color={allowed()?colors().muted:colors().faint} size={12} lines={2} tooltip={inboundDescription()}/></View>
+          <View class={`${labelWidthClass()} shrink-0`}><Label text={tr('允许组网设备访问本机','Allow mesh devices to access this machine')} weight={500} size={13} lines={2} tooltip={tr('允许组网设备访问本机','Allow mesh devices to access this machine')}/></View>
+          <View class="flex-1 min-w-0"><Label text={inboundDescription()} color={allowed()?colors().muted:colors().faint} size={12} lines={2} tooltip={inboundDescription()}/></View>
           <Toggle checked={!!allowed()} disabled={busy()||!s().shieldsKnown||(!s().running&&!allowed())} label={tr('允许组网设备访问本机','Allow mesh devices to access this machine')} showLabel={false} onChange={v=>v?openPorts(true):action('shieldsUp')}/>
         </View>
       </View>
@@ -141,37 +140,37 @@ export function MeshPage(p:PageProps){
     </View>
 
     <If when={tab()==='devices'}>
-      <View style={{flex:1,paddingHorizontal:pagePad(),paddingBottom:pageBottom()}}>
-        <View style={{flex:1,borderRadius:RADIUS.surface,backgroundColor:colors().surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("surface"),overflow:"hidden"}}>
-          <View style={{minHeight:compact()?42:44,paddingHorizontal:14,flexDirection:"row",alignItems:"center",gap:10,borderBottomWidth:1,borderColor:colors().border,backgroundColor:colors().bg}}>
-            <View style={{width:compact()?260:300,maxWidth:"72%"}}><SearchField testID="mesh-search" value={query()} onChange={v=>query.set(v)} placeholder={tr('搜索设备、账号或虚拟 IP','Search devices, accounts or mesh IP')}/></View>
-            <View style={{flex:1}}/>
+      <View class={`flex-1 ${pagePadClass()} ${pageBottomClass()}`}>
+        <View class="flex-1 rounded-2xl bg-surface border border-border overflow-hidden" style={{boxShadow:elevation("surface")}}>
+          <View class={`${compact()?"min-h-[42px]":"min-h-[44px]"} px-[14px] flex-row items-center gap-[10px] border-b border-border bg-bg`}>
+            <View class={`${compact()?"w-[260px]":"w-[300px]"} max-w-[72%]`}><SearchField testID="mesh-search" value={query()} onChange={v=>query.set(v)} placeholder={tr('搜索设备、账号或虚拟 IP','Search devices, accounts or mesh IP')}/></View>
+            <View class="flex-1"/>
             <Label text={String(filtered().length)+" "+tr('台设备','devices')} muted size={11.5} tabular lines={1}/>
           </View>
           <If when={filtered().length>0}>
-            <View style={{minHeight:30,paddingHorizontal:14,flexDirection:"row",alignItems:"center",gap:12,borderBottomWidth:1,borderColor:colors().border}}>
-              <View style={{flex:1,minWidth:0}}><Text style={{fontSize:10.5,fontWeight:"500",letterSpacing:0.3,color:colors().faint,numberOfLines:1}}>{tr('设备','Device')}</Text></View>
-              <View style={{width:ipWidth()}}><Text style={{fontSize:10.5,fontWeight:"500",letterSpacing:0.3,color:colors().faint,numberOfLines:1}}>{tr('虚拟 IP','Mesh IP')}</Text></View>
-              <View style={{width:stateWidth()}}><Text style={{fontSize:10.5,fontWeight:"500",letterSpacing:0.3,color:colors().faint,numberOfLines:1}}>{tr('状态','State')}</Text></View>
-              <View style={{width:actionsWidth()}}/>
+            <View class="min-h-[30px] px-[14px] flex-row items-center gap-3 border-b border-border">
+              <View class="flex-1 min-w-0"><Text class="text-[10.5px] font-medium tracking-[0.3px] text-faint line-clamp-1">{tr('设备','Device')}</Text></View>
+              <View class={ipWidthClass()}><Text class="text-[10.5px] font-medium tracking-[0.3px] text-faint line-clamp-1">{tr('虚拟 IP','Mesh IP')}</Text></View>
+              <View class="w-[60px]"><Text class="text-[10.5px] font-medium tracking-[0.3px] text-faint line-clamp-1">{tr('状态','State')}</Text></View>
+              <View class={actionsWidthClass()}/>
             </View>
           </If>
-          <List each={filtered()} keyExtractor={(d:any)=>d.id} style={{flex:1}} separator={<View style={{height:1,backgroundColor:colors().grid}}/>} empty={<View style={{flex:1,justifyContent:"center"}}>{deviceEmpty()}</View>}>
-            {(device)=><View testID={"mesh-device-"+device().id} style={{flexDirection:"row",alignItems:"center",minHeight:52,paddingHorizontal:14,gap:12,backgroundColor:colors().surface,...MOTION}} hoverStyle={{backgroundColor:colors().hover}}>
+          <List each={filtered()} keyExtractor={(d:any)=>d.id} class="flex-1" separator={<View class="h-[1px] bg-grid"/>} empty={<View class="flex-1 justify-center">{deviceEmpty()}</View>}>
+            {(device)=><View testID={"mesh-device-"+device().id} class={`flex-row items-center min-h-[52px] px-[14px] gap-3 bg-surface hover:bg-hover ${MOTION_CLASS}`}>
               <Row gap={9} style={{flex:1,minWidth:0}}>
                 <StatusDot on={!!device().online} size={7} color={blocked().includes(device().id)?colors().danger:device().online?colors().success:colors().faint}/>
-                <View style={{flex:1,minWidth:0,gap:2}}>
+                <View class="flex-1 min-w-0 gap-[2px]">
                   <Label text={device().name+(device().id===s().self?.id?tr(' · 本机',' · This device'):'')} weight={500} size={13} lines={1} tooltip={device().name+(device().id===s().self?.id?tr(' · 本机',' · This device'):'')}/>
                   <Label text={device().owner||device().login||''} muted size={11.5} lines={1} tooltip={device().owner||device().login||''}/>
                 </View>
               </Row>
-              <View style={{width:ipWidth()}}><Label text={deviceIP(device())||'—'} muted size={12} tabular lines={1} tooltip={deviceIP(device())}/></View>
-              <View style={{width:stateWidth()}}><Label text={blocked().includes(device().id)?tr('已封禁','Blocked'):device().online?tr('在线','Online'):tr('离线','Offline')} color={blocked().includes(device().id)?colors().danger:device().online?colors().success:colors().muted} size={12} lines={1}/></View>
-              <Row gap={2} style={{width:actionsWidth(),flexShrink:0,justifyContent:"flex-end"}}>
+              <View class={ipWidthClass()}><Label text={deviceIP(device())||'—'} muted size={12} tabular lines={1} tooltip={deviceIP(device())}/></View>
+              <View class="w-[60px]"><Label text={blocked().includes(device().id)?tr('已封禁','Blocked'):device().online?tr('在线','Online'):tr('离线','Offline')} color={blocked().includes(device().id)?colors().danger:device().online?colors().success:colors().muted} size={12} lines={1}/></View>
+              <View class={`${actionsWidthClass()} flex-row items-center justify-end gap-[2px] shrink-0`}>
                 <If when={device().id!==s().self?.id}><Action testID={"mesh-connect-"+device().id} quiet label={tr('连接设备','Connect')} disabled={!device().online||blocked().includes(device().id)} onPress={()=>openQuick(device())}/></If>
                 <Action quiet label={tr('复制 IP','Copy IP')} disabled={!deviceIP(device())} onPress={()=>copy(deviceIP(device()))}/>
                 <Action quiet label={tr('详情','Details')} onPress={()=>detail.set(device())}/>
-              </Row>
+              </View>
             </View>}
           </List>
         </View>
@@ -179,7 +178,7 @@ export function MeshPage(p:PageProps){
     </If>
 
     <If when={tab()==='clipboard'}>
-      <Scroll style={{flex:1}} contentStyle={{paddingHorizontal:pagePad(),paddingBottom:pageBottom(),gap:12}}>
+      <Scroll class="flex-1" contentClass={`${pagePadClass()} ${pageBottomClass()} gap-3`}>
         <Group>
           <InfoRow icon="copy" active={!!clip().enabled} tone="success"
             title={tr('共享剪贴板','Clipboard sharing')}
@@ -203,12 +202,12 @@ export function MeshPage(p:PageProps){
               description={clip().pendingFile.ready
                 ?tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 已就绪，可直接粘贴，或保存到 Downloads/Gopurr`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Ready to paste, or save to Downloads/Gopurr`)
                 :tr(`来自 ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · 正在接收，完成后可直接粘贴`,`From ${clip().pendingFile.fromDevice} · ${formatClipBytes(clip().pendingFile.size)} · Receiving; paste becomes available when ready`)}>
-              <Row gap={8} style={{flexShrink:0}}>
+              <View class="flex-row items-center gap-2 shrink-0">
                 <Action testID="mesh-clip-save-file" primary label={tr('保存到下载','Save to Downloads')} disabled={busy()}
                   onPress={()=>void work(async()=>{const res=await p.call<any>('desktop.clipboard.saveFile',{token:clip().pendingFile.token});notice.set(tr(`已保存：${res.savedPath||res.fileName}`,`Saved: ${res.savedPath||res.fileName}`));})}/>
                 <Action testID="mesh-clip-dismiss-file" label={tr('忽略','Dismiss')} disabled={busy()}
                   onPress={()=>void work(async()=>{await p.call('desktop.clipboard.dismissFile',{token:clip().pendingFile.token});})}/>
-              </Row>
+              </View>
             </InfoRow>
           </Group>
         </If>
@@ -222,11 +221,11 @@ export function MeshPage(p:PageProps){
               <Each of={clipPeers()} key={(peer:any)=>peer.deviceId}>
                 {(peer:any)=><GroupRow gap={12}>
                   <StatusDot on={!!peer().online} size={7} color={peer().blocked?colors().danger:peer().online?colors().success:colors().faint}/>
-                  <View style={{flex:1,minWidth:0,gap:2}}>
+                  <View class="flex-1 min-w-0 gap-[2px]">
                     <Label text={peer().name} weight={500} size={13} lines={1} tooltip={peer().name}/>
                     <Label text={peerClipStatus(peer())} muted size={11.5} lines={1} tooltip={peerClipStatus(peer())} color={peer().pinMismatch?colors().danger:undefined}/>
                   </View>
-                  <Row gap={10} style={{flexShrink:0,alignItems:"center"}}>
+                  <View class="flex-row items-center gap-[10px] shrink-0">
                     <If when={peer().pinMismatch}>
                       <Action testID={"clip-repair-"+peer().deviceId} quiet danger label={tr('重新配对','Re-pair')} disabled={busy()}
                         onPress={()=>void work(async()=>{await p.call('desktop.clipboard.peer.update',{deviceId:peer().deviceId,resetPin:true});})}/>
@@ -243,13 +242,13 @@ export function MeshPage(p:PageProps){
                       items={clipboardDirectionItems()}
                       onChange={dir=>void work(async()=>{await p.call('desktop.clipboard.peer.update',{deviceId:peer().deviceId,...directionFlags(dir)});})}
                     />
-                  </Row>
+                  </View>
                 </GroupRow>}
               </Each>
             </Group>
           </If>
           <If when={clipPeers().length===0}>
-            <View style={{minHeight:190,borderRadius:RADIUS.surface,backgroundColor:colors().surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("surface"),justifyContent:"center"}}>
+            <View class="min-h-[190px] rounded-2xl bg-surface border border-border justify-center" style={{boxShadow:elevation("surface")}}>
               <Empty icon="copy" title={tr('当前没有其他组网设备','No other mesh devices')}
                 description={tr('在其他设备登录同一组网并开启「共享剪贴板」后，即可直接互相收发。','Sign in on another device and turn on Clipboard sharing to sync directly.')}/>
             </View>
@@ -259,7 +258,7 @@ export function MeshPage(p:PageProps){
     </If>
 
     <If when={tab()==='visits'}>
-      <View style={{flex:1,paddingHorizontal:pagePad(),paddingBottom:pageBottom(),gap:12}}>
+      <View class={`flex-1 ${pagePadClass()} ${pageBottomClass()} gap-3`}>
         <Group>
           <InfoRow icon="conns" title={tr('本机授权端口','Authorized local ports')} description={serviceProtocol(services())||tr('尚未授权任何端口','No ports authorized')}>
             <Action label={tr('编辑端口','Edit ports')} disabled={busy()} onPress={()=>openPorts(allowed())}/>
@@ -272,11 +271,11 @@ export function MeshPage(p:PageProps){
             <Label text={tr('访问记录','Access history')} weight={600} size={12} muted lines={1}/>
             <Action quiet label={tr('清空记录','Clear history')} disabled={busy()} onPress={()=>clear.set(true)}/>
           </Row>
-          <Scroll style={{flex:1}} contentStyle={{gap:12,paddingBottom:2}}>
+          <Scroll class="flex-1" contentClass="gap-3 pb-[2px]">
             <Group>
               <Each of={m().visits??[]} key={(visit:any)=>[visit.deviceID,visit.remote,visit.local,visit.protocol].filter(Boolean).join('|')}>
                 {(visit:any)=><GroupRow gap={12}>
-                  <View style={{flex:1,minWidth:0,gap:2}}>
+                  <View class="flex-1 min-w-0 gap-[2px]">
                     <Label text={visit().device||visit().remote||tr('未知设备','Unknown device')} weight={500} size={13} lines={1} tooltip={visit().device||visit().remote||tr('未知设备','Unknown device')}/>
                     <Label text={[visit().owner||visit().login,visit().protocol,(visit().remote??'')+' → '+(visit().local??'')].filter(Boolean).join(' · ')} muted size={11.5} lines={1} tooltip={[visit().owner||visit().login,visit().protocol,(visit().remote??'')+' → '+(visit().local??'')].filter(Boolean).join(' · ')}/>
                   </View>
@@ -289,7 +288,7 @@ export function MeshPage(p:PageProps){
           </Scroll>
         </If>
         <If when={!m().visits?.length}>
-          <View style={{flex:1,borderRadius:RADIUS.surface,backgroundColor:colors().surface,borderWidth:1,borderColor:colors().border,boxShadow:elevation("surface")}}>
+          <View class="flex-1 rounded-2xl bg-surface border border-border" style={{boxShadow:elevation("surface")}}>
             <Empty icon="activity" title={tr('暂无访问记录','No access history')} description={tr('记录显示到本机的组网连接，不代表远程登录成功。','Records show inbound mesh connections, not successful remote authentication.')}/>
           </View>
         </If>
@@ -297,7 +296,7 @@ export function MeshPage(p:PageProps){
     </If>
 
     <If when={tab()==='security'}>
-      <Scroll style={{flex:1}} contentStyle={{paddingHorizontal:pagePad(),paddingBottom:pageBottom(),gap:12}}>
+      <Scroll class="flex-1" contentClass={`${pagePadClass()} ${pageBottomClass()} gap-3`}>
         <Group>
           <InfoRow title={tr('启动时自动连接组网','Connect mesh on startup')} description={tr('使用本机保存的官方账号授权，不自动开放新端口','Use the saved authorization; no new ports are opened automatically')}>
             <Toggle checked={!!m().autoConnect} disabled={busy()} onChange={enabled=>void work(async()=>{await p.call('desktop.mesh.autoConnect',{enabled});})}/>
@@ -345,7 +344,7 @@ export function MeshPage(p:PageProps){
       </Group>
       <Group>
         <GroupRow gap={14}>
-          <View style={{flex:1,minWidth:0,gap:2}}>
+          <View class="flex-1 min-w-0 gap-[2px]">
             <Label text={tr('3 · 选择设备并打开连接客户端','3 · Choose a device and open a client')} weight={500} size={13} lines={2}/>
             <Label text={tr('在线不代表端口可访问；端口检测通过也不代表远程登录成功。首次连接默认关闭本机入站访问。','Online status does not prove port reachability; a successful port check does not prove remote authentication. Local inbound access is closed on first connection.')} muted size={11.5} lines={3}/>
           </View>
@@ -368,8 +367,8 @@ export function MeshPage(p:PageProps){
       <Group>
         <Each of={[[tr('账号','Account'),detail()?.owner||detail()?.login],[tr('系统','OS'),detail()?.os],['DNS',detail()?.dnsName],['IP',(detail()?.ips??[]).join('\n')],[tr('连接路径','Connection path'),detail()?.path],[tr('最后在线','Last seen'),fmtTime(detail()?.lastSeen)]]} key={(row:any)=>row[0]}>
           {(row)=><GroupRow gap={14} style={{alignItems:"flex-start"}}>
-            <View style={{width:96,flexShrink:0}}><Label text={row()[0]??''} muted size={12} lines={1}/></View>
-            <View style={{flex:1,minWidth:0}}><Label text={row()[1]||'—'} size={12.5} lines={4}/></View>
+            <View class="w-[96px] shrink-0"><Label text={row()[0]??''} muted size={12} lines={1}/></View>
+            <View class="flex-1 min-w-0"><Label text={row()[1]||'—'} size={12.5} lines={4}/></View>
           </GroupRow>}
         </Each>
       </Group>
@@ -380,21 +379,20 @@ export function MeshPage(p:PageProps){
         <Action testID="mesh-quick-probe" label={tr('检测连接','Check connection')} disabled={working()||!s().running||!quick()?.online} onPress={()=>void work(async()=>{probe.set(await p.call('desktop.mesh.probe',{id:quick()?.id,protocol:quickKind(),port:Number(quickPort())}));},true)}/>
         <Action testID="mesh-quick-launch" primary label={tr('打开客户端','Open client')} disabled={working()||!s().running||!quick()?.online||!accessReady()} onPress={()=>void work(connectQuick,true)}/>
     </Row>}>
-      <View testID="mesh-quick-content" style={{gap:12}}>
+      <View testID="mesh-quick-content" class="gap-3">
         <Row gap={8} style={{minWidth:0}}>
           <StatusDot on={!!quick()?.online} size={6}/>
-          <View style={{flex:1,minWidth:0}}><Label text={[quick()?.owner||quick()?.login,deviceIP(quick()),quick()?.online?tr('设备在线','Device online'):tr('设备离线','Device offline')].filter(Boolean).join(' · ')} muted size={11.5} lines={1} tooltip={[quick()?.owner||quick()?.login,deviceIP(quick()),quick()?.online?tr('设备在线','Device online'):tr('设备离线','Device offline')].filter(Boolean).join(' · ')}/></View>
+          <View class="flex-1 min-w-0"><Label text={[quick()?.owner||quick()?.login,deviceIP(quick()),quick()?.online?tr('设备在线','Device online'):tr('设备离线','Device offline')].filter(Boolean).join(' · ')} muted size={11.5} lines={1} tooltip={[quick()?.owner||quick()?.login,deviceIP(quick()),quick()?.online?tr('设备在线','Device online'):tr('设备离线','Device offline')].filter(Boolean).join(' · ')}/></View>
         </Row>
         <Tabs value={quickKind()} onChange={v=>{if(v===quickKind())return;quickKind.set(v);quickPort.set(String(({ssh:22,rdp:3389,vnc:5900} as any)[v]));probe.set(null);quickError.set('');quickNotice.set('');}} items={[{id:'ssh',label:'SSH'},{id:'rdp',label:tr('远程桌面','Remote desktop')},{id:'vnc',label:tr('屏幕共享','Screen sharing')}]}/>
         <Row gap={12} style={{alignItems:"flex-end"}}>
-          <View style={{width:112}}><Field label={tr('服务端口','Service port')} testID="mesh-quick-port" accessibilityLabel={tr('连接服务端口','Connection service port')} value={quickPort()} onChange={v=>{quickPort.set(v);probe.set(null);}}/></View>
-          <If when={quickKind()==='ssh'}><View style={{flex:1,minWidth:0}}><Field label={tr('用户名','Username')} testID="mesh-quick-user" accessibilityLabel={tr('SSH 用户名','SSH username')} value={quickUser()} onChange={v=>quickUser.set(v)} placeholder={tr('用户名（留空用客户端默认）','Username (client default if empty)')}/></View></If>
+          <View class="w-[112px]"><Field label={tr('服务端口','Service port')} testID="mesh-quick-port" accessibilityLabel={tr('连接服务端口','Connection service port')} value={quickPort()} onChange={v=>{quickPort.set(v);probe.set(null);}}/></View>
+          <If when={quickKind()==='ssh'}><View class="flex-1 min-w-0"><Field label={tr('用户名','Username')} testID="mesh-quick-user" accessibilityLabel={tr('SSH 用户名','SSH username')} value={quickUser()} onChange={v=>quickUser.set(v)} placeholder={tr('用户名（留空用客户端默认）','Username (client default if empty)')}/></View></If>
         </Row>
         <CheckboxControl testID="mesh-quick-remember" checked={remember()} onChange={({checked})=>remember.set(checked)} accessibilityLabel={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')}
-          style={{flexDirection:"row",alignItems:"center",gap:8,minHeight:24}}
-          focusVisibleStyle={{outlineWidth:2,outlineColor:colors().accent,borderRadius:4}}
-          indicatorStyle={{width:16,height:16,borderRadius:4,borderWidth:1,borderColor:remember()?colors().accent:colors().border,backgroundColor:remember()?colors().accent:colors().surface,alignItems:"center",justifyContent:"center",...MOTION}}
-          indicator={<If when={remember()}><Image src={checkMark} style={{width:13,height:13,tintColor:colors().accentText}}/></If>}>
+          class="flex-row items-center gap-2 min-h-[24px] focus-visible:outline-2 focus-visible:outline-accent focus-visible:rounded-[4px]"
+          indicatorClass={`w-4 h-4 rounded-[4px] border items-center justify-center ${MOTION_CLASS} ${remember()?"border-accent bg-accent":"border-border bg-surface"}`}
+          indicator={<If when={remember()}><Image src={checkMark} class="w-[13px] h-[13px]" style={{tintColor:colors().accentText}}/></If>}>
           <Label text={tr('记住连接方式（不保存密码）','Remember connection settings (no passwords)')} size={12}/>
         </CheckboxControl>
         <If when={!accessReady()}>

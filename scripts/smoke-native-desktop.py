@@ -36,14 +36,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=Path(__file__).resolve().parents[1] / "bin/native/Gopurr.app")
     parser.add_argument("--keep-home", action="store_true", help="retain this run's isolated directory for inspection")
-    parser.add_argument("--stdio", action="store_true", help="test the Linux NSH package")
+    parser.add_argument("--stdio", action="store_true", help="test the standalone NSH stdio package (Linux directory or macOS .app)")
     args = parser.parse_args()
     bundle = args.bundle.resolve()
     backend = bundle / "Contents/Resources/gopurr-desktop"
     frontend = bundle / "Contents/MacOS/GopurrNative"
     if args.stdio:
-        backend = bundle / "nsh/assets/gopurr-desktop"
-        frontend = bundle / "GopurrLab"
+        if (bundle / "Contents/Info.plist").is_file():
+            import plistlib
+            with (bundle / "Contents/Info.plist").open("rb") as source:
+                frontend = bundle / "Contents/MacOS" / plistlib.load(source)["CFBundleExecutable"]
+            backend = bundle / "Contents/Resources/nsh/assets/gopurr-desktop"
+        else:
+            backend = bundle / "nsh/assets/gopurr-desktop"
+            frontend = bundle / "GopurrLab"
     elif not frontend.is_file():
         # The bundle's executable is authoritative if its name changes.
         import plistlib

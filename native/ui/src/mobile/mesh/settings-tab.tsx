@@ -5,7 +5,7 @@ import { Action, Group, GroupRow, Notice, SectionLabel, ToggleSwitch } from "../
 import type { MeshController } from "./state";
 
 export function MeshSettingsTab(p: { ctrl: MeshController }) {
-  return <Scroll testID="mesh-settings-scroll" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}>
+  return <Scroll testID="mesh-settings-scroll" class="flex-1" contentClass="px-4 pb-6 gap-[14px]">
     <SectionLabel title={tr("连接行为", "Connection behavior")} />
     <Group>
       <GroupRow

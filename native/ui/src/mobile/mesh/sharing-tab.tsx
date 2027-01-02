@@ -20,7 +20,7 @@ export function MeshSharingTab(p: { ctrl: MeshController }) {
     if (!p.ctrl.isDisposed()) { haptic("confirm"); showToast(tr("访问记录已清空", "Access history cleared")); }
   }
 
-  return <Scroll testID="mesh-sharing-scroll" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }} keyboardShouldPersistTaps="handled">
+  return <Scroll testID="mesh-sharing-scroll" class="flex-1" contentClass="px-4 pb-6 gap-[14px]" keyboardShouldPersistTaps="handled">
     <SectionLabel title={tr("本机入站访问", "Local inbound access")} />
     <If when={!p.ctrl.status()?.shieldsKnown}>
       <Notice
@@ -34,7 +34,7 @@ export function MeshSharingTab(p: { ctrl: MeshController }) {
           title={tr("入站状态待确认", "Inbound state unknown")}
           subtitle={p.ctrl.servicesText() || tr("尚未授权端口", "No authorized ports")}
         >
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          <View class="flex-row gap-2 flex-wrap">
             <Action testID="mesh-services-edit" label={tr("授权端口", "Authorize ports")} disabled={p.ctrl.busy()} onPress={p.ctrl.openPortsSheet} />
             <Action testID="mesh-services-block" danger label={tr("关闭入站访问", "Close inbound access")} disabled={p.ctrl.busy()} onPress={() => void p.ctrl.runAction("block")} />
           </View>
@@ -73,7 +73,7 @@ export function MeshSharingTab(p: { ctrl: MeshController }) {
     </If>
     <Label text={tr("授权只放行指定端口的组网流量，不会自动启动对应服务；本地代理端口不可开放。", "Authorization permits mesh traffic on explicit ports only and does not start services. Local proxy ports cannot be opened.")} muted size={11.5} />
 
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }}>
+    <View class="flex-row items-center justify-between pt-1">
       <SectionLabel title={tr("访问记录", "Access history")} trailing={(p.ctrl.snap()?.visits ?? []).length ? String((p.ctrl.snap()?.visits ?? []).length) : undefined} />
       <If when={(p.ctrl.snap()?.visits ?? []).length > 0}>
         <Action testID="mesh-clear-history" quiet danger size="compact" label={tr("清空记录", "Clear history")} disabled={p.ctrl.busy()} onPress={() => void confirmClearHistory()} />
@@ -118,7 +118,7 @@ export function MeshPortsSheet(p: { ctrl: MeshController }) {
     title={tr("授权本机服务端口", "Authorize local service ports")}
     subtitle={tr("仅放行指定端口的组网流量，不会自动启动服务。", "Permits mesh traffic on explicit ports only; does not start services.")}
     error={p.ctrl.portsSheetError()}
-    footer={() => <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+    footer={() => <View class="flex-row gap-2 justify-end flex-wrap">
       <Action label={tr("取消", "Cancel")} disabled={p.ctrl.busy()} onPress={() => { p.ctrl.portsSheetOpen.set(false); p.ctrl.portsSheetError.set(""); }} />
       <Action
         testID="mesh-services-open"
@@ -128,10 +128,10 @@ export function MeshPortsSheet(p: { ctrl: MeshController }) {
         onPress={() => void p.ctrl.openServices()}
       />
     </View>}>
-    <View style={{ gap: 12 }}>
-      <View style={{ gap: 6 }}>
+    <View class="gap-3">
+      <View class="gap-[6px]">
         <Label text={tr("常用端口预设", "Quick port presets")} bold size={12} muted />
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        <View class="flex-row gap-2 flex-wrap">
           <Each of={[...INBOUND_PRESETS]} key={(pr) => pr}>
             {(pr) => <Action
               size="compact"

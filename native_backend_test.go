@@ -169,3 +169,68 @@ func TestHandleHostClipboardWriteSensitiveAndRemoteTokenProtection(t *testing.T)
 		t.Fatalf("malformed JSON invoked clipboard writer: plain=%v sensitive=%v", plainCalls, sensitiveCalls)
 	}
 }
+
+func TestResolveDarwinBundleFrontend(t *testing.T) {
+	root := t.TempDir()
+	makeExe := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Production Gopurr.app layout.
+	prodApp := filepath.Join(root, "Gopurr.app")
+	prodBackend := filepath.Join(prodApp, "Contents", "Resources", "nsh", "assets", "gopurr-desktop")
+	prodFrontend := filepath.Join(prodApp, "Contents", "MacOS", "Gopurr")
+	makeExe(prodBackend, 0o755)
+	makeExe(prodFrontend, 0o755)
+	got, err := resolveDarwinBundleFrontend(prodBackend)
+	if err != nil || got != prodFrontend {
+		t.Fatalf("prod frontend = %q, %v; want %q", got, err, prodFrontend)
+	}
+
+	// Lab GopurrLab.app layout with another executable alongside prefers bundle stem.
+	labApp := filepath.Join(root, "GopurrLab.app")
+	labBackend := filepath.Join(labApp, "Contents", "Resources", "nsh", "assets", "gopurr-desktop")
+	labFrontend := filepath.Join(labApp, "Contents", "MacOS", "GopurrLab")
+	makeExe(labBackend, 0o755)
+	makeExe(labFrontend, 0o755)
+	makeExe(filepath.Join(labApp, "Contents", "MacOS", "Gopurr"), 0o755)
+	got, err = resolveDarwinBundleFrontend(labBackend)
+	if err != nil || got != labFrontend {
+		t.Fatalf("lab frontend = %q, %v; want %q", got, err, labFrontend)
+	}
+
+	// Custom-named bundle with a single executable.
+	customApp := filepath.Join(root, "Custom.app")
+	customBackend := filepath.Join(customApp, "Contents", "Resources", "nsh", "assets", "gopurr-desktop")
+	customFrontend := filepath.Join(customApp, "Contents", "MacOS", "RenamedBinary")
+	makeExe(customBackend, 0o755)
+	makeExe(customFrontend, 0o755)
+	makeExe(filepath.Join(customApp, "Contents", "MacOS", "notes.txt"), 0o644)
+	got, err = resolveDarwinBundleFrontend(customBackend)
+	if err != nil || got != customFrontend {
+		t.Fatalf("custom frontend = %q, %v; want %q", got, err, customFrontend)
+	}
+
+	// Ambiguous executables without matching stem/Gopurr/GopurrLab fail clearly.
+	ambigApp := filepath.Join(root, "Ambig.app")
+	ambigBackend := filepath.Join(ambigApp, "Contents", "Resources", "nsh", "assets", "gopurr-desktop")
+	makeExe(ambigBackend, 0o755)
+	makeExe(filepath.Join(ambigApp, "Contents", "MacOS", "One"), 0o755)
+	makeExe(filepath.Join(ambigApp, "Contents", "MacOS", "Two"), 0o755)
+	if _, err := resolveDarwinBundleFrontend(ambigBackend); err == nil {
+		t.Fatal("expected error for ambiguous Contents/MacOS executables")
+	}
+
+	// Non-bundle path and relative path fail clearly.
+	for _, bad := range []string{filepath.Join(root, "bin", "gopurr-desktop"), "relative/gopurr-desktop"} {
+		if _, err := resolveDarwinBundleFrontend(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}

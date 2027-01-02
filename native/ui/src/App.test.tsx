@@ -5,7 +5,7 @@ import { parseAdvancedYaml } from "./mobile/proxy-helpers";
 
 function host(empty = false) {
   const dispatch = fixtureTransport(empty);
-  return { handlers: { "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true }, "android.file.save": { saved: true }, "android.file.pick": { cancelled: true }, "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true }, "engine.dispatch": async (data: unknown) => {
+  return { handlers: { "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true }, "android.file.save": { saved: true }, "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true }, "engine.dispatch": async (data: unknown) => {
     const request = data as { method: string; params: Record<string, unknown> };
     return { result: await dispatch(request.method, request.params) };
   } } };
@@ -528,9 +528,7 @@ test("mobile Mesh page connects, authorizes ports, probes/blocks peers, and enab
         "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true },
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
-        "android.clipboard.write": { written: true },
         "android.clipboard.read": { kind: "text", text: "mobile-secret-1" },
-        "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
           const result = await dispatch(request.method, request.params) as Record<string, unknown>;
@@ -576,7 +574,7 @@ test("mobile Mesh page connects, authorizes ports, probes/blocks peers, and enab
   await app.press("id:mesh-tab-devices");
   await app.waitFor("id:mesh-copy-peer-1");
   await app.press("id:mesh-copy-peer-1");
-  expect(app.host.calls().some(c => c.name === "android.clipboard.write" && (c.data as { text?: string }).text === "100.64.0.1")).toBe(true);
+  expect(app.clipboard()).toBe("100.64.0.1");
 
   await app.press("id:mesh-device-peer-1");
   await app.waitFor("id:mesh-probe-port-peer-1");
@@ -627,7 +625,6 @@ test("mobile Mesh clipboard requires opt-in, prompts for background permission, 
         "android.notifications": { granted: true, enabled: true, canRequest: false, traffic: true },
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
-        "android.clipboard.write": { written: true },
         "android.clipboard.read": { kind: "text", text: "mobile-clipboard-text" },
         "android.clipboard.permissions": () => ({ batteryIgnored, notificationsGranted: true, notificationsCanRequest: false }),
         "android.clipboard.requestBackground": () => {
@@ -635,7 +632,6 @@ test("mobile Mesh clipboard requires opt-in, prompts for background permission, 
           return { batteryIgnored: true, notificationsGranted: true, notificationsCanRequest: false };
         },
         "android.clipboard.openPermissions": () => ({ batteryIgnored, notificationsGranted: true, notificationsCanRequest: false }),
-        "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
           return { result: await dispatch(request.method, request.params) };
@@ -696,7 +692,6 @@ test("mobile Mesh clipboard shows incoming pending file card and triggers saveFi
         "android.appearance": { ok: true },
         "android.clipboard.permissions": { batteryIgnored: true, notificationsGranted: true, notificationsCanRequest: false },
         "android.clipboard.saveFile": { started: true },
-        "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
           const result = await dispatch(request.method, request.params) as Record<string, unknown>;
@@ -754,7 +749,6 @@ test("mobile Mesh login opens Android browser URL and falls back cleanly without
         "android.notifications": { granted: false, enabled: false, canRequest: true, traffic: true },
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
-        "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const request = data as { method: string; params: Record<string, unknown> };
           if (request.method === "mesh.action" && request.params.action === "connect") {
@@ -782,7 +776,7 @@ test("mobile Mesh login opens Android browser URL and falls back cleanly without
   await app.press("id:mesh-connect");
   await app.waitFor("id:mesh-login");
   await app.press("id:mesh-login");
-  expect(app.host.calls().some(c => c.name === "android.url.open" && (c.data as { url?: string }).url === "https://login.tailscale.com/a/test-node")).toBe(true);
+  expect(app.openedUrls()).toContain("https://login.tailscale.com/a/test-node");
 });
 
 test("mobile Mesh page falls back gracefully when Android clipboard/URL bridge is unavailable", async () => {
@@ -970,7 +964,6 @@ test("Mesh shieldsKnown=false keeps defensive block path, block confirmation can
         "android.scope.get": { mode: "all", packages: [], excludeSelf: true },
         "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
         "android.appearance": { ok: true },
-        "android.url.open": { opened: true },
         "engine.dispatch": async (data: unknown) => {
           const req = data as { method: string; params: Record<string, unknown> };
           if (req.method === "mesh.action" && req.params.action === "login") {
@@ -1006,10 +999,10 @@ test("Mesh shieldsKnown=false keeps defensive block path, block confirmation can
   await app.press("id:open-mesh");
   await app.press("id:mesh-connect");
   // Auto-open fires exactly once for the same authURL even after refresh.
-  await app.waitUntil(() => app.host.calls().filter(c => c.name === "android.url.open").length === 1);
+  await app.waitUntil(() => app.openedUrls().length === 1);
   await app.press("id:mesh-refresh");
   await app.wait(100);
-  expect(app.host.calls().filter(c => c.name === "android.url.open").length).toBe(1);
+  expect(app.openedUrls()).toEqual(["https://login.tailscale.com/a/dedup"]);
 
   // Transition to connected with shieldsKnown=false.
   await dispatch("mesh.action", { action: "connect" });
@@ -1372,4 +1365,44 @@ test("parseAdvancedYaml preserves # in values and supports block lists", () => {
       alpn: ["h2", "http/1.1"],
     },
   });
+});
+
+test("mobile profile import uses native Picker.pickFiles and strips UTF-8 BOM", async () => {
+  const dispatch = fixtureTransport(true);
+  const app = await open("../App.tsx", {
+    locale: "en-US",
+    platform: "android",
+    width: 390,
+    height: 844,
+    host: {
+      params: { android: true },
+      handlers: {
+        "android.session": { phase: "idle", generation: 0, busy: false, connected: false, scope: { mode: "all", packages: [], excludeSelf: true } },
+        "android.notifications": { granted: true, enabled: true, canRequest: false, traffic: true },
+        "android.update": { supported: false, phase: "unsupported", currentVersion: "0.0.0", currentVersionCode: 0, version: "", notes: "", downloaded: 0, total: 0, error: "", detail: "", canInstall: true },
+        "android.appearance": { ok: true },
+        "engine.dispatch": async (data: unknown) => {
+          const request = data as { method: string; params: Record<string, unknown> };
+          return { result: await dispatch(request.method, request.params) };
+        },
+      },
+    },
+  });
+  app.onPick(() => [{
+    name: "imported.yaml",
+    type: "text/yaml",
+    data: new TextEncoder().encode("\uFEFFproxies: []\nrules:\n  - MATCH,DIRECT\n"),
+  }]);
+  await app.press("id:nav-profiles");
+  await app.waitFor("id:import-file");
+  await app.press("id:import-file");
+  await app.waitUntil(() => app.picks().length === 1);
+  expect(app.picks()[0]).toMatchObject({ kind: "files", multiple: false, maxSize: 8 * 1024 * 1024 });
+  await app.waitUntil(() => app.enabled("id:import-profile"));
+  await app.press("id:import-profile");
+  await app.waitUntil(() => app.host.calls().some(c => (c.data as { method?: string })?.method === "profiles.import"));
+  const req = app.host.calls().find(c => (c.data as { method?: string })?.method === "profiles.import")!;
+  const params = (req.data as { params?: { name?: string; yaml?: string } }).params ?? {};
+  expect(params.name).toBe("imported.yaml");
+  expect(params.yaml).toBe("proxies: []\nrules:\n  - MATCH,DIRECT");
 });

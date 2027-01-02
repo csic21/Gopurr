@@ -5,8 +5,8 @@ import { deviceIP, formatPathShort, PROBE_PRESETS, type MeshDevice } from "../..
 import { androidHost, haptic } from "../platform";
 import { awaitingMeshPermission } from "../store";
 import {
-  Action, BottomSheet, cardBorder, CardFrame, confirmDialog, Empty, Group, GroupRow,
-  Icon, Label, Notice, PressableRow, RADIUS, SearchField, SectionLabel, StatusDot,
+  Action, BottomSheet, CardFrame, confirmDialog, Empty, Group, GroupRow,
+  Icon, Label, Notice, PressableRow, SearchField, SectionLabel, StatusDot,
   StatusPill, Tag, TextInput, tint,
 } from "../ui";
 import { formatMeshTime, type MeshController } from "./state";
@@ -19,7 +19,7 @@ function SetupGuide(p: { ctrl: MeshController }) {
     p.ctrl.status()?.state === "NeedsMachineAuth" ||
     !!p.ctrl.snap()?.busy ||
     p.ctrl.status()?.state === "Starting";
-  return <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 12 }}>
+  return <View class="px-4 py-3 gap-3">
     <Group>
       <GroupRow
         icon="network"
@@ -36,7 +36,7 @@ function SetupGuide(p: { ctrl: MeshController }) {
         valueTone={step1Done() ? "success" : "accent"}
       >
         <If when={!!p.ctrl.status()?.authURL}>
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          <View class="flex-row gap-2 flex-wrap">
             <Action testID="mesh-copy-auth-url" size="compact" label={tr("复制登录链接", "Copy sign-in URL")} disabled={p.ctrl.working()} onPress={() => void p.ctrl.copyAuthURL()} />
           </View>
         </If>
@@ -61,9 +61,9 @@ function SetupGuide(p: { ctrl: MeshController }) {
 }
 
 export function MeshDevicesTab(p: { ctrl: MeshController }) {
-  return <View style={{ flex: 1, minHeight: 0 }}>
+  return <View class="flex-1 min-h-0">
     <If when={p.ctrl.devices().length > 0}>
-      <View style={{ paddingHorizontal: 16, paddingBottom: 10 }}>
+      <View class="px-4 pb-[10px]">
         <SearchField
           testID="mesh-device-search"
           value={p.ctrl.search()}
@@ -78,7 +78,7 @@ export function MeshDevicesTab(p: { ctrl: MeshController }) {
       keyExtractor={(d) => d.id}
       refreshing={p.ctrl.working()}
       onRefresh={() => { haptic("impact"); void p.ctrl.runAction("refresh"); }}
-      style={{ flex: 1 }}
+      class="flex-1"
       empty={
         !p.ctrl.status()?.running && !p.ctrl.devices().length
           ? <SetupGuide ctrl={p.ctrl} />
@@ -100,33 +100,26 @@ export function MeshDevicesTab(p: { ctrl: MeshController }) {
         const ip = () => deviceIP(d());
         const blockedDevice = () => p.ctrl.isBlocked(d().id);
         const meta = () => [ip() || "—", d().os, formatPathShort(d().path)].filter(Boolean).join(" · ");
-        return <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+        return <View class="px-4 pb-2">
           <CardFrame radius={12}>
-            <View style={{
-              flexDirection: "row", alignItems: "center", minHeight: 64,
-              borderRadius: 12, borderWidth: 1, borderColor: cardBorder(),
-              backgroundColor: colors().surface, overflow: "hidden",
-            }}>
+            <View class="flex-row items-center min-h-[64px] rounded-[12px] border border-card-border bg-surface overflow-hidden">
               <PressableRow
                 testID={`mesh-device-${d().id}`}
                 onPress={() => p.ctrl.openDeviceSheet(d())}
-                style={{ flex: 1, minHeight: 64 }}
-                hoverStyle={{ backgroundColor: colors().hover }}
-                activeStyle={{ opacity: 0.82 }}
-                focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-                <View android={{ ripple: { color: tint(colors().accent, "1a") } }} style={{ flex: 1, minHeight: 64, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 14, paddingRight: 6, paddingVertical: 10 }}>
+                class="flex-1 min-h-[64px] hover:bg-hover active:opacity-[0.82] focus-visible:outline-2 focus-visible:outline-accent">
+                <View android={{ ripple: { color: tint(colors().accent, "1a") } }} class="flex-1 min-h-[64px] flex-row items-center gap-3 pl-[14px] pr-[6px] py-[10px]">
                   <StatusDot tone={blockedDevice() ? "danger" : d().online ? "success" : "muted"} size={8} />
-                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Text style={{ fontSize: 14, fontWeight: "600", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}>{d().name}</Text>
+                  <View class="flex-1 min-w-0 gap-[3px]">
+                    <View class="flex-row items-center gap-[6px]">
+                      <Text class="text-[14px] font-semibold text-text truncate shrink">{d().name}</Text>
                       <If when={isSelf()}><Tag text={tr("本机", "This device")} tone="accent" /></If>
                       <If when={blockedDevice()}><Tag text={tr("已封禁", "Blocked")} tone="danger" /></If>
                     </View>
-                    <Text style={{ fontSize: 12, color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1, textOverflow: "ellipsis" }}>{meta()}</Text>
+                    <Text class="text-[12px] text-muted tabular-nums truncate">{meta()}</Text>
                   </View>
                 </View>
               </PressableRow>
-              <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 8, gap: 2, flexShrink: 0 }}>
+              <View class="flex-row items-center pr-2 gap-[2px] shrink-0">
                 <Action testID={`mesh-copy-${d().id}`} quiet size="compact" label={tr("复制 IP", "Copy IP")} disabled={!ip()} onPress={() => void p.ctrl.copyIP(ip())} />
                 <Icon name="chevronRight" size={16} color={colors().faint} />
               </View>
@@ -165,9 +158,9 @@ export function MeshDeviceSheet(p: { ctrl: MeshController }) {
     subtitle={[p.ctrl.selectedDevice()?.owner || p.ctrl.selectedDevice()?.login, deviceIP(p.ctrl.selectedDevice() ?? undefined)].filter(Boolean).join(" · ")}
     error={p.ctrl.deviceSheetError()}>
     <If when={!!p.ctrl.selectedDevice()}>
-      <View style={{ gap: 14 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View class="gap-[14px]">
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="flex-row items-center gap-[6px]">
             <StatusPill
               label={p.ctrl.selBlocked() ? tr("已封禁", "Blocked") : p.ctrl.selectedDevice()?.online ? tr("在线", "Online") : tr("离线", "Offline")}
               tone={p.ctrl.selBlocked() ? "danger" : p.ctrl.selectedDevice()?.online ? "success" : "muted"}
@@ -178,9 +171,9 @@ export function MeshDeviceSheet(p: { ctrl: MeshController }) {
         </View>
 
         <If when={!p.ctrl.selIsSelf()}>
-          <View style={{ gap: 10 }}>
+          <View class="gap-[10px]">
             <SectionLabel title={tr("端口连通性检测", "Port reachability check")} />
-            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <View class="flex-row gap-2 flex-wrap">
               <Each of={[...PROBE_PRESETS]} key={(pr) => pr.port}>
                 {(pr) => {
                   const active = () => p.ctrl.selPort().trim() === pr().port;
@@ -193,22 +186,14 @@ export function MeshDeviceSheet(p: { ctrl: MeshController }) {
                       p.ctrl.deviceSheetError.set("");
                       p.ctrl.probePorts.set({ ...p.ctrl.probePorts(), [dev.id]: pr().port });
                     }}
-                    style={{
-                      minHeight: 36, paddingHorizontal: 12, paddingVertical: 6,
-                      borderRadius: RADIUS.control, alignItems: "center", justifyContent: "center",
-                      backgroundColor: active() ? tint(colors().accent, "18") : colors().bg,
-                      borderWidth: 1, borderColor: active() ? colors().accent : colors().border,
-                    }}
-                    hoverStyle={{ backgroundColor: colors().hover }}
-                    activeStyle={{ opacity: 0.8 }}
-                    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-                    disabledStyle={{ opacity: 0.4 }}>
-                    <Text style={{ fontSize: 12.5, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, fontVariant: "tabular-nums" }}>{pr().label}</Text>
+                    class={`min-h-[36px] px-3 py-[6px] rounded-[10px] items-center justify-center border hover:bg-hover active:opacity-80 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${active() ? "border-accent" : "bg-bg border-border"}`}
+                    style={active() ? { backgroundColor: tint(colors().accent, "18") } : undefined}>
+                    <Text class={`text-[12.5px] tabular-nums ${active() ? "font-semibold text-accent" : "font-medium text-text"}`}>{pr().label}</Text>
                   </PressableRow>;
                 }}
               </Each>
             </View>
-            <View style={{ gap: 6 }}>
+            <View class="gap-[6px]">
               <Label text={tr("目标端口", "Target port")} bold size={12} muted />
               <TextInput
                 testID={`mesh-probe-port-${p.ctrl.selectedDevice()?.id ?? ""}`}
@@ -223,16 +208,11 @@ export function MeshDeviceSheet(p: { ctrl: MeshController }) {
                 autoCorrect={false}
                 autoComplete="off"
                 accessibilityLabel={tr("检测端口", "Probe port")}
-                style={{
-                  minHeight: 44, paddingHorizontal: 12, paddingVertical: 10,
-                  borderWidth: 1, borderColor: colors().border, borderRadius: RADIUS.control,
-                  color: colors().text, fontSize: 14, fontVariant: "tabular-nums",
-                  backgroundColor: colors().bg, placeholderColor: colors().faint,
-                }}
-                focusStyle={{ borderColor: colors().accent }}
+                class="min-h-[44px] px-3 py-[10px] border border-border rounded-[10px] text-text text-[14px] tabular-nums bg-bg focus:border-accent"
+                style={{ placeholderColor: colors().faint }}
               />
             </View>
-            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <View class="flex-row gap-2 flex-wrap">
               <Action
                 testID={`mesh-probe-${p.ctrl.selectedDevice()?.id ?? ""}`}
                 primary
@@ -257,7 +237,7 @@ export function MeshDeviceSheet(p: { ctrl: MeshController }) {
           </View>
         </If>
 
-        <View style={{ gap: 8 }}>
+        <View class="gap-2">
           <SectionLabel title={tr("设备信息", "Device details")} />
           <Group>
             <GroupRow

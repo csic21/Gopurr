@@ -22,6 +22,14 @@
       ],
       "max": 1
     },
+    "clipboard": true,
+    "picker": true,
+    "openUrl": {
+      "schemes": [
+        "http",
+        "https"
+      ]
+    },
     "host": [
       "engine.dispatch",
       "desktop.dispatch",
@@ -40,7 +48,6 @@
       "android.apps",
       "android.scope.get",
       "android.scope.set",
-      "android.file.pick",
       "android.file.save",
       "android.notifications",
       "android.notifications.request",
@@ -52,8 +59,6 @@
       "android.update.download",
       "android.update.cancel",
       "android.update.install",
-      "android.url.open",
-      "android.clipboard.write",
       "android.clipboard.read",
       "android.clipboard.permissions",
       "android.clipboard.requestBackground",

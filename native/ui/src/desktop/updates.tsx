@@ -1,8 +1,7 @@
 import { Meter } from "./ui";
 import { Animated, cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, View } from 'nsh';
 import type { PageProps } from './types';
-import { Action, Label, MarkdownText, Modal, Row, fmtBytes, RADIUS } from './ui';
-import { colors } from '../theme';
+import { Action, Label, MarkdownText, Modal, Row, fmtBytes } from './ui';
 import { tr } from '../i18n';
 import { nativeCall } from "./client";
 
@@ -20,14 +19,15 @@ function UpdateProgress(p:{value:number;indeterminate:()=>boolean}) {
   const shift=()=>position.interpolate({inputRange:[0,1],outputRange:[-.3*width(),width()]});
   return <View onLayout={({bounds})=>width.set(bounds.size.width)}>
     <Meter testID="desktop-update-progress" value={p.value} indeterminate={p.indeterminate()} accessibilityLabel={tr('更新进度','Update progress')}
-      trackStyle={{height:6,borderRadius:3,backgroundColor:colors().border,overflow:'hidden'}}
-      indicatorStyle={{height:6,borderRadius:3,backgroundColor:colors().accent,...(p.indeterminate()?{width:'30%',transform:[{translateX:shift()}]}:{})}}/>
+      trackClass="h-[6px] rounded-[3px] bg-border overflow-hidden"
+      indicatorClass="h-[6px] rounded-[3px] bg-accent"
+      indicatorStyle={p.indeterminate()?{width:'30%',transform:[{translateX:shift()}]}:undefined}/>
   </View>;
 }
 
 /** A quiet inset for release notes and progress: one step below the dialog surface. */
 function Inset(p:{children?:any;gap?:number;style?:any}) {
-  return <View style={{padding:14,gap:p.gap??10,borderRadius:RADIUS.control,borderWidth:1,borderColor:colors().border,backgroundColor:colors().bg,...p.style}}>{p.children}</View>;
+  return <View class={`p-[14px] rounded-[8px] border border-border bg-bg${p.gap===undefined?' gap-[10px]':''}`} style={p.gap!==undefined||p.style?{...(p.gap!==undefined?{gap:p.gap}:null),...p.style}:undefined}>{p.children}</View>;
 }
 
 export function UpdateDialog(p:PageProps) {
@@ -51,12 +51,12 @@ export function UpdateDialog(p:PageProps) {
     <If when={['failed','current'].includes(phase())&&update().enabled!==false}><Action primary label={tr('重新检查','Check again')} disabled={working()} onPress={()=>command('desktop.update.check')}/></If>
   </Row>}>
     <Label text={description()} muted size={12.5} lines={4}/>
-    <If when={['downloading','ready'].includes(phase())&&!!update().version}><Row gap={6} style={{alignItems:"baseline"}}>
+    <If when={['downloading','ready'].includes(phase())&&!!update().version}><View class="flex-row items-baseline gap-[6px]">
       <Label text={tr('版本','Version')} faint size={11.5} lines={1}/>
       <Label text={'Gopurr '+update().version} size={12.5} weight={600} tabular lines={1}/>
-    </Row></If>
+    </View></If>
     <If when={phase()==='available'&&!!update().notes}>
-      <View style={{gap:7}}>
+      <View class="gap-[7px]">
         <Label text={tr('更新内容','Release notes')} weight={600} size={11} muted lines={1}/>
         <Inset>
           <MarkdownText text={update().notes ?? ""} onLink={url => { if (/^https?:\/\//i.test(url)) void nativeCall("desktop.openURL", { url }).catch(() => {}); }} />

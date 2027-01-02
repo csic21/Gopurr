@@ -5,7 +5,7 @@ import { call } from "../client";
 import type { ParseResult, Profile, ProfileEditor, ProfileExport, ProfileMutation } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
-import { androidCall, androidHost, haptic } from "./platform";
+import { androidCall, androidHost, haptic, pickImportFile } from "./platform";
 import {
   acceptStatus, action, activeProfile, error, loadProxyEditor, mutationBusy,
   openProxiesFilteredLocal, profiles, proxyEditorData, refresh, refreshLists,
@@ -17,7 +17,7 @@ import { openGroupsManager } from "./group-editor";
 import {
   Action, BottomSheet, bytes, confirmDialog, Field, formatExpiry, formatUpdated,
   Group, GroupRow, hasQuotaInfo, Heading, Icon, Label, MoreButton, Notice, Panel,
-  ProgressBar, quotaPercent, RADIUS, SectionLabel, Segmented, Tag, tint, ToggleSwitch,
+  ProgressBar, quotaPercent, SectionLabel, Segmented, Tag, tint, ToggleSwitch,
 } from "./ui";
 
 const UA_PRESETS = [
@@ -385,11 +385,11 @@ function QuotaBlock(props: { profile: Profile }) {
   const exp = () => formatExpiry(info()?.expire);
 
   return <If when={show()}>
-    <View testID={`quota-${props.profile.id}`} style={{ gap: 6 }}>
+    <View testID={`quota-${props.profile.id}`} class="gap-[6px]">
       <If when={total() > 0}>
         <ProgressBar percent={pct()} expired={!!exp()?.expired} testID={`quota-bar-${props.profile.id}`} />
       </If>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+      <View class="flex-row items-center justify-between gap-2 flex-wrap">
         <If when={total() > 0}>
           <Label text={`${bytes(used())} / ${bytes(total())} (${Math.round(pct())}%)`} muted size={11.5} tabular />
         </If>
@@ -423,7 +423,7 @@ function ImportFormFields() {
     }
   };
 
-  return <View style={{ gap: 12 }}>
+  return <View class="gap-3">
     <Field
       label={tr("名称（选填）", "Name (optional)")}
       testID="profile-name"
@@ -443,18 +443,14 @@ function ImportFormFields() {
       disabled={mutationBusy()} />
 
     <If when={!!detectionBadgeText()}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+      <View class="flex-row items-center justify-between flex-wrap gap-2">
         <Tag testID="import-detect-tag" text={detectionBadgeText()} tone="accent" />
         <If when={ambiguous()}>
           <PressableRow
             testID="import-http-toggle"
             onPress={toggleHttpAmbiguity}
-            style={{
-              minHeight: 30, paddingHorizontal: 10, borderRadius: RADIUS.pill,
-              backgroundColor: colors().hover, borderWidth: 1, borderColor: colors().border,
-              alignItems: "center", justifyContent: "center",
-            }}>
-            <Text style={{ fontSize: 11.5, fontWeight: "500", color: colors().accent }}>
+            class="min-h-[30px] px-[10px] rounded-full bg-hover border border-border items-center justify-center">
+            <Text class="text-[11.5px] font-medium text-accent">
               {kind() === "url" ? tr("按 HTTP 节点导入", "Import as HTTP node") : tr("按订阅链接导入", "Import as subscription URL")}
             </Text>
           </PressableRow>
@@ -463,7 +459,7 @@ function ImportFormFields() {
     </If>
 
     <If when={kind() === "nodes" && !!status()?.activeProfile && profiles().length > 0}>
-      <View style={{ gap: 6 }}>
+      <View class="gap-[6px]">
         <Label text={tr("节点保存位置", "Destination")} bold size={12} muted />
         <Segmented
           testIDPrefix="import-node-dest"
@@ -490,19 +486,14 @@ function ImportFormFields() {
           onPress={() => { haptic("selection"); importAdvancedOpen.set(!importAdvancedOpen()); }} />
       </Group>
       <If when={importAdvancedOpen()}>
-        <View style={{ gap: 10 }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <View class="gap-[10px]">
+          <View class="flex-row flex-wrap gap-[6px]">
             <Each of={UA_PRESETS} key={u => u.id || "default"}>{u => {
               const active = () => importUserAgent().trim() === u().id;
               return <PressableRow
                 onPress={() => { haptic("selection"); importUserAgent.set(u().id); }}
-                style={{
-                  minHeight: 34, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: active() ? colors().selected : colors().bg,
-                  borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                }}>
-                <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(u().zh, u().en)}</Text>
+                class={`min-h-[34px] px-3 rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-bg border-border"}`}>
+                <Text class={`text-[12px] ${active() ? "font-semibold text-accent" : "font-medium text-muted"}`}>{tr(u().zh, u().en)}</Text>
               </PressableRow>;
             }}</Each>
           </View>
@@ -525,7 +516,7 @@ function ImportFormFields() {
 
     <If when={androidHost()}>
       <Action testID="import-file" icon="profiles" full label={tr("从文件导入", "Import from file")} disabled={mutationBusy()} onPress={() => void action("file", async () => {
-        const file = await androidCall<{ name?: string; content?: string; cancelled?: boolean }>("android.file.pick");
+        const file = await pickImportFile();
         if (file.cancelled || !file.content) return;
         updateSmartInput(file.content);
         if (!name()) name.set(file.name ?? tr("本地配置", "Local profile"));
@@ -556,8 +547,8 @@ export function Profiles() {
     ].filter(Boolean).join(" · ");
   };
 
-  return <View style={{ flex: 1 }}>
-    <Scroll testID="profiles-scroll" style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 14 }}>
+  return <View class="flex-1">
+    <Scroll testID="profiles-scroll" class="flex-1" contentClass="p-4 gap-[14px]">
       <Heading
         title={tr("订阅", "Profiles")}
         description={vpnActive() ? tr("切换配置时将先断开当前 VPN 再重连。", "Switching profiles disconnects VPN first, then reconnects.") : tr("管理订阅来源、流量额度与本地自建叠加层。", "Manage subscriptions, quotas, and local node overlays.")}
@@ -581,14 +572,14 @@ export function Profiles() {
           return <>
             <SectionLabel title={tr("当前使用", "Current")} />
             <Panel accentLeft gap={10}>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <Text style={{ color: colors().text, fontSize: 16, fontWeight: "600", numberOfLines: 2 }}>{p.name}</Text>
+              <View class="flex-row items-start justify-between gap-[10px]">
+                <View class="flex-1 min-w-0 gap-1">
+                  <View class="flex-row items-center gap-[6px] flex-wrap">
+                    <Text class="text-text text-[16px] font-semibold line-clamp-2">{p.name}</Text>
                     <If when={!!p.isAggregate}><Tag text={tr("聚合", "Aggregate")} tone="accent" /></If>
                     <If when={!!p.isPureLocal}><Tag text={tr("纯本地", "Local")} tone="muted" /></If>
                   </View>
-                  <Text style={{ color: colors().muted, fontSize: 12, numberOfLines: 2, textOverflow: "ellipsis-middle" }}>
+                  <Text class="text-muted text-[12px] line-clamp-2" style={{ textOverflow: "ellipsis-middle" }}>
                     {metaLine(p)}
                   </Text>
                 </View>
@@ -598,17 +589,16 @@ export function Profiles() {
               <QuotaBlock profile={p} />
 
               <If when={!!overlayText}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View class="flex-row items-center gap-2">
                   <PressableRow
                     testID={`overlay-badge-${p.id}`}
                     onPress={() => handleOverlayBadgePress(p)}
+                    class="flex-row items-center gap-1 min-h-[30px] px-[10px] rounded-full border"
                     style={{
-                      flexDirection: "row", alignItems: "center", gap: 4,
-                      minHeight: 30, paddingHorizontal: 10, borderRadius: RADIUS.pill,
                       backgroundColor: tint(colors().accent, "14"),
-                      borderWidth: 1, borderColor: tint(colors().accent, "2c"),
+                      borderColor: tint(colors().accent, "2c"),
                     }}>
-                    <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors().accent }}>{overlayText}</Text>
+                    <Text class="text-[11.5px] font-semibold text-accent">{overlayText}</Text>
                     <Icon name="chevronRight" size={12} color={colors().accent} />
                   </PressableRow>
                 </View>
@@ -625,9 +615,9 @@ export function Profiles() {
                 <Notice tone="warn" text={tr("已保存 · 重新连接后生效", "Saved · reconnect to apply")} />
               </If>
 
-              <View style={{ height: 1, backgroundColor: colors().border }} />
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1 }}>
+              <View class="h-[1px] bg-border" />
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="flex-row items-center gap-2 flex-wrap flex-1">
                   <If when={showUpdate}>
                     <Action
                       testID={`refresh-${p.id}`}
@@ -660,26 +650,23 @@ export function Profiles() {
             return <GroupRow
               title={p().name}
               subtitle={metaLine(p())}
-              trailing={() => <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              trailing={() => <View class="flex-row items-center gap-1">
                 <Action testID={`activate-${p().id}`} size="compact" label={tr("启用", "Activate")} disabled={mutationBusy()} onPress={() => void requestSwitchProfile(p())} />
                 <MoreButton testID={`more-${p().id}`} label={tr("更多操作", "More actions")} disabled={mutationBusy()} onPress={() => profileMenu.set(p())} />
               </View>}>
               <If when={hasQuotaInfo(p().info) || !!overlayText() || !!p().lastError || !!p().isAggregate}>
-                <View style={{ gap: 8 }}>
+                <View class="gap-2">
                   <QuotaBlock profile={p()} />
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <View class="flex-row items-center gap-[6px] flex-wrap">
                     <If when={!!p().isAggregate}><Tag text={tr("聚合", "Aggregate")} tone="accent" /></If>
                     <If when={!!p().isPureLocal}><Tag text={tr("纯本地", "Local")} tone="muted" /></If>
                     <If when={!!overlayText()}>
                       <PressableRow
                         testID={`overlay-badge-${p().id}`}
                         onPress={() => handleOverlayBadgePress(p())}
-                        style={{
-                          flexDirection: "row", alignItems: "center", gap: 4,
-                          minHeight: 28, paddingHorizontal: 10, borderRadius: RADIUS.pill,
-                          backgroundColor: tint(colors().accent, "14"),
-                        }}>
-                        <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors().accent }}>{overlayText()}</Text>
+                        class="flex-row items-center gap-1 min-h-[28px] px-[10px] rounded-full"
+                        style={{ backgroundColor: tint(colors().accent, "14") }}>
+                        <Text class="text-[11.5px] font-semibold text-accent">{overlayText()}</Text>
                         <Icon name="chevronRight" size={12} color={colors().accent} />
                       </PressableRow>
                     </If>
@@ -703,9 +690,9 @@ export function Profiles() {
       title={tr("添加订阅或节点", "Add profile or nodes")}
       scrollable
       error={importError()}
-      footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("取消", "Cancel")} disabled={mutationBusy()} onPress={() => { cancelSmartDetect(); adding.set(false); }} /></View>
-        <View style={{ flex: 1 }}><Action testID="import-profile" primary full label={tasks().import ? tr("正在导入…", "Importing…") : tr("导入", "Import")} onPress={() => void importProfile()} disabled={!canImport()} /></View>
+      footer={() => <View class="flex-row gap-[10px]">
+        <View class="flex-1"><Action full label={tr("取消", "Cancel")} disabled={mutationBusy()} onPress={() => { cancelSmartDetect(); adding.set(false); }} /></View>
+        <View class="flex-1"><Action testID="import-profile" primary full label={tasks().import ? tr("正在导入…", "Importing…") : tr("导入", "Import")} onPress={() => void importProfile()} disabled={!canImport()} /></View>
       </View>}>
       <ImportFormFields />
     </BottomSheet>
@@ -718,29 +705,24 @@ export function Profiles() {
       title={tr("订阅设置", "Profile settings")}
       scrollable
       error={editError()}
-      footer={() => <View style={{ flexDirection: "row", gap: 10 }}>
-        <View style={{ flex: 1 }}><Action full label={tr("放弃修改", "Discard")} disabled={mutationBusy()} onPress={() => { editing.set(""); editDetail.set(null); }} /></View>
-        <View style={{ flex: 1 }}><Action testID="save-profile" primary full label={tr("保存", "Save")} disabled={mutationBusy() || !editName().trim()} onPress={() => void saveEdit()} /></View>
+      footer={() => <View class="flex-row gap-[10px]">
+        <View class="flex-1"><Action full label={tr("放弃修改", "Discard")} disabled={mutationBusy()} onPress={() => { editing.set(""); editDetail.set(null); }} /></View>
+        <View class="flex-1"><Action testID="save-profile" primary full label={tr("保存", "Save")} disabled={mutationBusy() || !editName().trim()} onPress={() => void saveEdit()} /></View>
       </View>}>
       <Field label={tr("名称", "Name")} testID="edit-profile-name" value={editName()} onChange={value => editName.set(value)} disabled={mutationBusy()} />
 
       <If when={editKind() === "url"}>
         <Field label={tr("订阅链接", "Subscription URL")} testID="edit-profile-url" value={editURL()} onChange={value => editURL.set(value)} disabled={mutationBusy()} helper={tr("保存只修改来源，点击更新后下载新内容。", "Saving changes the source. Refresh to download its contents.")} />
 
-        <View style={{ gap: 6 }}>
+        <View class="gap-[6px]">
           <Label text="User-Agent" bold size={12} muted />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <View class="flex-row flex-wrap gap-[6px]">
             <Each of={UA_PRESETS} key={u => u.id || "default"}>{u => {
               const active = () => editUserAgent().trim() === u().id;
               return <PressableRow
                 onPress={() => { haptic("selection"); editUserAgent.set(u().id); }}
-                style={{
-                  minHeight: 34, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: active() ? colors().selected : colors().bg,
-                  borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                }}>
-                <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(u().zh, u().en)}</Text>
+                class={`min-h-[34px] px-3 rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-bg border-border"}`}>
+                <Text class={`text-[12px] ${active() ? "font-semibold text-accent" : "font-medium text-muted"}`}>{tr(u().zh, u().en)}</Text>
               </PressableRow>;
             }}</Each>
           </View>
@@ -754,21 +736,16 @@ export function Profiles() {
             trailing={() => <ToggleSwitch testID="edit-profile-use-proxy" checked={editUseProxy()} onChange={v => editUseProxy.set(v)} label={tr("通过代理下载", "Download via proxy")} disabled={mutationBusy()} />} />
         </Group>
 
-        <View style={{ gap: 8 }}>
+        <View class="gap-2">
           <Label text={tr("自动更新频率", "Auto-update interval")} bold size={12} muted />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <View class="flex-row flex-wrap gap-[6px]">
             <Each of={AUTO_UPDATE_OPTIONS} key={opt => opt.id}>{opt => {
               const active = () => editUpdatePreset() === opt().id;
               return <PressableRow
                 testID={`edit-update-${opt().id}`}
                 onPress={() => { haptic("selection"); editUpdatePreset.set(opt().id); }}
-                style={{
-                  minHeight: 36, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: active() ? colors().selected : colors().bg,
-                  borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                }}>
-                <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{tr(opt().zh, opt().en)}</Text>
+                class={`min-h-[36px] px-3 rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-bg border-border"}`}>
+                <Text class={`text-[12px] ${active() ? "font-semibold text-accent" : "font-medium text-muted"}`}>{tr(opt().zh, opt().en)}</Text>
               </PressableRow>;
             }}</Each>
           </View>
@@ -788,7 +765,7 @@ export function Profiles() {
       {/* Overlay Summary Card */}
       <If when={!!editDetail()}>
         <Panel testID="profile-overlay-summary" padding={12} gap={8}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <View class="flex-row items-center justify-between gap-2">
             <Label text={tr("本地叠加摘要", "Local overlay summary")} bold size={12.5} />
             <Label text={tr(`${editDetail()!.nodeCount ?? 0} 总节点`, `${editDetail()!.nodeCount ?? 0} total`)} faint size={11.5} tabular />
           </View>

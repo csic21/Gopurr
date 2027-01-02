@@ -1,13 +1,18 @@
+import { platform } from "nsh";
 import process from "process";
 
 const delay = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const maxBytes = 32 * 1024 * 1024;
 
+export function backendAssetPath(os: string = platform.os): string {
+  return os === "windows" ? "asset:/gopurr-desktop.exe" : "asset:/gopurr-desktop";
+}
+
 export function startBackend(onExit:(code:number|null)=>void, launchArgs:string[]) {
   const links = launchArgs.filter(arg=>/^(gopurr|clash):\/\//.test(arg));
   // Older runners ignore the additional option and have no drain method.
   const options = {stdin:"pipe" as const, shutdownGraceMs:1800};
-  const child = process.spawn("asset:/gopurr-desktop", ["--native-backend", "--stdio", "--", ...links], options);
+  const child = process.spawn(backendAssetPath(), ["--native-backend", "--stdio", "--", ...links], options);
   const pipe=child as typeof child & {drain?:()=>Promise<void>};
   let drains=0;
   const pending = new Map<number, (result:any, failure?:string)=>void>();

@@ -25,8 +25,8 @@ import {
   protocolLabel, SS_CIPHERS, uniqueNodeName, VMESS_CIPHERS,
 } from "./proxy-helpers";
 import {
-  Action, BottomSheet, cardBorder, confirmDialog, Field, Group, GroupRow, Icon, Label,
-  MobileCheckbox, Notice, RADIUS, SectionLabel, SubpageHeader, Tag, ToggleSwitch, YamlEditor,
+  Action, BottomSheet, confirmDialog, Field, Group, GroupRow, Icon, Label,
+  MobileCheckbox, Notice, SectionLabel, SubpageHeader, Tag, ToggleSwitch, YamlEditor,
 } from "./ui";
 
 export type NodeEditorDraft = MobileNodeDraft;
@@ -293,13 +293,13 @@ export function NodeEditorBody(props: {
     updateDraft({ targetGroups: next });
   };
 
-  return <View style={{ flex: 1, minHeight: 0 }}>
+  return <View class="flex-1 min-h-0">
     <Scroll
       testID="node-editor-scroll"
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      style={{ flex: 1 }}
-      contentStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
+      class="flex-1"
+      contentClass="p-4 pb-6 gap-[14px]">
 
       <If when={!!node() && !!node()!.source && !editor()?.isPureLocal}>
         <Notice
@@ -326,7 +326,7 @@ export function NodeEditorBody(props: {
           disabled={saving()}
           onPress={() => protocolSheetOpen.set(true)} />
       </Group>
-      <View style={{ gap: 12 }}>
+      <View class="gap-3">
         <Field
           testID="node-editor-name"
           label={tr("节点名称（选填）", "Node name (optional)")}
@@ -334,8 +334,8 @@ export function NodeEditorBody(props: {
           onChange={v => updateDraft({ name: v })}
           placeholder={draft().server.trim() ? `${protocolLabel(draft().protocol)}-${draft().server.trim()}` : tr("留空自动生成", "Auto-generated if blank")}
           disabled={saving()} />
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+        <View class="flex-row gap-[10px]">
+          <View class="flex-1 min-w-0">
             <Field
               testID="node-editor-server"
               label={tr("服务器地址", "Server")}
@@ -344,7 +344,7 @@ export function NodeEditorBody(props: {
               placeholder="example.com"
               disabled={saving()} />
           </View>
-          <View style={{ width: 112 }}>
+          <View class="w-[112px]">
             <Field
               testID="node-editor-port"
               label={tr("端口", "Port")}
@@ -359,7 +359,7 @@ export function NodeEditorBody(props: {
 
       {/* Section 2: Authentication (Protocol-specific) */}
       <SectionLabel title={tr("认证凭据", "Authentication")} />
-      <View style={{ gap: 12 }}>
+      <View class="gap-3">
         <If when={draft().protocol === "vless" || draft().protocol === "vmess" || draft().protocol === "tuic"}>
           <Field
             testID="node-editor-uuid"
@@ -382,8 +382,8 @@ export function NodeEditorBody(props: {
         </If>
 
         <If when={draft().protocol === "vmess"}>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <View style={{ flex: 1 }}>
+          <View class="flex-row gap-[10px]">
+            <View class="flex-1">
               <Group>
                 <GroupRow
                   testID="node-editor-cipher"
@@ -393,7 +393,7 @@ export function NodeEditorBody(props: {
                   onPress={() => cipherSheetOpen.set(true)} />
               </Group>
             </View>
-            <View style={{ width: 104 }}>
+            <View class="w-[104px]">
               <Field
                 testID="node-editor-alterid"
                 label="AlterId"
@@ -453,22 +453,22 @@ export function NodeEditorBody(props: {
               onChange={v => updateDraft({ obfsPassword: v })}
               disabled={saving()} />
           </If>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <View style={{ flex: 1 }}>
+          <View class="flex-row gap-[10px]">
+            <View class="flex-1">
               <Field label={tr("上行带宽 (选填)", "Up Mbps (optional)")} value={draft().upMbps} onChange={v => updateDraft({ upMbps: v })} placeholder="50 Mbps" disabled={saving()} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Field label={tr("下行带宽 (选填)", "Down Mbps (optional)")} value={draft().downMbps} onChange={v => updateDraft({ downMbps: v })} placeholder="200 Mbps" disabled={saving()} />
             </View>
           </View>
         </If>
 
         <If when={draft().protocol === "tuic"}>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <View style={{ flex: 1 }}>
+          <View class="flex-row gap-[10px]">
+            <View class="flex-1">
               <Field label={tr("拥塞控制", "Congestion")} value={draft().congestionController} onChange={v => updateDraft({ congestionController: v })} placeholder="bbr" disabled={saving()} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Field label={tr("UDP 中继", "UDP relay")} value={draft().udpRelayMode} onChange={v => updateDraft({ udpRelayMode: v })} placeholder="native" disabled={saving()} />
             </View>
           </View>
@@ -477,11 +477,11 @@ export function NodeEditorBody(props: {
         <If when={draft().protocol === "wireguard"}>
           <Field testID="node-editor-wg-priv" label={tr("私钥 (Private Key)", "Private key")} secret value={draft().privateKey} onChange={v => updateDraft({ privateKey: v })} disabled={saving()} />
           <Field testID="node-editor-wg-pub" label={tr("对端公钥 (Public Key)", "Peer public key")} value={draft().publicKey} onChange={v => updateDraft({ publicKey: v })} disabled={saving()} />
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <View style={{ flex: 1 }}>
+          <View class="flex-row gap-[10px]">
+            <View class="flex-1">
               <Field label={tr("本地 IP", "Local IP")} value={draft().ip} onChange={v => updateDraft({ ip: v })} placeholder="172.16.0.2/32" disabled={saving()} />
             </View>
-            <View style={{ width: 104 }}>
+            <View class="w-[104px]">
               <Field label="MTU" keyboardType="numeric" value={draft().mtu} onChange={v => updateDraft({ mtu: v.replace(/[^\d]/g, "") })} placeholder="1280" disabled={saving()} />
             </View>
           </View>
@@ -502,7 +502,7 @@ export function NodeEditorBody(props: {
       </Group>
 
       <If when={transportExpanded()}>
-        <View style={{ gap: 12 }}>
+        <View class="gap-3">
           <Group>
             <If when={protoMeta().supportsTls && draft().protocol !== "trojan" && draft().protocol !== "hysteria2" && draft().protocol !== "tuic"}>
               <GroupRow
@@ -525,20 +525,15 @@ export function NodeEditorBody(props: {
           <If when={protoMeta().supportsTls && (draft().tls || draft().protocol === "trojan" || draft().protocol === "hysteria2" || draft().protocol === "tuic")}>
             <Field label="SNI / ServerName" value={draft().sni} onChange={v => updateDraft({ sni: v })} placeholder={draft().server || "example.com"} disabled={saving()} />
             <Field label="ALPN" value={draft().alpn} onChange={v => updateDraft({ alpn: v })} placeholder="h2, http/1.1" disabled={saving()} />
-            <View style={{ gap: 6 }}>
+            <View class="gap-[6px]">
               <Label text={tr("客户端指纹 (Fingerprint)", "Client fingerprint")} bold size={12} muted />
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <View class="flex-row flex-wrap gap-[6px]">
                 <Each of={FINGERPRINTS} key={fp => fp || "none"}>{fp => {
                   const active = () => draft().fingerprint === fp();
                   return <PressableRow
                     onPress={() => { haptic("selection"); updateDraft({ fingerprint: fp() }); }}
-                    style={{
-                      minHeight: 36, paddingHorizontal: 12, borderRadius: RADIUS.pill,
-                      alignItems: "center", justifyContent: "center",
-                      backgroundColor: active() ? colors().selected : colors().surface,
-                      borderWidth: 1, borderColor: active() ? colors().selectedBorder : colors().border,
-                    }}>
-                    <Text style={{ fontSize: 12, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().muted }}>{fp() || tr("默认", "Default")}</Text>
+                    class={`min-h-[36px] px-3 rounded-full items-center justify-center border ${active() ? "bg-selected border-selected-border" : "bg-surface border-border"}`}>
+                    <Text class={`text-[12px] ${active() ? "font-semibold text-accent" : "font-medium text-muted"}`}>{fp() || tr("默认", "Default")}</Text>
                   </PressableRow>;
                 }}</Each>
               </View>
@@ -616,14 +611,14 @@ export function NodeEditorBody(props: {
       <If when={!!editorError()}><Notice testID="node-editor-error" text={editorError()} tone="danger" /></If>
 
       <If when={canReset() || canDelete()}>
-        <View style={{ flexDirection: "row", gap: 10, paddingTop: 4 }}>
+        <View class="flex-row gap-[10px] pt-1">
           <If when={canReset()}>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Action testID="node-editor-reset" full icon="rotateCcw" label={tr("恢复订阅原值", "Reset to sub")} disabled={saving()} onPress={() => void handleReset()} />
             </View>
           </If>
           <If when={canDelete()}>
-            <View style={{ flex: 1 }}>
+            <View class="flex-1">
               <Action testID="node-editor-delete" full danger icon="trash" label={tr("删除节点", "Delete node")} disabled={saving()} onPress={() => void handleDelete()} />
             </View>
           </If>
@@ -632,19 +627,15 @@ export function NodeEditorBody(props: {
     </Scroll>
 
     {/* Sticky Bottom Save Bar (keyboard & safe-area aware) */}
-    <View style={{
-      paddingHorizontal: 16, paddingVertical: 12,
-      marginBottom: props.inline ? 0 : "env(keyboard-inset-height)",
-      backgroundColor: colors().surface,
-      borderTopWidth: 1, borderColor: cardBorder(),
-      flexDirection: "row", gap: 10,
-    }}>
+    <View
+      class="px-4 py-3 bg-surface border-t border-card-border flex-row gap-[10px]"
+      style={props.inline ? undefined : { marginBottom: "env(keyboard-inset-height)" }}>
       <If when={!!props.inline && !!props.onClosed}>
-        <View style={{ flex: 1 }}>
+        <View class="flex-1">
           <Action full label={tr("取消", "Cancel")} disabled={saving()} onPress={() => props.onClosed?.()} />
         </View>
       </If>
-      <View style={{ flex: 2 }}>
+      <View class="flex-[2]">
         <Action
           testID="node-editor-save"
           primary
@@ -757,7 +748,7 @@ export function NodeEditorPage() {
   const title = () => editingNode() ? tr("编辑节点", "Edit node") : tr("新增节点", "New node");
   const subtitle = () => editingNode()?.name || proxyEditorData()?.profileName || "";
 
-  return <View testID="node-editor-page" style={{ flex: 1, backgroundColor: colors().bg }}>
+  return <View testID="node-editor-page" class="flex-1 bg-bg">
     <SubpageHeader
       title={title()}
       subtitle={subtitle()}

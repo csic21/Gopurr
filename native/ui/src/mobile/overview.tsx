@@ -9,7 +9,7 @@ import {
 import { androidHost, haptic } from "./platform";
 import {
   Action, BottomSheet, bytes, compact, formatRateParts, formatUpdated, Group, GroupRow,
-  Heading, Icon, IconButton, Label, Notice, Panel, PressableRow, RADIUS, Segmented,
+  Heading, Icon, IconButton, Label, Notice, Panel, PressableRow, Segmented,
   StatusPill, Tag, tint,
 } from "./ui";
 import type { Tone } from "./ui";
@@ -111,22 +111,22 @@ export function Overview() {
     void refresh().finally(() => overviewRefreshing.set(false));
   };
 
-  return <View style={{ flex: 1 }}>
+  return <View class="flex-1">
     <If when={compact()}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, gap: 8 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-          <Image src={logo} style={{ width: 24, height: 24, objectFit: "contain", flexShrink: 0 }} />
-          <Text role="header" style={{ fontSize: 22, fontWeight: "600", letterSpacing: -0.4, color: colors().text, numberOfLines: 1 }}>{tr("连接", "Connect")}</Text>
+      <View class="flex-row items-center justify-between px-4 pt-[10px] pb-[6px] gap-2">
+        <View class="flex-row items-center gap-2 flex-1 min-w-0">
+          <Image src={logo} class="w-6 h-6 object-contain shrink-0" />
+          <Text role="header" class="text-[22px] font-semibold tracking-[-0.4px] text-text line-clamp-1">{tr("连接", "Connect")}</Text>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+        <View class="flex-row items-center gap-1 shrink-0">
           <StatusPill testID="overview-status-pill" label={stateLabel()} tone={stateTone()} />
           <IconButton testID="overview-refresh" icon="refresh" label={tr("刷新", "Refresh")} onPress={() => { haptic("selection"); void refresh(); }} />
         </View>
       </View>
     </If>
-    <Scroll testID="overview-scroll" refreshing={overviewRefreshing()} onRefresh={pullRefresh} style={{ flex: 1 }} contentStyle={{ padding: 16, paddingTop: compact() ? 8 : 16, gap: 14 }}>
+    <Scroll testID="overview-scroll" refreshing={overviewRefreshing()} onRefresh={pullRefresh} class="flex-1" contentClass={`px-4 pb-4 gap-[14px] ${compact() ? "pt-2" : "pt-4"}`}>
       <If when={!compact()}>
-        <Heading title={tr("连接", "Connect")} action={() => <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Heading title={tr("连接", "Connect")} action={() => <View class="flex-row items-center gap-2">
           <StatusPill testID="overview-status-pill" label={stateLabel()} tone={stateTone()} />
           <IconButton testID="overview-refresh" icon="refresh" label={tr("刷新", "Refresh")} onPress={() => { haptic("selection"); void refresh(); }} />
         </View>} />
@@ -134,39 +134,33 @@ export function Overview() {
 
       <Panel accentLeft={connected() || !!status()?.running} accentColor={colors().success} gap={14}
         style={{ backgroundImage: connected() || status()?.running ? `radial-gradient(ellipse farthest-side at 0% 0%, ${tint(colors().success, colorScheme() === "dark" ? "16" : "10")}, transparent 70%)` : undefined }}>
-        <View style={{ gap: 6 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View class="gap-[6px]">
+          <View class="flex-row items-center justify-between gap-2">
             <Label text={hasProfile() ? tr("当前配置", "Active profile") : tr("连接状态", "Connection")} muted size={12} bold />
             <If when={profiles().length > 0}>
               <PressableRow testID="overview-switch-profile" onPress={() => quickSwitchOpen.set(true)} disabled={mutationBusy()}
-                style={{ flexDirection: "row", alignItems: "center", gap: 2, minHeight: 36, paddingHorizontal: 8, borderRadius: 8 }}
-                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.7 }} disabledStyle={{ opacity: 0.4 }}>
-                <Text style={{ fontSize: 12.5, fontWeight: "500", color: colors().accent }}>{tr("切换", "Switch")}</Text>
+                class="flex-row items-center gap-[2px] min-h-[36px] px-2 rounded-[8px] hover:bg-hover active:opacity-70 disabled:opacity-40"
+                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}>
+                <Text class="text-[12.5px] font-medium text-accent">{tr("切换", "Switch")}</Text>
                 <Icon name="chevronRight" size={14} color={colors().accent} />
               </PressableRow>
             </If>
           </View>
-          <Text style={{ fontSize: 21, fontWeight: "600", letterSpacing: -0.3, color: colors().text, numberOfLines: 2 }}>{primaryTitle()}</Text>
+          <Text class="text-[21px] font-semibold tracking-[-0.3px] text-text line-clamp-2">{primaryTitle()}</Text>
           <Label text={heroSubtitle()} muted size={12.5} />
         </View>
 
         <If when={!!status()?.running && !!selectedGroup()}>
           <PressableRow testID="overview-current-node" onPress={() => openProxiesForGroup(selectedGroup()?.name)}
-            style={{
-              flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10,
-              minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
-              borderRadius: RADIUS.control, backgroundColor: colors().bg,
-            }}
-            hoverStyle={{ backgroundColor: colors().hover }} activeStyle={{ opacity: 0.8 }} focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+            class="flex-row items-center justify-between gap-[10px] min-h-[44px] px-3 py-2 rounded-[10px] bg-bg hover:bg-hover active:opacity-80 focus-visible:outline-2 focus-visible:outline-accent">
+            <View class="flex-row items-center gap-2 flex-1 min-w-0">
               <Icon name="proxies" size={15} color={colors().accent} />
-              <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>
+              <Text class="flex-1 text-[13px] font-medium text-text truncate">
                 {`${selectedGroup()?.name} · ${selectedGroup()?.now}`}
               </Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
-              <Text style={{ fontSize: 12, color: colors().muted }}>{tr("节点", "Nodes")}</Text>
+            <View class="flex-row items-center gap-[2px] shrink-0">
+              <Text class="text-[12px] text-muted">{tr("节点", "Nodes")}</Text>
               <Icon name="chevronRight" size={14} color={colors().faint} />
             </View>
           </PressableRow>
@@ -200,49 +194,49 @@ export function Overview() {
       </Panel>
 
       <Panel gap={12}>
-        <View style={{ flexDirection: "row", gap: 16 }}>
-          <View style={{ flex: 1, gap: 4 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View class="flex-row gap-4">
+          <View class="flex-1 gap-1">
+            <View class="flex-row items-center gap-1">
               <Icon name="arrowDown" size={13} color={colors().down} />
               <Label text={tr("下载", "Download")} muted size={12} />
             </View>
             <If when={showRate()}>
-              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
-                <Text style={{ color: colors().down, fontSize: 26, fontWeight: "600", fontVariant: "tabular-nums" }}>{downParts().num}</Text>
-                <Text style={{ color: colors().down, fontSize: 12, fontWeight: "500" }}>{downParts().unit}</Text>
+              <View class="flex-row items-baseline gap-1">
+                <Text class="text-down text-[26px] font-semibold tabular-nums">{downParts().num}</Text>
+                <Text class="text-down text-[12px] font-medium">{downParts().unit}</Text>
               </View>
             </If>
             <If when={!showRate()}>
-              <Text style={{ color: colors().muted, fontSize: 24, fontWeight: "600" }}>—</Text>
+              <Text class="text-muted text-[24px] font-semibold">—</Text>
             </If>
           </View>
-          <View style={{ flex: 1, gap: 4 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View class="flex-1 gap-1">
+            <View class="flex-row items-center gap-1">
               <Icon name="arrowUp" size={13} color={colors().up} />
               <Label text={tr("上传", "Upload")} muted size={12} />
             </View>
             <If when={showRate()}>
-              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
-                <Text style={{ color: colors().up, fontSize: 26, fontWeight: "600", fontVariant: "tabular-nums" }}>{upParts().num}</Text>
-                <Text style={{ color: colors().up, fontSize: 12, fontWeight: "500" }}>{upParts().unit}</Text>
+              <View class="flex-row items-baseline gap-1">
+                <Text class="text-up text-[26px] font-semibold tabular-nums">{upParts().num}</Text>
+                <Text class="text-up text-[12px] font-medium">{upParts().unit}</Text>
               </View>
             </If>
             <If when={!showRate()}>
-              <Text style={{ color: colors().muted, fontSize: 24, fontWeight: "600" }}>—</Text>
+              <Text class="text-muted text-[24px] font-semibold">—</Text>
             </If>
           </View>
         </View>
-        <View style={{ height: 1, backgroundColor: colors().border }} />
-        <View style={{ flexDirection: "row", gap: 12 }}>
-          <View style={{ flex: 1, gap: 2 }}>
+        <View class="h-[1px] bg-border" />
+        <View class="flex-row gap-3">
+          <View class="flex-1 gap-[2px]">
             <Label text={tr("当前连接", "Connections")} faint size={11} />
             <Label text={String(status()?.traffic.connections ?? 0)} bold size={14} tabular />
           </View>
-          <View style={{ flex: 1, gap: 2 }}>
+          <View class="flex-1 gap-[2px]">
             <Label text={tr("累计下载", "Downloaded")} faint size={11} />
             <Label text={bytes(status()?.traffic.downTotal ?? 0)} bold size={14} tabular />
           </View>
-          <View style={{ flex: 1, gap: 2 }}>
+          <View class="flex-1 gap-[2px]">
             <Label text={tr("累计上传", "Uploaded")} faint size={11} />
             <Label text={bytes(status()?.traffic.upTotal ?? 0)} bold size={14} tabular />
           </View>

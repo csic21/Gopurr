@@ -117,7 +117,7 @@ export function MeshGlanceCard(props: { onOpen: () => void }) {
 export function MeshPage(props: { onBack: () => void }) {
   const ctrl = createMeshController(props.onBack);
 
-  return <View style={{ flex: 1, minHeight: 0, backgroundColor: colors().bg }}>
+  return <View class="flex-1 min-h-0 bg-bg">
     <SubpageHeader
       title={tr("组网", "Mesh")}
       onBack={ctrl.goBack}
@@ -125,11 +125,11 @@ export function MeshPage(props: { onBack: () => void }) {
       action={() => <IconButton testID="mesh-refresh" icon="refresh" label={tr("刷新", "Refresh")} disabled={ctrl.working()} onPress={() => { haptic("impact"); void ctrl.runAction("refresh"); }} />}
     />
 
-    <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, gap: 10 }}>
+    <View class="px-4 pt-3 pb-[10px] gap-[10px]">
       <Panel padding={14} gap={10}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View class="flex-row items-center justify-between gap-2">
           <StatusPill testID="mesh-status-pill" label={ctrl.connectionStatusText()} tone={ctrl.connectionStatusTone()} />
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <View class="flex-row items-center gap-[6px] shrink-0">
             <If when={!ctrl.status()?.running && !ctrl.snap()?.busy && !ctrl.status()?.authURL}>
               <Action testID="mesh-connect" primary size="compact" label={tr("连接组网", "Connect mesh")} disabled={ctrl.working()} onPress={() => void ctrl.beginConnect()} />
             </If>
@@ -143,21 +143,19 @@ export function MeshPage(props: { onBack: () => void }) {
         </View>
 
         <If when={!!ctrl.status()?.self?.name || !!ctrl.selfIdentity()}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <View class="flex-row items-center justify-between gap-2">
             <PressableRow
               testID="mesh-copy-self"
               disabled={!ctrl.selfIP()}
               onPress={() => void ctrl.copyIP(ctrl.selfIP())}
-              style={{ flex: 1, minWidth: 0, minHeight: 36, justifyContent: "center", borderRadius: 8 }}
-              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-              hoverStyle={{ backgroundColor: colors().hover }}
-              activeStyle={{ opacity: 0.75 }}>
-              <View style={{ gap: 2 }}>
+              class="flex-1 min-w-0 min-h-[36px] justify-center rounded-[8px] hover:bg-hover active:opacity-75"
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}>
+              <View class="gap-[2px]">
                 <If when={!!ctrl.status()?.self?.name}>
-                  <Text style={{ fontSize: 15, fontWeight: "600", color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{ctrl.status()!.self.name}</Text>
+                  <Text class="text-[15px] font-semibold text-text truncate">{ctrl.status()!.self.name}</Text>
                 </If>
                 <If when={!!ctrl.selfIdentity()}>
-                  <Text style={{ fontSize: 12, color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1, textOverflow: "ellipsis" }}>{ctrl.selfIdentity()}</Text>
+                  <Text class="text-[12px] text-muted tabular-nums truncate">{ctrl.selfIdentity()}</Text>
                 </If>
               </View>
             </PressableRow>

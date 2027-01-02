@@ -5,7 +5,7 @@ import { colors } from "../theme";
 import { tr } from "../i18n";
 import { pendingProxiesFilter, sidebarCollapsed } from "./client";
 import {
-  Action, Empty, Feedback, Heading, Icon, IconButton, Label, MenuPopover, Modal, RADIUS, ROW_HEIGHT,
+  Action, Empty, Feedback, Heading, Icon, IconButton, Label, MenuPopover, Modal, ROW_HEIGHT,
   Row, SearchField, Select, Tabs, Tag, confirmDialog, elevation, groupTypeLabel, tint,
   type MenuPopoverItem,
 } from "./ui";
@@ -29,7 +29,7 @@ import type { PageProps } from "./types";
 export { mergeDiff };
 
 const ALL_NODES_VIEW = "__gopurr_all_nodes__";
-const MOTION = { transitionProperty: "background-color, border-color, color", transitionDuration: 140, transitionTimingFunction: "ease-out" } as const;
+const MOTION_CLASS = "transition-[background-color,border-color,color] duration-[140ms] ease-out";
 
 // Module-level signals survive Light/Dark remount and 1s polling.
 const groupName = signal("");
@@ -162,11 +162,11 @@ function DelayTag(p: { item: any }) {
   const known = () => !!p.item?.delayKnown;
   const color = () => delayColor(p.item);
   const dark = () => colorScheme() === "dark";
-  return <View style={{ alignItems: "flex-end", justifyContent: "center" }}>
-    <If when={!known()}><Text style={{ fontSize: 11, fontVariant: "tabular-nums", color: colors().faint, numberOfLines: 1 }}>{delayLabel(p.item)}</Text></If>
-    <If when={known()}><View style={{ height: 22, paddingHorizontal: 8, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: tint(color(), dark() ? "15" : "10") }}>
-      <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: color() }} />
-      <Text style={{ fontSize: 11, fontWeight: "600", fontVariant: "tabular-nums", letterSpacing: 0.1, color: color(), numberOfLines: 1 }}>{delayLabel(p.item)}</Text>
+  return <View class="items-end justify-center">
+    <If when={!known()}><Text class="text-[11px] tabular-nums text-faint line-clamp-1">{delayLabel(p.item)}</Text></If>
+    <If when={known()}><View class="h-[22px] px-2 rounded-[6px] flex-row items-center gap-[5px]" style={{ backgroundColor: tint(color(), dark() ? "15" : "10") }}>
+      <View class="w-[5px] h-[5px] rounded-[2.5px]" style={{ backgroundColor: color() }} />
+      <Text class="text-[11px] font-semibold tabular-nums tracking-[0.1px] line-clamp-1" style={{ color: color() }}>{delayLabel(p.item)}</Text>
     </View></If>
   </View>;
 }
@@ -886,33 +886,30 @@ export function ProxiesPage(p: PageProps) {
       return items;
     });
 
-    return <View style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: colors().grid, backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().surface, ...MOTION }} hoverStyle={{ backgroundColor: isSelected() || isEditingThis() ? colors().selected : colors().hover }}>
-      <View style={{ position: "absolute", left: 4, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: isSelected() ? colors().accent : isEditingThis() ? colors().warn : "transparent" }} />
+    return <View class={`flex-row items-center border-b border-grid ${MOTION_CLASS} ${isSelected() || isEditingThis() ? "bg-selected" : "bg-surface hover:bg-hover"}`}>
+      <View class={`absolute left-1 top-[10px] bottom-[10px] w-[2.5px] rounded-[2px] ${isSelected() ? "bg-accent" : isEditingThis() ? "bg-warn" : "bg-transparent"}`} />
       <PressableRow
         testID={"proxy-" + name()}
         selected={isSelected()}
         disabled={!!p.busy() || !canSelect()}
         onPress={() => { focusedNode.set(name()); void p.run("select-proxy", () => p.call("desktop.group.select", { group: selectedGroup()?.name, member: name() })); }}
-        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 6, height: ROW_HEIGHT, backgroundColor: "transparent" }}
-        hoverStyle={{ backgroundColor: "transparent" }}
-        activeStyle={{ backgroundColor: colors().selected }}
-        focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}
-        disabledStyle={{ opacity: isMissing() ? 0.6 : 0.85 }}
+        class={`flex-1 min-w-0 flex-row items-center gap-[10px] pl-[14px] pr-[6px] bg-transparent hover:bg-transparent active:bg-selected focus-visible:outline-2 focus-visible:outline-accent ${isMissing() ? "disabled:opacity-60" : "disabled:opacity-[0.85]"}`}
+        style={{ height: ROW_HEIGHT }}
       >
         <Icon name={isSelected() ? "check" : "circle"} size={16} color={isSelected() ? colors().accent : colors().faint} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View class="flex-1 min-w-0 gap-[2px]">
           <Row gap={6} style={{ minWidth: 0 }}>
-            <Text style={{ fontSize: 13, fontWeight: isSelected() ? "600" : "500", color: isSelected() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1, minWidth: 0 }} tooltip={<TooltipBubble text={name()} />}>{name()}</Text>
+            <Text class={`text-[13px] truncate shrink min-w-0 ${isSelected() ? "font-semibold text-accent" : "font-medium text-text"}`} tooltip={<TooltipBubble text={name()} />}>{name()}</Text>
             <If when={isLocal()}><Tag text={tr("自建", "Local")} tone="accent" /></If>
             <If when={isEdited()}><Tag text={tr("已修改", "Edited")} tone="warn" /></If>
             <If when={isMissing()}><Tag text={tr("原节点已下线", "Source missing")} tone="danger" /></If>
             <If when={isProvider()}><Tag text={tr("只读", "Read-only")} tone="muted" /></If>
           </Row>
-          <Text style={{ fontSize: 11, color: isSelected() ? colors().muted : colors().faint, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={subText()} />}>{subText()}</Text>
+          <Text class={`text-[11px] truncate ${isSelected() ? "text-muted" : "text-faint"}`} tooltip={<TooltipBubble text={subText()} />}>{subText()}</Text>
         </View>
-        <View style={{ width: 68, alignItems: "flex-end", flexShrink: 0 }}><DelayTag item={live()} /></View>
+        <View class="w-[68px] items-end shrink-0"><DelayTag item={live()} /></View>
       </PressableRow>
-      <Row gap={2} style={{ paddingRight: 8, flexShrink: 0 }}>
+      <Row gap={2} justify="flex-end" style={{ minWidth: 96, paddingRight: 8, flexShrink: 0 }}>
         <If when={canEdit()}>
           <Action testID={"edit-proxy-" + name()} size="small" quiet label={tr("编辑", "Edit")} onPress={() => void openNodeInspector(name())} />
         </If>
@@ -1022,8 +1019,8 @@ export function ProxiesPage(p: PageProps) {
     }
   };
 
-  return <View testID="desktop-proxies" style={{ flex: 1, minHeight: 0 }}>
-    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: padX(), paddingTop: padY(), paddingBottom: padY(), gap: gap() }}>
+  return <View testID="desktop-proxies" class="flex-1 min-h-0">
+    <View class="flex-1 min-h-0" style={{ paddingHorizontal: padX(), paddingTop: padY(), paddingBottom: padY(), gap: gap() }}>
       <Heading
       title={tr("代理", "Proxies")}
       description={notice() || (offlinePreview() ? tr("内核未运行 · 离线预览（可编辑节点，启动后生效）", "Kernel stopped · offline preview (edits apply after starting)") : tr("策略组与节点选择 · 测速不会改变当前出口", "Policy groups and proxies · latency tests do not change selection"))}
@@ -1057,7 +1054,7 @@ export function ProxiesPage(p: PageProps) {
 
     {/* Direct mode quiet banner (still allows viewing All Nodes and editing!) */}
     <If when={mode() === "direct"}>
-      <View style={{ paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: tint(colors().accent, colorScheme() === "dark" ? "14" : "0d"), borderWidth: 1, borderColor: tint(colors().accent, colorScheme() === "dark" ? "26" : "1e"), flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+      <View class="px-[13px] py-[9px] rounded-[10px] border flex-row items-center justify-between gap-[10px]" style={{ backgroundColor: tint(colors().accent, colorScheme() === "dark" ? "14" : "0d"), borderColor: tint(colors().accent, colorScheme() === "dark" ? "26" : "1e") }}>
         <Label text={tr("当前为直连模式 · 所有流量直接连接。你仍可在下方管理节点，切换到规则或全局模式后可选择出口。", "Direct mode is active · all traffic connects directly. You can still manage nodes below; switch to Rule or Global to select an exit.")} size={12} />
         <Action size="small" label={tr("切回规则模式", "Switch to Rule")} onPress={() => void changeMode("rule")} />
       </View>
@@ -1065,7 +1062,7 @@ export function ProxiesPage(p: PageProps) {
 
     {/* Zero-profile empty state */}
     <If when={isZeroProfileEmpty() && mode() !== "direct"}>
-      <View style={{ flex: 1, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface") }}>
+      <View class="flex-1 rounded-2xl bg-surface border border-border" style={{ boxShadow: elevation("surface") }}>
         <Empty
           icon="proxies"
           title={tr("还没有可用节点", "No proxies yet")}
@@ -1080,35 +1077,34 @@ export function ProxiesPage(p: PageProps) {
 
     {/* Main 3-tier responsive workspace */}
     <If when={!isZeroProfileEmpty() || mode() === "direct"}>
-      <View style={{ flex: 1, flexDirection: "row", gap: gap(), minHeight: 0 }}>
+      <View class="flex-1 flex-row min-h-0" style={{ gap: gap() }}>
         {/* Left 168px Policy Group Rail (hidden in direct mode or when auto-collapsed to Select at 800..959 with inspector open) */}
         <If when={mode() !== "direct" && !collapseRailToSelect()}>
-          <View testID="proxies-group-rail" style={{ width: 168, gap: 8, minHeight: 0, flexShrink: 0 }}>
+          <View testID="proxies-group-rail" class="w-[168px] gap-2 min-h-0 shrink-0">
             <Row justify="space-between" style={{ height: 28, paddingHorizontal: 4 }}>
-              <Text style={{ fontSize: 12, fontWeight: "600", letterSpacing: 0.2, color: colors().muted, numberOfLines: 1 }}>{tr("策略组", "Policy groups")}</Text>
-              <Text style={{ fontSize: 11, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{String(visibleGroups().length)}</Text>
+              <Text class="text-[12px] font-semibold tracking-[0.2px] text-muted line-clamp-1">{tr("策略组", "Policy groups")}</Text>
+              <Text class="text-[11px] text-faint tabular-nums line-clamp-1">{String(visibleGroups().length)}</Text>
             </Row>
-            <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface"), overflow: "hidden" }}>
-              <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: 6, gap: 2 }}>
+            <View class="flex-1 min-h-0 rounded-2xl bg-surface border border-border overflow-hidden" style={{ boxShadow: elevation("surface") }}>
+              <Scroll class="flex-1 min-h-0" contentClass="p-[6px] gap-[2px]">
                 <Each of={visibleGroups()} key={(group: any) => group.name}>{(group) => {
                   const active = () => !isAllNodesView() && selectedGroup()?.name === group().name;
-                  return <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 8, backgroundColor: active() ? colors().selected : "transparent", ...MOTION }} hoverStyle={{ backgroundColor: active() ? colors().selected : colors().hover }}>
-                    <View style={{ position: "absolute", left: 3, top: 10, bottom: 10, width: 2.5, borderRadius: 2, backgroundColor: active() ? colors().accent : "transparent" }} />
+                  return <View class={`flex-row items-center rounded-[8px] ${MOTION_CLASS} ${active() ? "bg-selected" : "bg-transparent hover:bg-hover"}`}>
+                    <View class={`absolute left-[3px] top-[10px] bottom-[10px] w-[2.5px] rounded-[2px] ${active() ? "bg-accent" : "bg-transparent"}`} />
                     <PressableRow testID={"group-" + group().name} selected={active()} onPress={() => void switchGroup(group().name)}
-                      style={{ flex: 1, minWidth: 0, paddingLeft: 11, paddingRight: 4, paddingVertical: 7, minHeight: 50, justifyContent: "center", backgroundColor: "transparent" }}
-                      focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
-                      <View style={{ gap: 2, minWidth: 0 }}>
-                        <Text style={{ fontSize: 13, fontWeight: active() ? "600" : "500", color: active() ? colors().accent : colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={group().name} />}>{group().name}</Text>
-                        <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={group().now || groupTypeLabel(group().type ?? "")} />}>
+                      class="flex-1 min-w-0 pl-[11px] pr-1 py-[7px] min-h-[50px] justify-center bg-transparent focus-visible:outline-2 focus-visible:outline-accent">
+                      <View class="gap-[2px] min-w-0">
+                        <Text class={`text-[13px] truncate ${active() ? "font-semibold text-accent" : "font-medium text-text"}`} tooltip={<TooltipBubble text={group().name} />}>{group().name}</Text>
+                        <Text class="text-[11px] text-muted truncate" tooltip={<TooltipBubble text={group().now || groupTypeLabel(group().type ?? "")} />}>
                           {group().now ? `${group().now}` : `${groupTypeLabel(group().type ?? "")}`}
                         </Text>
-                        <Text style={{ fontSize: 10, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>
+                        <Text class="text-[10px] text-faint tabular-nums line-clamp-1">
                           {`${groupTypeLabel(group().type ?? "")} · ${String(group().members?.length ?? 0)}`}
                         </Text>
                       </View>
                     </PressableRow>
                     <If when={!!p.snapshot().activeProfile && group().name !== "GLOBAL"}>
-                      <View style={{ paddingRight: 3, flexShrink: 0 }}>
+                      <View class="pr-[3px] shrink-0">
                         <IconButton testID={"edit-group-" + group().name} size={24} icon="pencil" label={tr("编辑策略组 " + group().name, "Edit group " + group().name)} onPress={() => void openGroupInspector(group().name)} />
                       </View>
                     </If>
@@ -1117,24 +1113,20 @@ export function ProxiesPage(p: PageProps) {
               </Scroll>
 
               {/* Bottom hairline: Virtual "All Proxies (N)" view + "+ New group" */}
-              <View style={{ borderTopWidth: 1, borderColor: colors().border, padding: 6, gap: 2 }}>
+              <View class="border-t border-border p-[6px] gap-[2px]">
                 <PressableRow testID="group-all-nodes" selected={isAllNodesView()} onPress={() => void switchGroup(ALL_NODES_VIEW)}
-                  style={{ width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, minHeight: 36, borderRadius: 8, backgroundColor: isAllNodesView() ? colors().selected : "transparent", ...MOTION }}
-                  hoverStyle={{ backgroundColor: isAllNodesView() ? colors().selected : colors().hover }}
-                  focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                  class={`w-full flex-row items-center justify-between px-[10px] min-h-[36px] rounded-[8px] focus-visible:outline-2 focus-visible:outline-accent ${MOTION_CLASS} ${isAllNodesView() ? "bg-selected" : "bg-transparent hover:bg-hover"}`}>
                   <Row gap={6} style={{ flex: 1, minWidth: 0 }}>
                     <Icon name="proxies" size={14} color={isAllNodesView() ? colors().accent : colors().muted} />
-                    <Text style={{ fontSize: 12.5, fontWeight: isAllNodesView() ? "600" : "500", color: isAllNodesView() ? colors().accent : colors().text, numberOfLines: 1 }}>{tr("全部节点", "All proxies")}</Text>
+                    <Text class={`text-[12.5px] line-clamp-1 ${isAllNodesView() ? "font-semibold text-accent" : "font-medium text-text"}`}>{tr("全部节点", "All proxies")}</Text>
                   </Row>
-                  <Text style={{ fontSize: 11, color: colors().faint, fontVariant: "tabular-nums" }}>{String(allNodesList().length)}</Text>
+                  <Text class="text-[11px] text-faint tabular-nums">{String(allNodesList().length)}</Text>
                 </PressableRow>
                 <If when={!!p.snapshot().activeProfile}>
                   <PressableRow testID="add-group-btn" onPress={() => void openGroupInspector()}
-                    style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 32, borderRadius: 8, backgroundColor: "transparent", ...MOTION }}
-                    hoverStyle={{ backgroundColor: colors().hover }}
-                    focusVisibleStyle={{ outlineWidth: 2, outlineColor: colors().accent }}>
+                    class={`w-full flex-row items-center gap-[6px] px-[10px] min-h-[32px] rounded-[8px] bg-transparent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${MOTION_CLASS}`}>
                     <Icon name="plus" size={13.5} color={colors().muted} />
-                    <Text style={{ fontSize: 12, fontWeight: "500", color: colors().muted, numberOfLines: 1 }}>{tr("新建策略组", "New group")}</Text>
+                    <Text class="text-[12px] font-medium text-muted line-clamp-1">{tr("新建策略组", "New group")}</Text>
                   </PressableRow>
                 </If>
               </View>
@@ -1143,7 +1135,7 @@ export function ProxiesPage(p: PageProps) {
         </If>
 
         {/* Middle Node List Column */}
-        <View style={{ flex: 1, minWidth: 0, gap: 8, minHeight: 0 }}>
+        <View class="flex-1 min-w-0 gap-2 min-h-0">
           {/* Auto-collapsed group selector bar (when 800 <= contentWidth < 960 and inline inspector is open) */}
           <If when={mode() !== "direct" && collapseRailToSelect()}>
             <Row testID="proxies-collapsed-group-bar" gap={6} style={{ minWidth: 0 }}>
@@ -1154,22 +1146,22 @@ export function ProxiesPage(p: PageProps) {
               <If when={!!p.snapshot().activeProfile}>
                 <IconButton size={30} icon="plus" label={tr("新建策略组", "New group")} onPress={() => void openGroupInspector()} />
               </If>
-              <View style={{ flex: 1, minWidth: 0 }} />
+              <View class="flex-1 min-w-0" />
               <Label text={paneCaption()} muted size={11.5} lines={1} tooltip={paneCaption()} />
             </Row>
           </If>
 
           {/* Standard pane header when rail is visible */}
           <If when={!collapseRailToSelect()}>
-            <View style={{ gap: 2, paddingHorizontal: 2, minWidth: 0 }}>
-              <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={paneTitle()} />}>{paneTitle()}</Text>
-              <Text style={{ fontSize: 11.5, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }} tooltip={<TooltipBubble text={paneCaption()} />}>{paneCaption()}</Text>
+            <View class="gap-[2px] px-[2px] min-w-0">
+              <Text class="text-[15.5px] font-semibold tracking-[-0.2px] text-text truncate" tooltip={<TooltipBubble text={paneTitle()} />}>{paneTitle()}</Text>
+              <Text class="text-[11.5px] text-muted truncate" tooltip={<TooltipBubble text={paneCaption()} />}>{paneCaption()}</Text>
             </View>
           </If>
 
           {/* Search + Filter + Sort bar */}
           <Row gap={6}>
-            <View style={{ flex: 1, minWidth: 0 }}>
+            <View class="flex-1 min-w-0">
               <SearchField testID="proxy-search" value={query()} onChange={(v) => query.set(v)} placeholder={tr("搜索节点名、协议或服务器", "Search proxy, protocol or host")} />
             </View>
             <Select testID="proxy-filter" label={tr("筛选节点", "Filter proxies")} value={filterKind()} onChange={(v) => filterKind.set(v)} items={filterItems()} />
@@ -1177,23 +1169,23 @@ export function ProxiesPage(p: PageProps) {
           </Row>
 
           {/* Virtualized Node List Card */}
-          <View style={{ flex: 1, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface"), overflow: "hidden" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", height: 30, paddingLeft: 14, paddingRight: 102, borderBottomWidth: 1, borderColor: colors().border }}>
-              <Text style={{ fontSize: 10.5, fontWeight: "500", letterSpacing: 0.3, color: colors().faint, numberOfLines: 1 }}>{tr("节点", "Proxies")}</Text>
-              <View style={{ flex: 1, minWidth: 0 }} />
-              <View style={{ width: 68, alignItems: "flex-end" }}><Text style={{ fontSize: 10.5, fontWeight: "500", letterSpacing: 0.3, color: colors().faint, numberOfLines: 1 }}>{tr("延迟", "Latency")}</Text></View>
+          <View class="flex-1 min-h-0 rounded-2xl bg-surface border border-border overflow-hidden" style={{ boxShadow: elevation("surface") }}>
+            <View class="flex-row items-center h-[30px] pl-[14px] pr-[102px] border-b border-border">
+              <Text class="text-[10.5px] font-medium tracking-[0.3px] text-faint line-clamp-1">{tr("节点", "Proxies")}</Text>
+              <View class="flex-1 min-w-0" />
+              <View class="w-[68px] items-end"><Text class="text-[10.5px] font-medium tracking-[0.3px] text-faint line-clamp-1">{tr("延迟", "Latency")}</Text></View>
             </View>
             <List
               testID="proxies-list"
               each={listMembers()}
               keyExtractor={(v: any) => v.name}
-              style={{ flex: 1, minHeight: 0 }}
-              empty={<View style={{ flex: 1, justifyContent: "center" }}><Empty icon="search" title={tr("没有匹配节点", "No matching proxies")} description={tr("试试调整搜索词或筛选条件。", "Try adjusting your search or filter.")} action={() => <Action label={tr("重置筛选", "Reset filters")} onPress={() => { query.set(""); filterKind.set("all"); }} />} /></View>}
+              class="flex-1 min-h-0"
+              empty={<View class="flex-1 justify-center"><Empty icon="search" title={tr("没有匹配节点", "No matching proxies")} description={tr("试试调整搜索词或筛选条件。", "Try adjusting your search or filter.")} action={() => <Action label={tr("重置筛选", "Reset filters")} onPress={() => { query.set(""); filterKind.set("all"); }} />} /></View>}
             >
               {(item) => nodeRow(item)}
             </List>
-            <View style={{ flexDirection: "row", alignItems: "center", height: 28, paddingHorizontal: 14, borderTopWidth: 1, borderColor: colors().border, backgroundColor: colorScheme() === "dark" ? tint(colors().surface, "00") : tint(colors().bg, "55") }}>
-              <Text style={{ fontSize: 11, color: colors().faint, numberOfLines: 1, textOverflow: "ellipsis", fontVariant: "tabular-nums" }}>
+            <View class="flex-row items-center h-[28px] px-[14px] border-t border-border" style={{ backgroundColor: colorScheme() === "dark" ? tint(colors().surface, "00") : tint(colors().bg, "55") }}>
+              <Text class="text-[11px] text-faint truncate tabular-nums">
                 {tr("显示", "Showing") + " " + String(listMembers().length) + " / " + String(rawMembers().length) + (testing().active ? ` · ${tr("正在测速", "Testing")} ${testing().done}/${testing().total}` : "")}
               </Text>
             </View>
@@ -1202,18 +1194,18 @@ export function ProxiesPage(p: PageProps) {
 
         {/* Right 328px On-Demand Inline Inspector Card (contentWidth >= 800) */}
         <If when={inlineInspector()}>
-          <View testID="proxy-inline-inspector" style={{ width: 328, flexShrink: 0, minHeight: 0, borderRadius: RADIUS.surface, backgroundColor: colors().surface, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("surface"), overflow: "hidden" }}>
+          <View testID="proxy-inline-inspector" class="w-[328px] shrink-0 min-h-0 rounded-2xl bg-surface border border-border overflow-hidden" style={{ boxShadow: elevation("surface") }}>
             <Row justify="space-between" gap={8} style={{ paddingLeft: 14, paddingRight: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors().border }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ fontSize: 14, fontWeight: "600", letterSpacing: -0.2, color: colors().text, numberOfLines: 1, textOverflow: "ellipsis" }}>{inspectorTitle()}</Text>
-                <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1, textOverflow: "ellipsis" }}>{inspectorSubtitle()}</Text>
+              <View class="flex-1 min-w-0 gap-[2px]">
+                <Text class="text-[14px] font-semibold tracking-[-0.2px] text-text truncate">{inspectorTitle()}</Text>
+                <Text class="text-[11px] text-muted truncate">{inspectorSubtitle()}</Text>
               </View>
               <IconButton testID="proxy-inspector-close" icon="x" label={tr("关闭检查器", "Close inspector")} onPress={() => void closeInspector()} />
             </Row>
-            <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: 14, gap: 12 }}>
+            <Scroll class="flex-1 min-h-0" contentClass="p-[14px] gap-3">
               {inspectorBody(false)}
             </Scroll>
-            <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+            <View class="px-[14px] pb-3">
               <SaveBar dirty={inspectorDirty()} busy={inspectorSaving()} error={inspectorError()} onSave={() => void saveInspector()} onDiscard={discardInspector} />
             </View>
           </View>

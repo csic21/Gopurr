@@ -21,6 +21,7 @@ NATIVE_ANDROID_SERIAL ?= emulator-5580
 
 .PHONY: run build bundle brand-master icons preview-icons dev web web-dev tidy clean autostart test test-native update-geodata
 .PHONY: native-windows native-tools native-ui native-desktop-ui native-check native-test native-bundle native-run native-smoke native-desktop-smoke native-android native-android-release native-android-test
+.PHONY: native-macos-standalone native-macos-standalone-release native-macos-standalone-smoke
 
 # Native preview targets stay isolated. The macOS bundle/release entry point
 # below ships NSH using the established desktop identity and update trust.
@@ -50,6 +51,17 @@ native-test: native-tools
 
 native-bundle: native-desktop-ui
 	bash scripts/build-native-macos.sh
+
+native-macos-standalone: native-tools
+	python3 native/ui/sync-assets.py
+	bash scripts/standalone-macos.sh --lab
+
+native-macos-standalone-release: native-tools
+	python3 native/ui/sync-assets.py
+	bash scripts/standalone-macos.sh --release
+
+native-macos-standalone-smoke: native-macos-standalone
+	python3 scripts/smoke-native-desktop.py --stdio --bundle .cache/macos-lab-out/GopurrLab.app
 
 native-run: native-bundle
 	open "bin/native/Gopurr.app"
@@ -131,6 +143,7 @@ tidy:
 clean:
 	rm -rf bin
 
+# Deprecated legacy GTK Rust host; use native-linux-release.
 .PHONY: native-linux
 native-linux: export NSH_BOOTSTRAP_EMBEDS := none
 native-linux: native-desktop-ui

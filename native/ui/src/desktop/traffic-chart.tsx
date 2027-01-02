@@ -1,5 +1,4 @@
 import { cleanup, createAnimatedValue, effect, lifecycle, reduceMotion, signal, Text, View } from 'nsh';
-import { colors } from '../theme';
 import { tr } from '../i18n';
 import { elevation, fmtRate, material, TrafficPlot } from './ui';
 import { TRAFFIC_WINDOW, trafficDomain, trafficScale, trafficSeries, trafficSmooth } from './traffic';
@@ -62,8 +61,8 @@ export function TrafficChart(p: { history: () => TrafficSample[]; compact?: bool
   const accessibilityText = () => { const row = hovered(); return row ? tr(`${secondsAgo()} 秒前，下行 ${fmtRate(row.down)}，上行 ${fmtRate(row.up)}`, `${secondsAgo()} s ago, download ${fmtRate(row.down)}, upload ${fmtRate(row.up)}`) : null; };
   const history = () => p.history();
   const axisStart = () => history().length ? tr(`${TRAFFIC_WINDOW - 1} 秒前`, `${TRAFFIC_WINDOW - 1} s ago`) : "—";
-  return <View style={{ flex: 1, minHeight: 0, gap: 5 }}>
-    <View style={{ flex: 1, minHeight: 0 }}>
+  return <View class="flex-1 min-h-0 gap-[5px]">
+    <View class="flex-1 min-h-0">
       <TrafficPlot
         testID="traffic-chart"
         data={rows()}
@@ -73,16 +72,16 @@ export function TrafficChart(p: { history: () => TrafficSample[]; compact?: bool
         animate={animate()}
         accessibilityText={accessibilityText()}
         onHoverChange={(index) => hover.set(index)}
-        tooltip={<View style={{ flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors().border, boxShadow: elevation("popover"), ...material("floating"), pointerEvents: "none" }}>
-          <Text style={{ fontSize: 11, fontWeight: "500", color: colors().muted, fontVariant: "tabular-nums", numberOfLines: 1 }}>{tr(`${secondsAgo()} 秒前`, `${secondsAgo()} s ago`)}</Text>
-          <Text style={{ fontSize: 11, fontWeight: "600", color: colors().down, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↓ ${fmtRate(hovered()?.down ?? 0)}`}</Text>
-          <Text style={{ fontSize: 11, fontWeight: "600", color: colors().up, fontVariant: "tabular-nums", numberOfLines: 1 }}>{`↑ ${fmtRate(hovered()?.up ?? 0)}`}</Text>
+        tooltip={<View class="flex-row items-center gap-[9px] px-[10px] py-[5px] rounded-[8px] border border-border pointer-events-none" style={{ boxShadow: elevation("popover"), ...material("floating") }}>
+          <Text class="text-[11px] font-medium text-muted tabular-nums line-clamp-1">{tr(`${secondsAgo()} 秒前`, `${secondsAgo()} s ago`)}</Text>
+          <Text class="text-[11px] font-semibold text-down tabular-nums line-clamp-1">{`↓ ${fmtRate(hovered()?.down ?? 0)}`}</Text>
+          <Text class="text-[11px] font-semibold text-up tabular-nums line-clamp-1">{`↑ ${fmtRate(hovered()?.up ?? 0)}`}</Text>
         </View>}
       />
     </View>
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, height: 14 }}>
-      <Text style={{ fontSize: 10.5, color: colors().faint, fontVariant: "tabular-nums", numberOfLines: 1 }}>{axisStart()}</Text>
-      <Text style={{ fontSize: 10.5, color: colors().faint, numberOfLines: 1 }}>{tr("现在", "Now")}</Text>
+    <View class="flex-row items-center justify-between gap-[10px] h-[14px]">
+      <Text class="text-[10.5px] text-faint tabular-nums line-clamp-1">{axisStart()}</Text>
+      <Text class="text-[10.5px] text-faint line-clamp-1">{tr("现在", "Now")}</Text>
     </View>
   </View>;
 }
@@ -97,8 +96,8 @@ export function TrafficRate(p: { value: string; color: string; size?: number }) 
   cleanup(() => { void opacity.stop(); });
   // NSH reacts inside JSX expressions: derive the figure and unit there so a
   // new sample updates both halves of the readout.
-  return <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4, opacity }}>
-    <Text style={{ fontSize: p.size ?? 30, lineHeight: (p.size ?? 30) + 6, fontWeight: '600', letterSpacing: -0.9, color: p.color, fontVariant: 'tabular-nums' }}>{p.value.includes(' ') ? p.value.slice(0, p.value.lastIndexOf(' ')) : p.value}</Text>
-    <If when={p.value.includes(' ')}><Text style={{ fontSize: (p.size ?? 30) * 0.44, fontWeight: '500', letterSpacing: -0.2, color: p.color, opacity: .72, fontVariant: 'tabular-nums' }}>{p.value.slice(p.value.lastIndexOf(' ') + 1)}</Text></If>
+  return <View class="flex-row items-baseline gap-1" style={{ opacity }}>
+    <Text class="font-semibold tracking-[-0.9px] tabular-nums" style={{ fontSize: p.size ?? 30, lineHeight: (p.size ?? 30) + 6, color: p.color }}>{p.value.includes(' ') ? p.value.slice(0, p.value.lastIndexOf(' ')) : p.value}</Text>
+    <If when={p.value.includes(' ')}><Text class="font-medium tracking-[-0.2px] opacity-[0.72] tabular-nums" style={{ fontSize: (p.size ?? 30) * 0.44, color: p.color }}>{p.value.slice(p.value.lastIndexOf(' ') + 1)}</Text></If>
   </View>;
 }

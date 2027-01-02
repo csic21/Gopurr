@@ -1,9 +1,15 @@
-import { host, signal, setColorScheme, cleanup } from "nsh";
+import { host, platform, signal, setColorScheme, cleanup } from "nsh";
 import { desktopUpdater } from "./nsh-update";
 import { setAppLanguage, tr } from "../i18n";
 import { mergeDesktopSnapshot } from "./snapshot";
 import type { DesktopSnapshot, Page } from "./types";
-export const desktopPlatform = signal(String(host.params.platform??"darwin"));
+export function mapHostPlatform(os: string): string {
+  if (os === "macos") return "darwin";
+  if (os === "windows") return "windows";
+  if (os === "linux") return "linux";
+  return "darwin";
+}
+export const desktopPlatform = signal(String(host.params.platform ?? mapHostPlatform(platform.os)));
 export function isDesktopPage(value:unknown):value is Page {
   return typeof value==="string" && ["overview","subs","proxies","conns","mesh","rules","logs","settings"].includes(value);
 }
@@ -126,6 +132,13 @@ export function clearTransientError() {
   transientFailure = null;
   transientError.set("");
 }
+let trayInvalidatedListener: (() => void) | undefined;
+export function onTrayInvalidated(listener: (() => void) | undefined): () => void {
+  trayInvalidatedListener = listener;
+  return () => {
+    if (trayInvalidatedListener === listener) trayInvalidatedListener = undefined;
+  };
+}
 export function listenDesktopEvents() {
  if(!desktopTransport) cleanup(host.on("desktop.event",handleDesktopEvent));
 }
@@ -134,6 +147,7 @@ export function handleDesktopEvent(payload:unknown) {
  if(e.kind==="show"&&e.value?.page)navigate(e.value.page);
  if(e.kind==="import"){pendingImport.set(e.value);navigate("subs");}
  if(e.kind==="closeRequested")closeRequested.set(true);
+ if(e.kind==="tray")trayInvalidatedListener?.();
  if(e.kind==="chrome"){
    if(typeof e.value?.left==="number"&&Number.isFinite(e.value.left))chromeInset.set(Math.max(0,e.value.left));
    if(typeof e.value?.height==="number"&&Number.isFinite(e.value.height))chromeHeight.set(Math.max(38,e.value.height));

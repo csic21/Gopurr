@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Windows monochrome knockout tray badge (Variant C + tray-face.svg).
+       Disc r=15.5 centered at (16,16); cat face scaled 75% at (4,3).
+       Single even-odd path with fill="#000000" so NSH tints it white on dark
+       taskbars and black on light taskbars while the cutout reveals the taskbar. -->
+  <path fill="#000000" fill-rule="evenodd" d="M16 0.5 C24.56 0.5 31.5 7.44 31.5 16 C31.5 24.56 24.56 31.5 16 31.5 C7.44 31.5 0.5 24.56 0.5 16 C0.5 7.44 7.44 0.5 16 0.5 Z M7.75 6 C7.75 5.25 8.5 5.25 9.25 6 L13 9 Q16 7.875 19 9 L22.75 6 C23.5 5.25 24.25 5.25 24.25 6 L24.25 12 C25.75 14.25 26.5 15.75 26.5 18 C26.5 22.5 22 24.75 16 24.75 C10 24.75 5.5 22.5 5.5 18 C5.5 15.75 6.25 14.25 7.75 12 Z"/>
+</svg>

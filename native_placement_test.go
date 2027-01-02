@@ -30,4 +30,15 @@ func TestLegacyWindowSize(t *testing.T) {
 	if legacyWindowSize(home) != nil {
 		t.Fatal("removed placement restored")
 	}
+	write("storage.log", "[\"set\",\"nsh.window:main\",\"{\\\"bounds\\\":{\\\"size\\\":{\\\"width\\\":1110,\\\"height\\\":760}}}\"]\r\n")
+	if got := legacyWindowSize(home); got == nil || *got != (legacySize{1110, 760}) {
+		t.Fatalf("CRLF storage.log = %v, want {1110 760}", got)
+	}
+	write("storage.log", "{corrupt\n")
+	if got := legacyWindowSize(home); got == nil || *got != (legacySize{1234, 810}) {
+		t.Fatalf("corrupt storage.log should fall back to storage.json, got %v", got)
+	}
+	if legacyWindowSize(t.TempDir()) != nil {
+		t.Fatal("missing storage directory returned a size")
+	}
 }

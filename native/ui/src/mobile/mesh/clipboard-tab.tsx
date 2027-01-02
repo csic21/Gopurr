@@ -7,7 +7,7 @@ import { Action, Empty, Group, GroupRow, Label, Notice, Panel, SectionLabel, Seg
 import type { MeshController } from "./state";
 
 export function MeshClipboardTab(p: { ctrl: MeshController }) {
-  return <Scroll testID="mesh-clipboard-scroll" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }} keyboardShouldPersistTaps="handled">
+  return <Scroll testID="mesh-clipboard-scroll" class="flex-1" contentClass="px-4 pb-6 gap-[14px]" keyboardShouldPersistTaps="handled">
     <Group>
       <GroupRow
         icon="copy"
@@ -47,7 +47,7 @@ export function MeshClipboardTab(p: { ctrl: MeshController }) {
     </If>
 
     <If when={!!p.ctrl.clipSnap()?.enabled}>
-      <View style={{ paddingHorizontal: 2 }}>
+      <View class="px-[2px]">
         <Label
           text={tr(
             "支持文本、图片与最高 500 MiB 文件（文件在后台接收完成后可直接粘贴）：文本/图片自动尝试后台同步，收到文件可点通知保存到 Download/Gopurr，也可在系统「分享」中发任意文件。",
@@ -76,7 +76,7 @@ export function MeshClipboardTab(p: { ctrl: MeshController }) {
                   `From ${p.ctrl.clipSnap()!.pendingFile!.fromDevice} · ${formatClipBytes(p.ctrl.clipSnap()!.pendingFile!.size)} · Receiving`,
                 )}
           >
-            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <View class="flex-row gap-2 flex-wrap">
               <Action
                 testID="mesh-clip-save-file"
                 primary
@@ -149,7 +149,7 @@ export function MeshClipboardTab(p: { ctrl: MeshController }) {
               value={peer().pinMismatch ? tr("指纹不匹配", "Mismatch") : peer().blocked ? tr("组网已封禁", "Blocked") : peer().online ? tr("在线", "Online") : tr("离线", "Offline")}
               valueTone={peer().pinMismatch || peer().blocked ? "danger" : peer().online ? "success" : "muted"}
             />
-            <View style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
+            <View class="px-3 py-[10px]">
               <Segmented
                 testIDPrefix={`clip-dir-${peer().deviceId}`}
                 value={peerDirection(peer())}
@@ -163,7 +163,7 @@ export function MeshClipboardTab(p: { ctrl: MeshController }) {
                 ]}
               />
               <If when={peer().pinMismatch}>
-                <View style={{ marginTop: 10 }}>
+                <View class="mt-[10px]">
                   <Action
                     testID={`mesh-clip-repair-${peer().deviceId}`}
                     danger

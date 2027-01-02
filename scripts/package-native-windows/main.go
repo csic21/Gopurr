@@ -29,19 +29,50 @@ const target = "windows-amd64"
 const updatePlatform = "windows-x86_64"
 
 type config struct {
-	Name, Version string
-	Updater       struct{ GitHub, PublicKey string }
+	ID, Name, Version string
+	Updater           struct{ GitHub, PublicKey string }
 }
 type marker struct {
 	Schema                                        int
 	UI, Backend, Platform, Version, DataDirectory string
 }
 type updaterConfig struct {
-	ID        string `json:"id"`
-	Version   string `json:"version"`
-	Name      string `json:"name"`
-	GitHub    string `json:"github"`
-	PublicKey string `json:"publicKey"`
+	ID         string `json:"id"`
+	ManifestID string `json:"manifestId,omitempty"`
+	Version    string `json:"version"`
+	Name       string `json:"name"`
+	GitHub     string `json:"github"`
+	PublicKey  string `json:"publicKey"`
+}
+type payloadInspectors struct {
+	checkPE       func(path string, machine uint16) error
+	readBuildInfo func(path string) (*buildinfo.BuildInfo, error)
+	readResource  func(data []byte, key string) string
+}
+
+func defaultPayloadInspectors() payloadInspectors {
+	return payloadInspectors{
+		checkPE: func(path string, machine uint16) error {
+			binary, err := pe.Open(path)
+			if err != nil {
+				return err
+			}
+			gotMachine := binary.FileHeader.Machine
+			isDLL := binary.FileHeader.Characteristics&pe.IMAGE_FILE_DLL != 0
+			binary.Close()
+			if gotMachine != machine || isDLL {
+				return fmt.Errorf("invalid Windows executable: %s", filepath.Base(path))
+			}
+			return nil
+		},
+		readBuildInfo: buildinfo.ReadFile,
+		readResource:  resourceString,
+	}
+}
+
+func isStandalonePayload(root string) bool {
+	_, err := os.Lstat(filepath.Join(root, "nsh", "assets", "gopurr-desktop.exe"))
+	return err == nil
 }
 
 func main() {
@@ -104,6 +135,9 @@ func archiveName(version string) string {
 	return "Gopurr-" + version + "-" + updatePlatform + ".tar.gz"
 }
 func validate(root string, c config, release bool) error {
+	return validateWith(root, c, release, defaultPayloadInspectors())
+}
+func validateWith(root string, c config, release bool, inspect payloadInspectors) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -111,7 +145,15 @@ func validate(root string, c config, release bool) error {
 	if !info.IsDir() {
 		return errors.New("installation must be a real directory")
 	}
+	standalone := isStandalonePayload(root)
 	required := []string{"Gopurr.exe", "gopurr-desktop.exe", "Uninstall.exe", "Gopurr.ico", "tray-windows-light.ico", "tray-windows-dark.ico", "native-build.json", "nsh/bundle.nshc", "nsh/app.json", "nsh/capabilities.json", "LICENSE", "THIRD_PARTY_NOTICES.md"}
+	helperRel := "gopurr-desktop.exe"
+	expectedDescription := "Gopurr NSH Desktop"
+	if standalone {
+		required = []string{"Gopurr.exe", "nsh/assets/gopurr-desktop.exe", "Uninstall.exe", "nsh/bundle.nshc", "nsh/app.json", "nsh/capabilities.json", "nsh/icon.ico", "nsh/assets/LICENSE", "nsh/assets/THIRD_PARTY_NOTICES.md"}
+		helperRel = "nsh/assets/gopurr-desktop.exe"
+		expectedDescription = "Gopurr"
+	}
 	for _, name := range required {
 		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
@@ -132,41 +174,30 @@ func validate(root string, c config, release bool) error {
 	}); err != nil {
 		return err
 	}
-	for _, name := range []string{"Gopurr.exe", "gopurr-desktop.exe"} {
-		binary, err := pe.Open(filepath.Join(root, name))
-		if err != nil {
-			return err
-		}
-		machine := binary.FileHeader.Machine
-		isDLL := binary.FileHeader.Characteristics&pe.IMAGE_FILE_DLL != 0
-		binary.Close()
-		if machine != pe.IMAGE_FILE_MACHINE_AMD64 || isDLL != (strings.HasSuffix(name, ".dll")) {
-			return fmt.Errorf("invalid Windows amd64 executable: %s", name)
+	for _, name := range []string{"Gopurr.exe", helperRel} {
+		if err := inspect.checkPE(filepath.Join(root, filepath.FromSlash(name)), pe.IMAGE_FILE_MACHINE_AMD64); err != nil {
+			return fmt.Errorf("invalid Windows amd64 executable: %s: %w", name, err)
 		}
 	}
-	uninstaller, err := pe.Open(filepath.Join(root, "Uninstall.exe"))
-	if err != nil {
-		return err
-	}
-	validUninstaller := uninstaller.FileHeader.Machine == pe.IMAGE_FILE_MACHINE_I386 && uninstaller.FileHeader.Characteristics&pe.IMAGE_FILE_DLL == 0
-	uninstaller.Close()
-	if !validUninstaller {
+	if err := inspect.checkPE(filepath.Join(root, "Uninstall.exe"), pe.IMAGE_FILE_MACHINE_I386); err != nil {
 		return errors.New("missing executable NSIS uninstaller in the complete update")
 	}
 	host, err := os.ReadFile(filepath.Join(root, "Gopurr.exe"))
 	if err != nil {
 		return err
 	}
-	if resourceString(host, "FileDescription") != "Gopurr NSH Desktop" || resourceString(host, "ProductVersion") != c.Version {
+	if inspect.readResource(host, "FileDescription") != expectedDescription || inspect.readResource(host, "ProductVersion") != c.Version {
 		return errors.New("frontend NSH identity/version does not match the backend release")
 	}
 
-	var m marker
-	if err := readJSON(filepath.Join(root, "native-build.json"), &m); err != nil {
-		return err
-	}
-	if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" {
-		return errors.New("NSH build marker does not preserve release identity")
+	if !standalone {
+		var m marker
+		if err := readJSON(filepath.Join(root, "native-build.json"), &m); err != nil {
+			return err
+		}
+		if m.Schema != 1 || m.UI != "nsh-desktop" || m.Backend != "desktop-v2" || m.Platform != target || m.Version != c.Version || m.DataDirectory != "Gopurr" {
+			return errors.New("NSH build marker does not preserve release identity")
+		}
 	}
 	var app struct {
 		ID string `json:"id"`
@@ -174,7 +205,11 @@ func validate(root string, c config, release bool) error {
 	if err = readJSON(filepath.Join(root, "nsh/app.json"), &app); err != nil {
 		return err
 	}
-	if app.ID != "io.github.gopurr.nsh.preview" {
+	expectedAppID := "io.github.gopurr.nsh.preview"
+	if standalone {
+		expectedAppID = "io.github.gopurr.app"
+	}
+	if app.ID != expectedAppID {
 		return errors.New("unexpected desktop NSH bundle identity")
 	}
 	if release {
@@ -186,8 +221,11 @@ func validate(root string, c config, release bool) error {
 			update.GitHub != c.Updater.GitHub || update.PublicKey != c.Updater.PublicKey || update.PublicKey == "" {
 			return errors.New("NSH updater configuration does not match the release identity and trust")
 		}
+		if standalone && (update.ManifestID == "" || update.ManifestID != c.ID) {
+			return errors.New("standalone NSH updater manifestId does not match native/ui/nsh.json id")
+		}
 	}
-	bi, err := buildinfo.ReadFile(filepath.Join(root, "gopurr-desktop.exe"))
+	bi, err := inspect.readBuildInfo(filepath.Join(root, filepath.FromSlash(helperRel)))
 	if err != nil {
 		return err
 	}
