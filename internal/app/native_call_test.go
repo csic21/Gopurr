@@ -514,3 +514,56 @@ func TestNativeCreateLocalParseOfflinePreviewAndAggregatePreviewLite(t *testing.
 		t.Fatalf("enriched snapshot profile fields unexpected: %+v", p0)
 	}
 }
+
+func TestNativeExportProxyNode(t *testing.T) {
+	nativeDispatchFixture(t)
+	a, id, _ := proxyEditorTestApp(t)
+
+	// 1. Export subscription node with local edit applied
+	nativeInvoke(t, a, "desktop.proxies.save", map[string]any{
+		"id": id,
+		"edits": map[string]any{
+			"nodes": []any{
+				map[string]any{"source": "One", "name": "Edited One", "server": "edited.example.com", "port": 8443},
+				map[string]any{"source": "", "localId": "local-1", "name": "Local Trojan", "server": "local.example.com", "port": 443, "options": map[string]any{"type": "trojan", "password": "pw1"}},
+			},
+		},
+	})
+	edited := nativeInvoke(t, a, "desktop.proxies.exportNode", map[string]any{"id": id, "source": "One", "name": "Edited One"}).(profile.NodeExport)
+	if !edited.URISupported || !strings.Contains(edited.URI, "edited.example.com:8443") || !strings.Contains(edited.YAML, "Edited One") {
+		t.Fatalf("edited node export unexpected: %+v", edited)
+	}
+
+	// 2. Export locally added node
+	local := nativeInvoke(t, a, "desktop.proxies.exportNode", map[string]any{"id": id, "localId": "local-1", "name": "Local Trojan"}).(profile.NodeExport)
+	if !local.URISupported || !strings.HasPrefix(local.URI, "trojan://") || !strings.Contains(local.YAML, "local.example.com") {
+		t.Fatalf("local node export unexpected: %+v", local)
+	}
+
+	// 3. Unknown node returns error
+	raw, _ := json.Marshal(map[string]any{"id": id, "name": "DoesNotExist"})
+	if _, err := a.NativeCall(context.Background(), "desktop.proxies.exportNode", raw); err == nil {
+		t.Fatal("expected error exporting unknown node")
+	}
+
+	// 4. Cached external provider node export applies override prefix
+	provDir := filepath.Join(a.dir, "mihomo", "providers")
+	if err := os.MkdirAll(provDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(provDir, "ext.yaml"), []byte("proxies:\n  - {name: ExtA, type: trojan, server: ext.example.com, port: 443, password: epw}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provCfg := filepath.Join(a.dir, "prov.yaml")
+	if err := os.WriteFile(provCfg, []byte("proxies: []\nproxy-providers:\n  ext:\n    type: file\n    path: ./providers/ext.yaml\n    override:\n      additional-prefix: \"EXT-\"\nproxy-groups:\n  - {name: Choice, type: select, use: [ext]}\nrules: [\"MATCH,Choice\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pp, err := a.store.AddFile(provCfg, "Provider Profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provExp := nativeInvoke(t, a, "desktop.proxies.exportNode", map[string]any{"id": pp.ID, "name": "EXT-ExtA"}).(profile.NodeExport)
+	if !provExp.URISupported || !strings.Contains(provExp.URI, "ext.example.com:443") || provExp.Name != "EXT-ExtA" {
+		t.Fatalf("provider node export unexpected: %+v", provExp)
+	}
+}

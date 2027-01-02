@@ -407,3 +407,163 @@ func (e *Engine) proxySaveCallLocked(ctx context.Context, params json.RawMessage
 		Status:            e.statusLocked(),
 	}, nil
 }
+
+func (e *Engine) proxyExportNodeCallLocked(params json.RawMessage) (any, error) {
+	var request struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Source  string `json:"source"`
+		LocalID string `json:"localId"`
+	}
+	if err := decodeParams(params, &request); err != nil {
+		return nil, err
+	}
+	id := request.ID
+	if id == "" {
+		id = e.store.ActiveID()
+	}
+	if id == "" {
+		return nil, failure("no_profile", "请先导入并选择配置")
+	}
+	item, err := e.store.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := e.store.Content(id)
+	if err != nil {
+		return nil, err
+	}
+	local := patch.ProfileOverrides{}
+	if item.Overrides != nil {
+		local = *item.Overrides
+	}
+	baseLocal := local
+	baseLocal.ProxyEdits = nil
+	baseLocal.ExtraRules = nil
+	baseRaw, err := patch.ProxyEditorBase(raw, patch.Default(), baseLocal)
+	if err != nil {
+		return nil, failure("invalid_config", err.Error())
+	}
+	baseNodes, _, err := patch.ReadProxyEditor(baseRaw)
+	if err != nil {
+		return nil, failure("invalid_config", err.Error())
+	}
+	type resolvedNode struct {
+		source  string
+		localID string
+		node    patch.ProxyNode
+		missing bool
+	}
+	baseBySource := make(map[string]patch.ProxyNode, len(baseNodes))
+	entries := make([]*resolvedNode, 0, len(baseNodes))
+	byKey := make(map[string]*resolvedNode, len(baseNodes))
+	for _, n := range baseNodes {
+		copyNode := n
+		copyNode.Options = patch.MergeProxyOptions(nil, n.Options)
+		baseBySource[n.Name] = copyNode
+		rn := &resolvedNode{source: n.Name, node: copyNode}
+		entries = append(entries, rn)
+		byKey[n.Name] = rn
+	}
+	if edits := local.ProxyEdits; edits != nil {
+		for _, ne := range edits.Nodes {
+			key := ne.Source
+			if key == "" {
+				key = "local:" + ne.LocalID
+			}
+			rn := byKey[key]
+			if rn == nil {
+				rn = &resolvedNode{source: ne.Source, localID: ne.LocalID, missing: ne.Source != ""}
+				rn.node.Name = ne.Source
+				byKey[key] = rn
+				entries = append(entries, rn)
+			}
+			merged := patch.MergeProxyOptions(baseBySource[ne.Source].Options, ne.Options)
+			rn.node.Options = merged
+			if typ, ok := merged["type"].(string); ok {
+				rn.node.Type = typ
+			}
+			if ne.Name != nil {
+				rn.node.Name = *ne.Name
+			}
+			if ne.Server != nil {
+				rn.node.Server = *ne.Server
+			}
+			if ne.Port != nil {
+				rn.node.Port = *ne.Port
+			}
+		}
+	}
+	var found *patch.ProxyNode
+	for _, rn := range entries {
+		if rn.missing {
+			continue
+		}
+		if request.LocalID != "" && rn.localID == request.LocalID {
+			n := rn.node
+			found = &n
+			break
+		}
+		if request.LocalID == "" && request.Source != "" && rn.source == request.Source {
+			n := rn.node
+			found = &n
+			break
+		}
+	}
+	if found == nil && request.LocalID == "" && request.Source == "" && request.Name != "" {
+		for _, rn := range entries {
+			if !rn.missing && rn.node.Name == request.Name {
+				n := rn.node
+				found = &n
+				break
+			}
+		}
+	}
+	if found == nil && request.Name != "" {
+		var provDoc struct {
+			Providers map[string]struct {
+				Type     string           `yaml:"type"`
+				Path     string           `yaml:"path"`
+				URL      string           `yaml:"url"`
+				Payload  []map[string]any `yaml:"payload"`
+				Override struct {
+					Prefix string `yaml:"additional-prefix"`
+					Suffix string `yaml:"additional-suffix"`
+				} `yaml:"override"`
+			} `yaml:"proxy-providers"`
+		}
+		_ = yaml.Unmarshal(baseRaw, &provDoc)
+		providerNames := make([]string, 0, len(provDoc.Providers))
+		for name := range provDoc.Providers {
+			providerNames = append(providerNames, name)
+		}
+		sort.Strings(providerNames)
+		for _, provName := range providerNames {
+			prov := provDoc.Providers[provName]
+			var provBytes []byte
+			if prov.Type == "inline" && len(prov.Payload) > 0 {
+				provBytes, _ = yaml.Marshal(map[string]any{"proxies": prov.Payload})
+			} else if prov.Type != "inline" {
+				path := prov.Path
+				if path == "" && prov.Type == "http" {
+					path = C.Path.GetPathByHash("proxies", prov.URL)
+				}
+				if rawProv, _, ok := preview.ReadProviderBytes(filepath.Join(e.home, "mihomo"), path, MaxDocumentBytes); ok {
+					provBytes = rawProv
+				}
+			}
+			if n, ok := profile.ResolveProviderProxyNode(provBytes, prov.Override.Prefix, prov.Override.Suffix, request.Name); ok {
+				found = &n
+				break
+			}
+		}
+	}
+	if found == nil {
+		return nil, failure("not_found", "未找到要导出的节点")
+	}
+	exported, err := profile.ExportProxyNode(*found)
+	if err != nil {
+		return nil, failure("invalid_config", err.Error())
+	}
+	return exported, nil
+}

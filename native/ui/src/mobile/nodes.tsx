@@ -3,7 +3,7 @@ import { cleanup, computed, effect, List, Scroll, signal, Text, View } from "nsh
 import { BackHandler } from "nsh/mobile";
 
 import { call } from "../client";
-import type { GroupEdit, Member, ParseResult, ProfileMutation, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
+import type { GroupEdit, Member, NodeExport, ParseResult, ProfileMutation, ProxyEditorNode, ProxyEditorPayload, ProxyEdits } from "../client";
 import { tr } from "../i18n";
 import { colors } from "../theme";
 import { androidHost, haptic, pickImportFile } from "./platform";
@@ -22,6 +22,7 @@ import {
 import { runConcurrentPool } from "../shared/proxy-common";
 import { buildBatchDeleteNodesEdits as sharedBuildBatchDeleteNodesEdits } from "../shared/proxy-edits";
 import { NodeEditorBody, nodeEditorIsDirty, openNodeEditor } from "./node-editor";
+import { NodeExportSheet } from "./node-export-sheet";
 import { openGroupsManager } from "./group-editor";
 import { openParsePreview, ParsePreviewPage } from "./parse-preview";
 export { openParsePreview, ParsePreviewPage };
@@ -46,6 +47,11 @@ const filterAvailableOnly = signal(false);
 const filterProtocol = signal("all");
 
 const nodeActionTarget = signal<DisplayNode | null>(null);
+const exportOpen = signal(false);
+const exportLoading = signal(false);
+const exportData = signal<NodeExport | null>(null);
+const exportError = signal("");
+let exportSeq = 0;
 const assignTargetNodes = signal<string[]>([]);
 const assignSelectedGroups = signal<string[]>([]);
 const assignSheetMode = signal<"set" | "add">("set");
@@ -133,6 +139,7 @@ export function Proxies() {
 
   cleanup(() => {
     cancelBatchTest();
+    exportSeq++;
   });
 
   const editor = computed(() => {
@@ -407,6 +414,39 @@ export function Proxies() {
       return;
     }
     await openNodeEditor({ node: target, duplicate, currentGroup: selectedGroup()?.name });
+  };
+
+  const openNodeExport = async (item: DisplayNode) => {
+    const profileId = status()?.activeProfile;
+    if (!profileId || item.isBuiltin || item.isGroup || item.isMissing) return;
+    const seq = ++exportSeq;
+    exportData.set(null);
+    exportError.set("");
+    exportLoading.set(true);
+    exportOpen.set(true);
+    try {
+      const res = await call<NodeExport>("proxies.exportNode", {
+        id: profileId,
+        name: item.name,
+        ...(item.editorNode?.source ? { source: item.editorNode.source } : {}),
+        ...(item.editorNode?.localId ? { localId: item.editorNode.localId } : {}),
+      });
+      if (seq !== exportSeq) return;
+      exportData.set(res);
+    } catch (e) {
+      if (seq !== exportSeq) return;
+      exportError.set(message(e));
+    } finally {
+      if (seq === exportSeq) exportLoading.set(false);
+    }
+  };
+
+  const closeNodeExport = () => {
+    exportSeq++;
+    exportOpen.set(false);
+    exportLoading.set(false);
+    exportData.set(null);
+    exportError.set("");
   };
 
   const handleResetNode = async (item: DisplayNode) => {
@@ -932,6 +972,9 @@ export function Proxies() {
                 <If when={!item().isBuiltin && !item().isGroup && !item().isProvider}>
                   <Action icon="copy" label={tr("复制为新节点", "Duplicate")} disabled={isMutBusy()} onPress={() => void handleEditNode(item(), true)} />
                 </If>
+                <If when={!item().isBuiltin && !item().isGroup && !item().isMissing}>
+                  <Action testID="detail-export-node" icon="download" label={tr("导出节点", "Export")} disabled={isMutBusy()} onPress={() => void openNodeExport(item())} />
+                </If>
               </View>
             </View>;
           }}
@@ -1109,6 +1152,14 @@ export function Proxies() {
                   title={tr("复制为新节点", "Duplicate as new node")}
                   onPress={() => { const t = target(); nodeActionTarget.set(null); void handleEditNode(t, true); }} />
               </If>
+              <If when={!target().isMissing}>
+                <GroupRow
+                  testID="node-action-export"
+                  icon="download"
+                  title={tr("导出节点", "Export node")}
+                  subtitle={tr("分享链接或 Clash YAML", "Share URI or Clash YAML")}
+                  onPress={() => { const t = target(); nodeActionTarget.set(null); void openNodeExport(t); }} />
+              </If>
             </If>
             <If when={target().isEdited}>
               <GroupRow
@@ -1226,5 +1277,13 @@ export function Proxies() {
           disabled={pasteParsing()} />
       </If>
     </BottomSheet>
+
+    <NodeExportSheet
+      open={exportOpen()}
+      loading={exportLoading()}
+      data={exportData()}
+      error={exportError()}
+      onClose={closeNodeExport}
+    />
   </View>;
 }

@@ -1,6 +1,7 @@
 import { PressableRow } from "./ui";
 import { batch, cleanup, colorScheme, computed, effect, keymap, List, Scroll, Text, View, signal, windowSize } from "nsh";
 
+import type { NodeExport } from "../client";
 import { colors } from "../theme";
 import { tr } from "../i18n";
 import { pendingProxiesFilter, sidebarCollapsed } from "./client";
@@ -24,6 +25,7 @@ import {
   extractGroupForm, groupsContainingNode,
   type GroupFormState, type ProxyEditorModel,
 } from "./proxy-editor-panel";
+import { NodeExportModal } from "./proxy-export-modal";
 import type { PageProps } from "./types";
 
 export { mergeDiff };
@@ -113,6 +115,11 @@ const inspectorError = signal("");
 const inspectorSaving = signal(false);
 const memberPickerOpen = signal(false);
 const focusedNode = signal("");
+const exportOpen = signal(false);
+const exportLoading = signal(false);
+const exportData = signal<NodeExport | null>(null);
+const exportError = signal("");
+let exportSeq = 0;
 
 // Client-side concurrent delay testing state (decoupled from global p.busy)
 const liveDelays = signal<Record<string, { delay: number; delayKnown: boolean }>>({});
@@ -258,6 +265,7 @@ export function ProxiesPage(p: PageProps) {
 
   cleanup(() => {
     testRunSeq++;
+    exportSeq++;
     if (noticeTimer !== undefined) { clearTimeout(noticeTimer); noticeTimer = undefined; }
     noticeToken++;
     batch(() => {
@@ -660,6 +668,45 @@ export function ProxiesPage(p: PageProps) {
     inspectorError.set("");
   };
 
+  const openNodeExport = async (target: { name: string; source?: string; localId?: string }) => {
+    // Avoid nesting two dialogs on narrow windows where the inspector is a Modal.
+    if (modalInspector()) {
+      const ok = await confirmDiscardIfDirty();
+      if (!ok) return;
+      memberPickerOpen.set(false);
+      inspectorTarget.set(null);
+      inspectorError.set("");
+    }
+    const seq = ++exportSeq;
+    exportData.set(null);
+    exportError.set("");
+    exportLoading.set(true);
+    exportOpen.set(true);
+    try {
+      const res = await p.call<NodeExport>("desktop.proxies.exportNode", {
+        id: String(p.snapshot().activeProfile ?? ""),
+        name: target.name,
+        ...(target.source ? { source: target.source } : {}),
+        ...(target.localId ? { localId: target.localId } : {}),
+      });
+      if (seq !== exportSeq) return;
+      exportData.set(res);
+    } catch (e) {
+      if (seq !== exportSeq) return;
+      exportError.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === exportSeq) exportLoading.set(false);
+    }
+  };
+
+  const closeNodeExport = () => {
+    exportSeq++;
+    exportOpen.set(false);
+    exportLoading.set(false);
+    exportData.set(null);
+    exportError.set("");
+  };
+
   const deleteOrRestoreNode = async (row: any) => {
     const m = await ensureEditorModel();
     if (!m) return;
@@ -871,6 +918,14 @@ export function ProxiesPage(p: PageProps) {
         items.push({ id: "edit", label: tr("编辑节点", "Edit proxy"), icon: "pencil", onPress: () => void openNodeInspector(name()) });
         items.push({ id: "duplicate", label: tr("复制为新节点", "Duplicate as local"), icon: "copy", onPress: () => void openNodeInspector(name(), true) });
       }
+      if (!builtin() && !isGroupRef() && !isMissing() && (!!meta() || isProvider())) {
+        items.push({
+          id: "export",
+          label: tr("导出节点…", "Export proxy…"),
+          icon: "download",
+          onPress: () => void openNodeExport({ name: name(), source: meta()?.source, localId: meta()?.localId }),
+        });
+      }
       if (canTest()) {
         items.push({ id: "test", label: tr("测试延迟", "Test latency"), icon: "refresh", disabled: offlinePreview(), onPress: () => void testSingleNode(name()) });
       }
@@ -962,8 +1017,16 @@ export function ProxiesPage(p: PageProps) {
           showSubscriptionHint={editorModel()?.profileKind === "url"}
           testIDPrefix="inspector-node"
         />
-        <If when={!t.isNew && (!t.row?.source || !!t.row?.edited || !!editorModel()?.isPureLocal)}>
-          <Row justify="flex-start" style={{ paddingTop: 4 }}>
+        <If when={!t.isNew && !t.row?.missing}>
+          <Row justify="flex-start" gap={8} style={{ paddingTop: 4 }}>
+            <Action
+              testID="inspector-export-node"
+              quiet
+              icon="download"
+              label={tr("导出节点…", "Export proxy…")}
+              disabled={inspectorDirty()}
+              onPress={() => void openNodeExport({ name: t.row?.name ?? "", source: t.row?.source, localId: t.row?.localId })}
+            />
             <If when={!t.row?.source || !!editorModel()?.isPureLocal}>
               <Action quiet danger icon="trash" label={tr("删除此节点", "Delete proxy")} onPress={() => void deleteOrRestoreNode(t.row)} />
             </If>
@@ -1264,6 +1327,15 @@ export function ProxiesPage(p: PageProps) {
         showNotice(msg);
         void loadEditorModel(String(p.snapshot().activeProfile ?? ""), true);
       }}
+    />
+
+    <NodeExportModal
+      open={exportOpen()}
+      loading={exportLoading()}
+      data={exportData()}
+      error={exportError()}
+      onClose={closeNodeExport}
+      onNotice={showNotice}
     />
   </View>;
 }

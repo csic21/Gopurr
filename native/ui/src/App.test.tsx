@@ -48,6 +48,26 @@ test("mobile profile export saves exported YAML through the system file dialog",
   await app.waitFor("text:配置已导出");
 });
 
+test("mobile single-node export copies share URI and saves YAML", async () => {
+  const app = await open("../App.tsx", { host: host(), locale: "zh-CN" });
+  await app.waitFor("text:日常使用 / Everyday");
+  await app.press("id:nav-proxies");
+  await app.waitFor("id:node-more-示例节点 / Example proxy");
+  await app.press("id:node-more-示例节点 / Example proxy");
+  await app.waitFor("id:node-action-export");
+  await app.press("id:node-action-export");
+  await app.waitFor("id:mobile-node-export-preview");
+  await app.press("id:mobile-node-export-copy");
+  await app.waitUntil(() => (app.clipboard() ?? "").includes("://"));
+  expect(app.host.calls().some(c => (c.data as { method?: string })?.method === "proxies.exportNode")).toBe(true);
+  await app.press("id:mobile-node-export-tab-yaml");
+  await app.press("id:mobile-node-export-save");
+  await app.waitUntil(() => app.host.calls().some(c => c.name === "android.file.save"));
+  const save = app.host.calls().find(c => c.name === "android.file.save")!;
+  expect(String((save.data as { name?: string }).name).endsWith(".yaml")).toBe(true);
+  expect(String((save.data as { content?: string }).content)).toContain("proxies:");
+});
+
 test("mobile polls status less often away from Overview and refreshes only visible groups", async () => {
   const app = await open("../App.tsx", { host: host(), locale: "en-US", clock: {} });
   await app.waitFor("text:Local proxy running");

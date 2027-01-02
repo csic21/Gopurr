@@ -462,7 +462,7 @@ export function SharedYamlEditor(p: {
         onChange={({ value }) => p.onChange(value)}
         language={p.language === undefined ? "yaml" : p.language}
         placeholder={p.placeholder}
-        readOnly={isDesktop() ? p.readonly : p.disabled}
+        readOnly={p.readonly || (!isDesktop() && p.disabled)}
         accessibilityLabel={p.accessibilityLabel}
         lineNumbers
         softWrap

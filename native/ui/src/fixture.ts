@@ -392,6 +392,43 @@ export function fixtureTransport(empty = false): Transport {
         if (!st) throw new Error("请先导入并选择配置");
         return buildEditorPayload(st);
       }
+      case "proxies.exportNode": {
+        const id = String(params.id || status.activeProfile || "");
+        const st = profileStates.find(s => s.profile.id === id);
+        if (!st) throw new Error("请先导入并选择配置");
+        const payload = buildEditorPayload(st);
+        const target = payload.nodes.find(n =>
+          (params.localId && n.localId === params.localId) ||
+          (!params.localId && params.source && n.source === params.source) ||
+          (!params.localId && !params.source && n.name === params.name),
+        );
+        if (!target) throw new Error("未找到要导出的节点 / Proxy node not found");
+        const name = target.name;
+        const type = String(target.type || "vless").toLowerCase();
+        const server = target.server || "vps.example.com";
+        const port = Number(target.port || 443);
+        const fileName = `${name.replace(/[\\/:*?"<>|]/g, "-").trim() || "proxy"}.yaml`;
+        const yaml = [
+          "proxies:",
+          `  - name: ${name}`,
+          `    type: ${type}`,
+          `    server: ${server}`,
+          `    port: ${port}`,
+          ...(type === "vless" ? ["    uuid: 11111111-2222-3333-4444-555555555555", "    tls: true", `    servername: ${server}`] : []),
+          ...(type === "trojan" ? ["    password: demo-secret", `    sni: ${server}`] : []),
+          ...(type === "ss" ? ["    cipher: aes-256-gcm", "    password: demo-secret"] : []),
+          ...(type === "snell" ? ["    psk: demo-psk", "    version: 4"] : []),
+          "",
+        ].join("\n");
+        if (type === "snell") {
+          return { name, type, uriSupported: false, uriNote: "该协议暂无通用分享链接格式，请使用 Clash YAML 导出", yaml, fileName };
+        }
+        let uri = `vless://11111111-2222-3333-4444-555555555555@${server}:${port}?security=tls&sni=${encodeURIComponent(server)}&type=tcp#${encodeURIComponent(name)}`;
+        if (type === "trojan") uri = `trojan://demo-secret@${server}:${port}?sni=${encodeURIComponent(server)}#${encodeURIComponent(name)}`;
+        if (type === "ss") uri = `ss://YWVzLTI1Ni1nY206ZGVtby1zZWNyZXQ@${server}:${port}#${encodeURIComponent(name)}`;
+        if (type === "hysteria2") uri = `hysteria2://demo-secret@${server}:${port}?sni=${encodeURIComponent(server)}#${encodeURIComponent(name)}`;
+        return { name, type, uri, uriSupported: true, yaml, fileName };
+      }
       case "proxies.save": {
         const id = String(params.id || status.activeProfile || "");
         const st = profileStates.find(s => s.profile.id === id);

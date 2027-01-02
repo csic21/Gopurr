@@ -2133,5 +2133,12 @@
   "AI 工具接口（MCP）": "AI tools (MCP)",
   "允许本机 AI 助手通过 MCP 查看状态、切换节点与开关网络；使用 `Gopurr --mcp` 启动": "Let local AI assistants check status, switch proxies and toggle networking via MCP; launch with `Gopurr --mcp`",
   "AI 工具接口开关": "AI tools (MCP) switch",
-  "MCP 桥接启动失败：": "MCP bridge failed to start: "
+  "MCP 桥接启动失败：": "MCP bridge failed to start: ",
+  "节点缺少协议类型": "Proxy is missing a protocol type",
+  "节点服务器地址无效": "Proxy server address is invalid",
+  "内置策略不支持导出为节点": "Built-in policies cannot be exported as proxies",
+  "生成节点 YAML 失败: %w": "Failed to generate proxy YAML: %w",
+  "该协议暂无通用分享链接格式，请使用 Clash YAML 导出": "This protocol has no standard share URI format. Use Clash YAML export instead.",
+  "分享链接不含部分 Mihomo 高级字段；完整配置请使用 Clash YAML": "Share URI omits some Mihomo-only fields. Use Clash YAML for the complete configuration.",
+  "未找到要导出的节点": "Proxy node not found for export"
 }

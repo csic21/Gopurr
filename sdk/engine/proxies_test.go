@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -198,4 +199,46 @@ rules:
 		t.Fatalf("stale edits remained: %+v", pAfter.Overrides.ProxyEdits)
 	}
 	_ = patch.ProxyEdits{}
+}
+
+func TestProxyExportNode(t *testing.T) {
+	e, _ := previewEngine(t, "proxies: []\nproxy-groups:\n  - {name: Proxy, type: select, proxies: [DIRECT]}\nrules: [\"MATCH,Proxy\"]\n")
+	var localResp struct {
+		Profile Profile `json:"profile"`
+	}
+	_ = json.Unmarshal(call(t, e, "profiles.createLocal", map[string]any{
+		"name":     "Export Test",
+		"activate": true,
+		"nodes": []any{
+			map[string]any{"name": "LocalTrojan", "type": "trojan", "server": "tr.example.com", "port": 443, "options": map[string]any{"type": "trojan", "password": "pw"}},
+			map[string]any{"name": "SnellNode", "type": "snell", "server": "sn.example.com", "port": 443, "options": map[string]any{"type": "snell", "psk": "snell-psk", "version": 4}},
+		},
+	}), &localResp)
+	id := localResp.Profile.ID
+
+	var trOut struct {
+		Name         string `json:"name"`
+		URI          string `json:"uri"`
+		URISupported bool   `json:"uriSupported"`
+		YAML         string `json:"yaml"`
+	}
+	_ = json.Unmarshal(call(t, e, "proxies.exportNode", map[string]any{"id": id, "name": "LocalTrojan"}), &trOut)
+	if !trOut.URISupported || !strings.HasPrefix(trOut.URI, "trojan://") || !strings.Contains(trOut.YAML, "tr.example.com") {
+		t.Fatalf("trojan export failed: %+v", trOut)
+	}
+
+	var snellOut struct {
+		URISupported bool   `json:"uriSupported"`
+		URINote      string `json:"uriNote"`
+		YAML         string `json:"yaml"`
+	}
+	_ = json.Unmarshal(call(t, e, "proxies.exportNode", map[string]any{"id": id, "name": "SnellNode"}), &snellOut)
+	if snellOut.URISupported || snellOut.URINote == "" || !strings.Contains(snellOut.YAML, "snell-psk") {
+		t.Fatalf("snell export failed: %+v", snellOut)
+	}
+
+	raw, _ := json.Marshal(map[string]any{"id": id, "name": "MissingNode"})
+	if _, err := e.Call(context.Background(), "proxies.exportNode", raw); err == nil {
+		t.Fatal("expected error for unknown node")
+	}
 }

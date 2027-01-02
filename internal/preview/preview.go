@@ -238,7 +238,23 @@ func ParseGroups(raw []byte, opts Options) (Result, error) {
 }
 
 // ReadProvider loads cached provider nodes strictly inside kernelHome.
+// ReadProvider reads proxy entries from a provider file inside kernelHome.
 func ReadProvider(kernelHome, path string, maxDocBytes int64) ([]Node, *ProviderStat, bool) {
+	raw, stat, ok := ReadProviderBytes(kernelHome, path, maxDocBytes)
+	if !ok {
+		return nil, stat, false
+	}
+	var doc struct {
+		Proxies []Node `yaml:"proxies"`
+	}
+	if yaml.Unmarshal(raw, &doc) != nil || doc.Proxies == nil {
+		return nil, stat, false
+	}
+	return doc.Proxies, stat, true
+}
+
+// ReadProviderBytes safely reads raw provider bytes constrained within kernelHome.
+func ReadProviderBytes(kernelHome, path string, maxDocBytes int64) ([]byte, *ProviderStat, bool) {
 	if kernelHome == "" || path == "" {
 		return nil, nil, false
 	}
@@ -291,13 +307,10 @@ func ReadProvider(kernelHome, path string, maxDocBytes int64) ([]Node, *Provider
 		return nil, stat, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxDocBytes+1))
-	var doc struct {
-		Proxies []Node `yaml:"proxies"`
-	}
-	if err != nil || int64(len(raw)) > maxDocBytes || yaml.Unmarshal(raw, &doc) != nil || doc.Proxies == nil {
+	if err != nil || int64(len(raw)) > maxDocBytes {
 		return nil, stat, false
 	}
-	return doc.Proxies, stat, true
+	return raw, stat, true
 }
 
 // Filter compiles include/exclude regexes and exclude-type checks matching mihomo's syntax.

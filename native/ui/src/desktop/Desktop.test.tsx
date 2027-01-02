@@ -225,6 +225,34 @@ test("desktop subscription export downloads backend-exported YAML from row and s
  expect(app.shows("id:export-profile-settings")).toBe(true);
  await app.press("text:查看导出内容");await app.waitFor("text:导出文件预览（含本地节点与修改，只读）");
 });
+test("desktop single-node export copies share URI, exports YAML, and avoids nested modal at 840x560",async()=>{
+ const app=await open("../../Desktop.tsx",{host:host(),width:840,height:560,locale:"zh-CN"});
+ await app.press("id:desktop-nav-proxies");
+ await app.waitFor("id:proxy-menu-香港 01");
+ await app.press("id:proxy-menu-香港 01");
+ await app.press("id:proxy-menu-香港 01-export");
+ await app.waitFor("id:node-export-modal");
+ await app.waitFor("id:node-export-uri-preview");
+ await app.press("id:node-export-copy");
+ await app.waitUntil(()=>app.host.calls().some(c=>c.name==="desktop.clipboard.write"));
+ const clip=app.host.calls().find(c=>c.name==="desktop.clipboard.write")!;
+ expect(String((clip.data as any).text)).toContain("://");
+ await app.press("id:node-export-tab-yaml");
+ await app.waitFor("id:node-export-yaml-preview");
+ await app.press("id:node-export-save-yaml");
+ await app.waitUntil(()=>app.host.calls().some(c=>c.name==="desktop.file.save"));
+ const save=app.host.calls().find(c=>c.name==="desktop.file.save")!;
+ expect(String((save.data as any).name).endsWith(".yaml")).toBe(true);
+ expect(String((save.data as any).content)).toContain("proxies:");
+ await app.press("id:node-export-modal-close");
+ await app.waitUntil(()=>!app.shows("id:node-export-modal"));
+ // Exporting from the narrow modal inspector closes the inspector first (no nested modal)
+ await app.press("id:edit-proxy-香港 01");
+ await app.waitFor("id:proxy-inspector-modal");
+ await app.press("id:inspector-export-node");
+ await app.waitFor("id:node-export-modal");
+ expect(app.shows("id:proxy-inspector-modal")).toBe(false);
+});
 test("native tab lists support focused arrows and Home and End",async()=>{
  const app=await open("../../Desktop.tsx",{host:host(),width:840,height:560,platform:"macos",locale:"zh-CN"});
  await app.keyboard.press("tab");await app.keyboard.press("right");await app.waitFor("text:所有请求使用全局策略");await app.keyboard.press("end");await app.waitFor("text:所有请求直接连接");await app.keyboard.press("home");await app.waitFor("text:节点选择 · 手动选择");

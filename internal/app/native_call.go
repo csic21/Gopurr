@@ -211,6 +211,8 @@ func (a *App) NativeCall(ctx context.Context, method string, raw json.RawMessage
 		return profile.ParseProxyInputsWithMode(nativeString(p, "text"), nativeString(p, "mode")), nil
 	case "desktop.proxies.editor":
 		return a.nativeProxyEditor(ctx, nativeString(p, "id"))
+	case "desktop.proxies.exportNode":
+		return a.nativeExportProxyNode(ctx, p)
 	case "desktop.proxies.save":
 		return a.nativeSaveProxies(ctx, p)
 	case "desktop.rules.save", "desktop.features.save", "desktop.features.policy":
@@ -1294,4 +1296,203 @@ func (a *App) nativeProxyEditor(ctx context.Context, id string) (any, error) {
 		"availableNames": options,
 		"providerNodes":  providerNodes,
 	}, nil
+}
+
+func (a *App) nativeExportProxyNode(ctx context.Context, p map[string]json.RawMessage) (any, error) {
+	reqID := nativeString(p, "id")
+	targetName := strings.TrimSpace(nativeString(p, "name"))
+	targetSource := strings.TrimSpace(nativeString(p, "source"))
+	targetLocalID := strings.TrimSpace(nativeString(p, "localId"))
+	if targetName == "" && targetSource == "" && targetLocalID == "" {
+		return nil, errors.New(tr("未找到要导出的节点"))
+	}
+	type exportSnapshot struct {
+		id         string
+		activeID   string
+		store      *profile.Store
+		global     patch.Overrides
+		local      patch.ProfileOverrides
+		kernelHome string
+	}
+	snapVal, err := nativeMain(ctx, func() (any, error) {
+		if a.store == nil {
+			return nil, errors.New("profile store unavailable")
+		}
+		targetID := reqID
+		if targetID == "" {
+			targetID = a.store.ActiveID()
+		}
+		prof, err := a.store.Get(targetID)
+		if err != nil {
+			return nil, err
+		}
+		local := patch.ProfileOverrides{}
+		if prof.Overrides != nil {
+			local = *prof.Overrides
+		}
+		return exportSnapshot{
+			id:         targetID,
+			activeID:   a.store.ActiveID(),
+			store:      a.store,
+			global:     cloneOverrides(a.runtimeOverrides()),
+			local:      local,
+			kernelHome: filepath.Join(a.dir, "mihomo"),
+		}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	snap := snapVal.(exportSnapshot)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := snap.store.Content(snap.id)
+	if err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	baseGlobal := snap.global
+	baseGlobal.AppRules, baseGlobal.ExtraRules = nil, nil
+	if snap.id != snap.activeID {
+		baseGlobal.TunEnable = false
+	}
+	baseLocal := snap.local
+	baseLocal.ProxyEdits, baseLocal.ExtraRules = nil, nil
+	baseRaw, err := patch.ProxyEditorBase(raw, baseGlobal, baseLocal)
+	if err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	var baseDoc struct {
+		Proxies   []map[string]any `yaml:"proxies"`
+		Providers map[string]struct {
+			Type     string           `yaml:"type"`
+			Path     string           `yaml:"path"`
+			URL      string           `yaml:"url"`
+			Payload  []map[string]any `yaml:"payload"`
+			Override struct {
+				Prefix string `yaml:"additional-prefix"`
+				Suffix string `yaml:"additional-suffix"`
+			} `yaml:"override"`
+		} `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(baseRaw, &baseDoc); err != nil {
+		return nil, errors.New("cannot load proxy editor: " + err.Error())
+	}
+	type resolvedNode struct {
+		source  string
+		localID string
+		node    patch.ProxyNode
+		missing bool
+	}
+	baseBySource := make(map[string]patch.ProxyNode, len(baseDoc.Proxies))
+	entries := make([]*resolvedNode, 0, len(baseDoc.Proxies))
+	byKey := make(map[string]*resolvedNode, len(baseDoc.Proxies))
+	for _, m := range baseDoc.Proxies {
+		name, _ := m["name"].(string)
+		typ, _ := m["type"].(string)
+		server, _ := m["server"].(string)
+		port, _ := strconv.Atoi(fmt.Sprint(m["port"]))
+		delete(m, "name")
+		delete(m, "server")
+		delete(m, "port")
+		for _, k := range []string{"type", "username", "password", "uuid", "cipher"} {
+			if v, ok := m[k]; ok && v == nil {
+				delete(m, k)
+			}
+		}
+		pn := patch.ProxyNode{Name: name, Type: typ, Server: server, Port: port, Options: m}
+		baseBySource[name] = pn
+		rn := &resolvedNode{source: name, node: pn}
+		entries = append(entries, rn)
+		byKey[name] = rn
+	}
+	if edits := snap.local.ProxyEdits; edits != nil {
+		for _, ne := range edits.Nodes {
+			key := ne.Source
+			if key == "" {
+				key = "local:" + ne.LocalID
+			}
+			rn := byKey[key]
+			if rn == nil {
+				rn = &resolvedNode{source: ne.Source, localID: ne.LocalID, missing: ne.Source != ""}
+				rn.node.Name = ne.Source
+				byKey[key] = rn
+				entries = append(entries, rn)
+			}
+			merged := patch.MergeProxyOptions(baseBySource[ne.Source].Options, ne.Options)
+			for _, k := range []string{"type", "username", "password", "uuid", "cipher"} {
+				if v, ok := merged[k]; ok && v == nil {
+					delete(merged, k)
+				}
+			}
+			rn.node.Options = merged
+			rn.node.Type = ""
+			if v := merged["type"]; v != nil {
+				rn.node.Type = fmt.Sprint(v)
+			}
+			if ne.Name != nil {
+				rn.node.Name = *ne.Name
+			}
+			if ne.Server != nil {
+				rn.node.Server = *ne.Server
+			}
+			if ne.Port != nil {
+				rn.node.Port = *ne.Port
+			}
+		}
+	}
+	var found *patch.ProxyNode
+	for _, rn := range entries {
+		if rn.missing {
+			continue
+		}
+		if targetLocalID != "" && rn.localID == targetLocalID {
+			n := rn.node
+			found = &n
+			break
+		}
+		if targetLocalID == "" && targetSource != "" && rn.source == targetSource {
+			n := rn.node
+			found = &n
+			break
+		}
+	}
+	if found == nil && targetLocalID == "" && targetSource == "" && targetName != "" {
+		for _, rn := range entries {
+			if !rn.missing && rn.node.Name == targetName {
+				n := rn.node
+				found = &n
+				break
+			}
+		}
+	}
+	if found == nil && targetName != "" && len(baseDoc.Providers) > 0 {
+		names := make([]string, 0, len(baseDoc.Providers))
+		for name := range baseDoc.Providers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, provName := range names {
+			prov := baseDoc.Providers[provName]
+			var provBytes []byte
+			if prov.Type == "inline" && len(prov.Payload) > 0 {
+				provBytes, _ = yaml.Marshal(map[string]any{"proxies": prov.Payload})
+			} else if prov.Type != "inline" {
+				provPath := prov.Path
+				if provPath == "" && prov.Type == "http" {
+					provPath = C.Path.GetPathByHash("proxies", prov.URL)
+				}
+				if rawProv, _, ok := preview.ReadProviderBytes(snap.kernelHome, provPath, profile.MaxDocumentBytes); ok {
+					provBytes = rawProv
+				}
+			}
+			if n, ok := profile.ResolveProviderProxyNode(provBytes, prov.Override.Prefix, prov.Override.Suffix, targetName); ok {
+				found = &n
+				break
+			}
+		}
+	}
+	if found == nil {
+		return nil, errors.New(tr("未找到要导出的节点"))
+	}
+	return profile.ExportProxyNode(*found)
 }

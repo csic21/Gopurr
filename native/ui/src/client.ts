@@ -121,6 +121,16 @@ export interface ProfileExport {
   content: string;
 }
 
+export interface NodeExport {
+  name: string;
+  type: string;
+  uri?: string;
+  uriSupported: boolean;
+  uriNote?: string;
+  yaml: string;
+  fileName: string;
+}
+
 export interface ParseFailure {
   line: number;
   raw: string;

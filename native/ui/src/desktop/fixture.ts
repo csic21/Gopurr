@@ -443,6 +443,54 @@ export function desktopFixtureTransport(language: "zh-Hans" | "en" = "zh-Hans") 
       return { kind: "unknown", nodes: [], failures: [] };
     }
     if (method === "desktop.proxies.editor") return buildEditorModel(params.id || state.activeProfile);
+    if (method === "desktop.proxies.exportNode") {
+      const model = buildEditorModel(params.id || state.activeProfile);
+      const target = model.nodes.find((n: any) =>
+        (params.localId && n.localId === params.localId) ||
+        (!params.localId && params.source && n.source === params.source) ||
+        (!params.localId && !params.source && n.name === params.name),
+      );
+      if (!target) {
+        const pn = (((model as any).providerNodes ?? []) as any[]).find((x: any) => x.name === params.name);
+        if (!pn) throw new Error("未找到要导出的节点 / Proxy node not found");
+        const name = String(pn.name);
+        const type = String(pn.type || "trojan").toLowerCase();
+        const fileName = `${name.replace(/[\\/:*?"<>|]/g, "-").trim() || "proxy"}.yaml`;
+        return {
+          name,
+          type,
+          uri: `trojan://demo-secret@provider.example.com:443?sni=provider.example.com#${encodeURIComponent(name)}`,
+          uriSupported: true,
+          yaml: `proxies:\n  - name: ${name}\n    type: ${type}\n    server: provider.example.com\n    port: 443\n    password: demo-secret\n    sni: provider.example.com\n`,
+          fileName,
+        };
+      }
+      const name = String(target.name);
+      const type = String(target.type || "vless").toLowerCase();
+      const server = String(target.server || "vps.example.com");
+      const port = Number(target.port || 443);
+      const fileName = `${name.replace(/[\\/:*?"<>|]/g, "-").trim() || "proxy"}.yaml`;
+      const yaml = [
+        "proxies:",
+        `  - name: ${name}`,
+        `    type: ${type}`,
+        `    server: ${server}`,
+        `    port: ${port}`,
+        ...(type === "vless" ? ["    uuid: 11111111-2222-3333-4444-555555555555", "    tls: true", `    servername: ${server}`] : []),
+        ...(type === "trojan" ? ["    password: demo-secret", `    sni: ${server}`] : []),
+        ...(type === "ss" ? ["    cipher: aes-256-gcm", "    password: demo-secret"] : []),
+        ...(type === "snell" ? ["    psk: demo-psk", "    version: 4"] : []),
+        "",
+      ].join("\n");
+      if (type === "snell") {
+        return { name, type, uriSupported: false, uriNote: "该协议暂无通用分享链接格式，请使用 Clash YAML 导出", yaml, fileName };
+      }
+      let uri = `vless://11111111-2222-3333-4444-555555555555@${server}:${port}?security=tls&sni=${encodeURIComponent(server)}&type=tcp#${encodeURIComponent(name)}`;
+      if (type === "trojan") uri = `trojan://demo-secret@${server}:${port}?sni=${encodeURIComponent(server)}#${encodeURIComponent(name)}`;
+      if (type === "ss") uri = `ss://YWVzLTI1Ni1nY206ZGVtby1zZWNyZXQ@${server}:${port}#${encodeURIComponent(name)}`;
+      if (type === "hysteria2") uri = `hysteria2://demo-secret@${server}:${port}?sni=${encodeURIComponent(server)}#${encodeURIComponent(name)}`;
+      return { name, type, uri, uriSupported: true, yaml, fileName };
+    }
     if (method === "desktop.proxies.save") {
       editorEdits = params.edits ?? { nodes: [], groups: [] };
       return { saved: true, applied: true };

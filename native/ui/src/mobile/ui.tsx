@@ -451,6 +451,7 @@ export function YamlEditor(props: {
   value: string;
   onChange: (value: string) => void;
   height?: number;
+  readonly?: boolean;
   testID?: string;
   placeholder?: string;
   accessibilityLabel?: string;
@@ -462,6 +463,7 @@ export function YamlEditor(props: {
     value={props.value}
     onChange={props.onChange}
     height={props.height}
+    readonly={props.readonly}
     testID={props.testID}
     placeholder={props.placeholder}
     accessibilityLabel={props.accessibilityLabel}

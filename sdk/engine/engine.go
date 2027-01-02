@@ -353,6 +353,8 @@ func (e *Engine) Call(ctx context.Context, method string, params json.RawMessage
 		return e.profileLocalCallLocked(ctx, method, params)
 	case "proxies.editor":
 		return e.proxyEditorCallLocked(params)
+	case "proxies.exportNode":
+		return e.proxyExportNodeCallLocked(params)
 	case "proxies.save":
 		return e.proxySaveCallLocked(ctx, params)
 	case "engine.tunnelPlan":
